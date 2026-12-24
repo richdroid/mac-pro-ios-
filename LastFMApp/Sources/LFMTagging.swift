@@ -195,7 +195,7 @@ struct TagEditPage: View {
             VStack(alignment: .leading, spacing: S.section) {
                 VStack(alignment: .leading, spacing: 0) {
                     AppTitle(text: name, besideBack: true)
-                    HubTitle(text: "tags", size: WP.title1)
+                    HubTitle(text: "tags", size: WP.pt(72))
                 }
                 // (S.head from a title to what follows, on every pushed page: BioPage.)
                 .padding(.bottom, S.head - S.section)

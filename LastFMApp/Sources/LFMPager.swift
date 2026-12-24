@@ -234,7 +234,7 @@ struct Pager: View {
     // should be like big text on top"; run 157 early review: "PROFILE", "sam", then the pivot, three heads).
     private var caps: String? { hero != nil ? nil : (title ?? hubName) }
     // The application title's line and the gap under it.
-    private var capsHeight: CGFloat { caps == nil ? 0 : ceil(WP.normal * 1.25 * min(max(k, 0.9), 1.3)) + 2 }
+    private var capsHeight: CGFloat { caps == nil ? 0 : ceil((WP.flat() ? 20 : WP.normal * 1.25) * min(max(k, 0.9), 1.3)) + 2 }
 
     init(_ look: Look, title: String? = nil, hero: String? = nil, page: Binding<Int>, top: Int, locked: Bool = false, accessory: AnyView? = nil, accessoryHeight: CGFloat = 44, panels: [Panel]) {
         self.look = look; self.title = title; self.hero = hero; self.panels = panels; _page = page; self.top = top
@@ -242,7 +242,10 @@ struct Pager: View {
         let start = panels.firstIndex { $0.id == page.wrappedValue } ?? 0
         let o = Self.arrange(start, panels.count)
         _order = State(initialValue: o)
-        _ready = State(initialValue: [o[Self.mid(panels.count)].key])
+        // Made as its hub is pushed, it opens with its names alone: the page it opens on is made once the turn has been handed
+        // to the render server (TurnState.arriving) and fades in, so what the tap waits for is the hub's first frame and not
+        // its lists (run 217, lfm-home-tap: "turn hub moves at 796 ms, cpu 653", all of it this page's build).
+        _ready = State(initialValue: TurnState.shared.quietNow ? [o[Self.mid(panels.count)].key] : [])
         // Where it opens, known before the first frame, so the name lit and the page shown agree from the start (run 36:
         // "lately" opened with the names unlit over his page until the placing loop caught up).
         let m = PagerMotion(); m.f = CGFloat(start); m.basePage = start; m.mid = Self.mid(panels.count)
@@ -321,6 +324,9 @@ struct Pager: View {
                                 if ready.contains(slot.key) || n == 1, panels.indices.contains(slot.page) {
                                     panel(panels[slot.page], head, cut, bars.bottom, pw, side)
                                         .environment(\.pivotPlace, PivotPlace(motion: motion, slot: order.firstIndex(of: slot) ?? 0, width: W))
+                                        // WinJS's fade for what comes after its page (167 ms, a straight line); the other pages
+                                        // are made off the screen, where it shows nothing.
+                                        .transition(.opacity.animation(.linear(duration: W8.crossFade)))
                                 } else { Color.clear }
                             }
                             .environment(\.turnstileUntil, born.addingTimeInterval(1.2))
@@ -367,6 +373,10 @@ struct Pager: View {
                     }
                 }
                 .task { await place() }
+                // The page it opens on, held back while its hub was pushed (init): made as the turn-in begins, or at rest.
+                .onChange(of: TurnState.shared.arriving || TurnState.shared.quiet, initial: true) { _, go in
+                    if go, order.indices.contains(mid), !ready.contains(order[mid].key) { ready.insert(order[mid].key) }
+                }
                 // The other slots' views, at rest, nearest first; again whenever the slots are dealt round (a new spare).
                 .task(id: order.map(\.key)) {
                     try? await Task.sleep(nanoseconds: opened ? 150_000_000 : 500_000_000)
@@ -526,7 +536,7 @@ struct Pager: View {
                 p.content
                     // WP's PivotItem stands 28 px under the names (WP.pivotTop, 22 pt): at 12 pt a list began almost against
                     // their descenders (Richard, 12-23: "not enough space … too SQUISHED").
-                    .padding(.top, WP.pivotTop)
+                    .padding(.top, WP.flat() ? S.head : WP.pivotTop)
                     .padding(.bottom, S.section)
                     .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("foot") }
                     .frame(width: pw, alignment: .topLeading)
@@ -617,7 +627,7 @@ private struct PivotHeaders: View {
     // scale (fidelity-audit-1214 F6).
     // In Windows Phone's physical size since 12-23 (WP.title1, 72 px = 58 pt, the same in every posture): 62 and 64 pt read
     // a pixel as a point, larger than any Windows Phone drew them ("elements r too big").
-    static func size(_ count: Int, _ k: CGFloat, width: CGFloat = 0) -> CGFloat { WP.title1 }
+    static func size(_ count: Int, _ k: CGFloat, width: CGFloat = 0) -> CGFloat { WP.flat() ? (width > 560 ? 64 : 62) : WP.title1 }
     var body: some View {
         let n = names.count
         let f = n > 1 ? motion.f : 0
@@ -681,7 +691,7 @@ extension Pager {
     @MainActor static func heroFit(_ text: String, _ pw: CGFloat, _ k: CGFloat) -> CGFloat {
         // One size, the names' own (PhoneTextTitle1Style, WP.title1): it grew with the page's width to 84 pt upright over
         // 64 pt names, two giant lines before the first row (Richard, 12-23: "elements r too big … not enough space").
-        let want = WP.title1 * min(max(k, 0.9), 1.2)
+        let want = (WP.flat() ? min(84, max(64, pw * 0.2)) : WP.title1) * min(max(k, 0.9), 1.2)
         let room = pw - S.margin * 2
         let w = textWidth(text.lowercased(), size: want, tracking: -1.2, weight: -0.4, face: Z.lower())
         return w > room && w > 0 ? max(26, floor(want * room / w)) : want

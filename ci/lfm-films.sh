@@ -157,10 +157,9 @@ films_upright() {
   # The small capitals on Back's row as a pushed page's scroll starts (run 185 follow-up): they fade out over the
   # scroll's first points, never cut off whole in one frame, and are whole again when the page is back at its top.
   STEPS="shot:7 slow:1 shot:2 flingback:2 shot:2" film caps-scroll-portrait 3 18 -tab 0 -pose artist
-  # What opens in place, pressed at last (12-23, the finisher's round 3: no film had opened any of them). A song's "about"
-  # opened by "more" and closed by "less": a frame growing over words already set, what is under it moving with its edge
-  # (animation-sources A37 here; B18 open flat), no words melting into other words.
-  STEPS="shot:10 aim=more,0.5,0.3:1 shot:1 shot:2 aim=more,0.5,0.3:1 shot:1 shot:2" film more-portrait 3 20 -tab 0 -pose track -poseAt about
+  # A song's "about": all of Last.fm's words there as the page arrives, nothing to press for the rest (12-23: "why would i
+  # press more song details in a song tile i click"); the page scrolled over them.
+  STEPS="shot:10 slow:1 shot:1 shot:2 slow:1 shot:1 shot:2" film more-portrait 3 20 -tab 0 -pose track -poseAt about
   # "show all" under what search found (the keyboard put away by a pull first, so the button is clear of it), then the rows.
   STEPS="aim=lib-search,0.3,0.19:7 shot:4 pull:5 shot:2 aim=find-all,0.5,0.55:1 shot:1 shot:2 slow:1 shot:2" film_typed show-all-portrait 3 28 -tab 2 -typeDemo glass
   # "show all" under his eras, on the story.
@@ -218,7 +217,13 @@ films_folded() {
   STEPS="shot:7 aimpress=chart-report,0.5,0.29:1 shot:1 shot:3 slow:1 shot:2 tap=0.895,0.29:2 shot:2" film chart-report 1 26 -tab 1 -period 5
   STEPS="shot:7 slow:1 shot:2 aimpress=now-song2,0.3,0.6:1 shot:1 shot:2 tap=0.895,0.29:2 shot:2" film now-album-song 1 22 -hub nowPlaying -panel 3
   STEPS="shot:4 aim=tile-profile,0.25,0.70:2 shot:1 shot:2 tap=0.895,0.29:2 shot:1 shot:2" film home-tap 1 18 -hub home
+  # A tile pressed near its corner and held a third of a second: it tips toward the finger from the frame after the touch
+  # (WP7's tilt; at its middle, as home-tap presses it, a tile only sinks), and its hub then opens.
+  STEPS="shot:4 aimpress=tile-profile-corner,0.1,0.72:2 shot:1 shot:2" film press-tile 1 12 -hub home
   STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-slow 1 20 -tab 1 -kind 0
+  # The same drag with the page's whole safe area held while it moves (-holdSafe YES, RestsWhileMoving): the two films' DRAG
+  # lines in lands.txt say what it is worth, and this film's frames whether anything on either page moves as it is dragged.
+  STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-held 1 20 -tab 1 -kind 0 -holdSafe YES
   STEPS="aimpress=row1,0.4,0.75:7 shot:3" film press-artist 1 13 -tab 1 -kind 0
   STEPS="shot:6 tap=0.55,0.11:1 shot:2" film pivot-name 1 12 -tab 1
   STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" film posture-home 1 24 -hub home
@@ -240,7 +245,8 @@ films_folded() {
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 sideback:2 sideback:2 shot:2" film pivot-now 1 26 -hub nowPlaying
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-wrap 1 22 -hub profile
   Y=0.6 STEPS="side2:6 shot:2 side2:2 shot:2 sideback2:2 shot:2 sideback2:2 shot:2" film pivot-quick 1 24 -tab 1
-  Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover
+  # Its first swipe only takes the pivot to its second page, for the drag from the edge that follows: a wide one (see `side`), begun clear of the strip on the right.
+  SX2=0.04 Y=0.6 STEPS="side:6 shot:2 edgeslow:2 shot:1 shot:3" film edge-back-pivot 1 18 -hub discover
   STEPS="tap=0.15,0.19:6 shot:2 shot:3 edgeslow:3 shot:2" film search-push 1 20 -tab 2
   # Typed, folded (run 185, 8c): "glass" into search with its results, the first opened, Back to the results; a new tag.
   films_typing_ready
@@ -292,9 +298,9 @@ films_folded() {
   xcrun simctl spawn "$DEVICE" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
   STEPS="shot:5 aim=send-now,0.2,0.9:1 shot:1 shot:2 shot:2" film send-now 1 14 -hub scrobbling -scrobbleState connected -mockQueue YES
   STEPS="shot:5 aim=send-now,0.2,0.9:1 shot:1 shot:2 shot:5" film send-fails 1 18 -hub scrobbling -scrobbleState connected -mockQueue YES -mockSendFail YES
-  # What opens in place, folded (as films_upright's): a song's "about" by "more" and "less"; an album played through in
+  # What opens in place, folded (as films_upright's): a song's "about", whole, scrolled over; an album played through in
   # history; a waiting page's dots after the app is left and come back to.
-  STEPS="shot:10 aim=more,0.5,0.4:1 shot:1 shot:2 aim=more,0.5,0.4:1 shot:1 shot:2" film more 1 20 -tab 0 -pose track -poseAt about
+  STEPS="shot:10 slow:1 shot:1 shot:2 slow:1 shot:1 shot:2" film more 1 20 -tab 0 -pose track -poseAt about
   STEPS="shot:6 aim=run1,0.4,0.3:1 shot:1 shot:2 aim=run1,0.4,0.3:1 shot:1 shot:2" film run-open 1 16 -hub history -panel 1
   STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8" film dots-return 1 30 -tab 0 -pose bio -mockHold artist.getinfo
 }
@@ -371,8 +377,8 @@ films_open() {
   STEPS="shot:5 aim=send-now,0.17,0.86:1 shot:1 shot:2 shot:2" film send-now-open 3 14 -hub scrobbling -scrobbleState connected -mockQueue YES
   STEPS="shot:6 aim=preset-the-past-3-days,0.2,0.34:1 shot:1 shot:3" film range-preset-open 3 16 -tab 1 -pose weeks
   # What opens in place, open flat, where Windows 8.1 times it (B18: the others move for 367 ms, what is revealed fades in
-  # 167 ms after 200): a song's "about" by "more" and "less"; "show all" under what search found; an album played through.
-  STEPS="shot:7 aim=more,0.68,0.68:1 shot:1 shot:2 aim=more,0.68,0.68:1 shot:1 shot:2" film more-open 3 18 -tab 0 -pose track
+  # 167 ms after 200): a song's "about", whole; "show all" under what search found; an album played through.
+  STEPS="shot:7 slow:1 shot:1 shot:2 slow:1 shot:1 shot:2" film more-open 3 18 -tab 0 -pose track
   X=0.42 STEPS="shot:8 aim=find-all,0.42,0.74:1 shot:1 shot:2 slow:1 shot:2" film show-all-open 3 18 -tab 2 -pose search
   STEPS="shot:6 aim=run1,0.9,0.34:1 shot:1 shot:2 aim=run1,0.9,0.34:1 shot:1 shot:2" film run-open-open 3 16 -hub history -panel 1
 }

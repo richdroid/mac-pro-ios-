@@ -131,6 +131,25 @@ enum HomePictureRule {
     }
 }
 
+// Whether a tile shows something else than it did (LaunchHandover): two small pictures of the same place, four bytes a point.
+// Two pictures of the same thing drawn two ways differ a little everywhere and by much nearly nowhere; other words or another
+// cover differ by much over a part of it.
+enum HandoverRule {
+    static let much = 48, part = 0.015
+    static func changed(_ a: [UInt8], _ b: [UInt8], width: Int, x: Int, y: Int, w: Int, h: Int) -> Bool {
+        guard width > 0, a.count == b.count else { return true }
+        let rows = a.count / 4 / width
+        let xs = max(0, x + 1)..<max(max(0, x + 1), min(width, x + w - 1)), ys = max(0, y + 1)..<max(max(0, y + 1), min(rows, y + h - 1))
+        guard !xs.isEmpty, !ys.isEmpty else { return false }
+        var n = 0
+        for j in ys { for i in xs {
+            let k = (j * width + i) * 4
+            if max(abs(Int(a[k]) - Int(b[k])), abs(Int(a[k + 1]) - Int(b[k + 1])), abs(Int(a[k + 2]) - Int(b[k + 2]))) > much { n += 1 }
+        } }
+        return Double(n) > part * Double(xs.count * ys.count)
+    }
+}
+
 // Which way the window lies, from a size a keyboard may have shortened (run 200, folded: with the keyboard up a window of 466 x 678
 // read 466 x 340, wider than tall and short, so the app took the phone for turned sideways, built Windows 8's page and threw
 // the box being typed in away). A keyboard only ever takes height, so what counts is the tallest seen at this width, or the
@@ -152,6 +171,11 @@ struct LiesRule: Equatable {
 enum TurnRule {
     static func quarter(_ a: CGSize, _ b: CGSize) -> Bool {
         (a.width > a.height) != (b.width > b.height) && abs(a.width - b.height) < 40 && abs(a.height - b.width) < 40
+    }
+    // How large the old page stands in the new shape while the new one is made: whole, never cropped, never larger than it was.
+    static func whole(_ old: CGSize, in new: CGSize) -> CGFloat {
+        guard old.width > 1, old.height > 1, new.width > 1, new.height > 1 else { return 1 }
+        return min(1, new.width / old.width, new.height / old.height)
     }
     // When the app is let go to its new size under the ground, and why; nil: not yet. The turn over is the sign for it, but its word
     // can come late (run 200, folded: up to 4.1 s, behind the new page's own layout), so the turn's own length says it as well.

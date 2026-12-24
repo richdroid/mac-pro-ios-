@@ -136,7 +136,9 @@ private struct MetroHub: View {
                 guard swell == 1, !Ease.still, !StartLayout.shared.editing, ZoomRule.ask(zoomedOut: zoomedOut, magnification: Double(v.magnification)) == .bounce else { return }
                 swellAt = v.startAnchor
                 withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = CGFloat(ZoomRule.bounced(zoomedOut: zoomedOut)) }
+                #if canImport(UIKit)
                 HitchLog.shared.note("zoom bounce")
+                #endif
             }
             .onEnded { v in
                 if swell != 1 { withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = 1 }; return }
@@ -245,7 +247,9 @@ private struct MetroHub: View {
                             try? await Task.sleep(nanoseconds: 4_000_000_000)
                             swellAt = .center
                             withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = CGFloat(ZoomRule.bounced(zoomedOut: zoomedOut)) }
+                            #if canImport(UIKit)
                             HitchLog.shared.note("zoom bounce")
+                            #endif
                             try? await Task.sleep(nanoseconds: 833_000_000)
                             withAnimation(W8.decelerate(ZoomRule.bounceTime)) { swell = 1 }
                         }
@@ -527,6 +531,20 @@ private struct PanIndicator: View {
         // Last, folded or upright: the home a fold to landscape will show (Windows 8's hub), so the first fold doesn't
         // resolve its types inside the turn.
         if !pane { await HomeFormWarm.run() }
+        // And what a fold or a turn shows of the pages he turns the phone on most, in the other platform's layout: now playing
+        // and the artist's, album's and song's pages. Run 217: the first turn of now playing took 2.3 s to make its other
+        // layout and the same turn again 1.1 and 1.7; a sixth of the samples of a first fold were types being resolved
+        // (swift_conformsToProtocol), which is done once.
+        guard !Task.isCancelled, await HomeFormWarm.idle() else { return }
+        let b = Win.bounds.size, long = max(b.width, b.height), short = min(b.width, b.height)
+        let other = pane ? CGSize(width: short, height: long) : CGSize(width: long, height: short)
+        let turned = "\(Hub.nowPlaying.rawValue)|\(!pane)"
+        if !done.contains(turned) {
+            let hub = HubView(hub: .nowPlaying, panel: nil).environment(\.paneLayout, !pane)
+            if await OffscreenWarm.host("hub nowPlaying, the other layout", hub, size: other, parts: 4) { done.insert(turned) }
+        }
+        guard !Task.isCancelled, await HomeFormWarm.idle() else { return }
+        await DetailWarm.run(pane: !pane, size: other)
         #endif
     }
 }
@@ -537,7 +555,8 @@ private struct PanIndicator: View {
 @MainActor enum DetailWarm {
     private static var done: Set<String> = []
     private static var running = false
-    static func run(pane: Bool) async {
+    // `size`: the window's in the other posture, for the layout a turn will show.
+    static func run(pane: Bool, size: CGSize? = nil) async {
         guard !running else { return }
         running = true; defer { running = false }
         let recent = Store.shared.recent
@@ -573,7 +592,7 @@ private struct PanIndicator: View {
                 case .track(let t): TrackPage(s: t)
                 }
             }
-            let whole = await OffscreenWarm.host("page \(name)\(pane ? " w8" : "")", page.environment(\.paneLayout, pane), title: !pane, parts: 3, pushed: true)
+            let whole = await OffscreenWarm.host("page \(name)\(pane ? " w8" : "")", page.environment(\.paneLayout, pane), title: !pane && size == nil, size: size, parts: 3, pushed: true)
             lent?()
             // A finger came down in the middle of it: left for the next rest, and no page after it either.
             guard whole else { return }
@@ -591,13 +610,16 @@ private struct PanIndicator: View {
 // Only after every other warm, and only when no finger has touched for two seconds, so it never meets a tap.
 @MainActor enum HomeFormWarm {
     private static var done = false
-    static func run() async {
-        guard !done else { return }
+    // Nothing moving and no finger for two seconds; waited for up to a quarter of a minute.
+    static func idle() async -> Bool {
         for _ in 0..<60 {
             if HubWarm.quiet(), Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2 { break }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
-        guard !Task.isCancelled, HubWarm.quiet(), Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2 else { return }
+        return !Task.isCancelled && HubWarm.quiet() && Date().timeIntervalSince(TouchClock.shared.lastTouch) > 2
+    }
+    static func run() async {
+        guard !done, await idle() else { return }
         let b = Win.bounds.size
         let size = CGSize(width: max(b.width, b.height), height: min(b.width, b.height))
         done = await OffscreenWarm.host("home w8", MetroHub(go: { _, _, _ in }).environment(\.paneLayout, true), size: size, parts: 4)
@@ -1446,7 +1468,7 @@ struct AlbumTiles: View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
         // As many across as stand nearest Windows Phone's own tile (WP.columns): two across were covers of 185 pt folded
         // and 285 pt open upright. Whole rows only, about eight covers.
-        let n = WP.columns(cw, gap: S.gap)
+        let n = WP.flat() ? 2 : WP.columns(cw, gap: S.gap)
         let t = floor((cw - S.gap * CGFloat(n - 1)) / CGFloat(n))
         let shown = CoverTile.whole(items.count, across: n)
         if !items.isEmpty {
@@ -1473,7 +1495,7 @@ struct ArtistTiles: View {
     @Environment(\.pageWidth) private var pageWidth
     var body: some View {
         let cw = width ?? max(200, pageWidth - S.margin * 2)
-        let n = WP.columns(cw, gap: S.gap)
+        let n = WP.flat() ? 2 : WP.columns(cw, gap: S.gap)
         let t = floor((cw - S.gap * CGFloat(n - 1)) / CGFloat(n))
         let shown = CoverTile.whole(list.count, across: n)
         if !list.isEmpty {

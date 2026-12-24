@@ -228,10 +228,12 @@ struct PlayRing: View {
         let on = MusicWay.shared.opening == MusicWay.key(what, artist, title)
         Button { if PinMenu.shared.swallowsTap() { return }; MusicWay.shared.open(what, artist: artist, title: title) } label: {
             Image(systemName: "play.fill").font(.system(size: 12)).offset(x: 1)
-                .foregroundStyle(on ? .black : .white)
+                .foregroundStyle(on ? .black : .white.opacity(0.8))
                 .frame(width: 34, height: 34)
                 .background { if on { Circle().fill(.white) } }
-                .overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+                // No ring at rest: a white ring at the end of every row of a list was the loudest thing in it, beside three
+                // lines of words (12-23, the folded films' judge: "WP is two lines with air"). The glyph alone, where it was,
+                // still 44 pt to the touch; pressed, the white disc answers as before.
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }

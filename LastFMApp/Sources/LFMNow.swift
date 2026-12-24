@@ -293,7 +293,7 @@ struct NowHero: View {
             let playing = s.nowPlaying
             VStack(alignment: .leading, spacing: S.head) {
                 if titled {
-                    HubTitle(text: s.artist, size: layout == .column || layout == .short ? WP.title1 : WP.pt(88))
+                    HubTitle(text: s.artist, size: layout == .column || layout == .short ? WP.pt(72) : WP.pt(88))
                         .id(s.artist).transition(.opacity)
                 }
                 Group {
@@ -359,7 +359,7 @@ struct NowHero: View {
             }
         } else {
             VStack(alignment: .leading, spacing: S.head) {
-                if titled { HubTitle(text: "listening", size: WP.title1) }
+                if titled { HubTitle(text: "listening", size: WP.pt(72)) }
                 // Before the very first answer: a record turning slowly, never an empty box. (The symbol's own
                 // rotation, not a timeline worked out thirty times a second.)
                 Image(systemName: "opticaldisc").resizable().scaledToFit().foregroundStyle(.white.opacity(0.35))
@@ -673,11 +673,12 @@ struct RunRow: View {
         if let newest = run.first, let oldest = run.last {
             Button(action: toggle) {
                 // The same row as a song's (PlayedRow), its songs and their time on the line, WP's word at its end.
+                // The word says what the press does: it read "more" under an album's name, and the press opened no album.
                 // Beside Back, folded, "6 songs · 9:18 – 9:38 PM" was cut to "9:18 – 9:…" (run 185, history's first row): where
                 // the whole line won't fit, the times alone (the songs are counted when it opens).
                 PlayedRow(title: newest.album, line: "\(run.count) songs · " + (pageWidth >= 560 || w8 ? newest.artist : Self.span(oldest.date, newest.date)),
                           lineShort: pageWidth >= 560 || w8 ? nil : Self.span(oldest.date, newest.date),
-                          mark: pageWidth >= 560 && !w8 ? Self.span(oldest.date, newest.date) : nil, more: open ? "less" : "more", high: high) {
+                          mark: pageWidth >= 560 && !w8 ? Self.span(oldest.date, newest.date) : nil, more: open ? "hide" : "show", high: high) {
                     ArtView(newest.art, px: 156, corner: 6)
                 }
             }

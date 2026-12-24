@@ -946,7 +946,7 @@ struct WeekPicker: View {
                     Page(capsRow: true, scrolled: $scrolled) {
                         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
                             AppTitle(text: "charts", besideBack: true)
-                            HubTitle(text: "any time", size: WP.title1).padding(.bottom, S.head)
+                            HubTitle(text: "any time", size: WP.pt(72)).padding(.bottom, S.head)
                             AnyDays().padding(.horizontal, S.margin).padding(.bottom, S.section)
                             ForEach(years, id: \.self) { y in
                                 SectionHead(text: String(y)).padding(.horizontal, S.margin).padding(.top, y == years.first ? 0 : S.section).padding(.bottom, S.head)

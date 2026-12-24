@@ -70,8 +70,8 @@ struct HubPivot: View {
             FoldSplit {
                 Page {
                     VStack(alignment: .leading, spacing: 0) {
-                        AppTitle(text: title ?? hubName ?? Home.title).frame(height: ceil(WP.normal * 1.25 * min(max(k, 0.9), 1.3)) + 2, alignment: .top).turnstile(0)
-                        Text(first.header).font(.zuneLower(size: WP.title1 * min(max(k, 0.9), 1.2))).tracking(-1).foregroundStyle(.white)
+                        AppTitle(text: title ?? hubName ?? Home.title).frame(height: ceil(20 * min(max(k, 0.9), 1.3)) + 2, alignment: .top).turnstile(0)
+                        Text(first.header).font(.zuneLower(size: 58 * min(max(k, 0.9), 1.2))).tracking(-1).foregroundStyle(.white)
                             .lineLimit(1).fixedSize().padding(.leading, S.margin - 2).turnstile(0)
                             .accessibilityAddTraits(.isHeader)
                         first.content.padding(.top, S.head * 2)
@@ -677,11 +677,15 @@ struct WPPaging: ScrollTargetBehavior {
     @ObservationIgnored private var quietUntil = Date.distantPast
     func join(_ id: String, _ box: FrameBox, _ stamp: UUID) { live[id] = Place(box: box, stamp: stamp) }
     func leave(_ id: String, _ stamp: UUID) { if live[id]?.stamp == stamp { live[id] = nil } }
+    #if canImport(UIKit)
+    // The tiles on this Start and where each stands on the screen.
+    func places() -> [(id: String, rect: CGRect, box: FrameBox)] { live.compactMap { k, v in v.box.map { (k, $0.frame, $0) } } }
+    #endif
     // Nothing on Start moves by itself: with Reduce Motion, in the build's stills, under a scroll or a pan, in the edit state,
     // while a page turns, or under the hold menu.
     static var still: Bool {
         UIAccessibilityReduceMotion.on || UserDefaults.standard.bool(forKey: "tilesStill") || Store.shared.scrolling || HomeSwipe.moving
-            || PanBar.shared.shown || StartLayout.shared.editing || NavTransit.shared.inFlight || PinMenu.shared.open != nil
+            || LaunchHandover.up || PanBar.shared.shown || StartLayout.shared.editing || NavTransit.shared.inFlight || PinMenu.shared.open != nil
     }
     func start() {
         holders += 1

@@ -18,14 +18,15 @@ enum S {
     // from the left (12 + 12). In Windows Phone's own physical size (WP, LFMMetrics.swift: a pixel is 0.8 pt), not a
     // pixel as a point: that drew everything a quarter larger than WP and left no air (Richard, 12-23: "elements r too
     // big … not enough space … too SQUISHED, doesnt fit WP conventions at all").
-    static let margin: CGFloat = WP.margin    // a page's side inset (24 px: 19 pt; it was 24 pt)
-    static let section: CGFloat = WP.section  // between sections (38 pt; it was 36)
+    // Open flat (Windows 8.1, not Windows Phone) each keeps what it had: 24, 36, 12 and 30.
+    static var margin: CGFloat { WP.flat() ? 24 : WP.margin }    // a page's side inset (24 px: 19 pt; it was 24 pt)
+    static var section: CGFloat { WP.flat() ? 36 : WP.section }  // between sections (38 pt; it was 36)
     static let head: CGFloat = 12        // a section head (or a hub title) to its content
     static let gap: CGFloat = 12         // between rows, tiles, chips and cards side by side
     static let inner: CGFloat = 16       // a card's padding, and between the blocks inside it
     static let pair: CGFloat = 4         // a figure and its label; a title and its second line
     static let figures: CGFloat = 24     // between figures side by side
-    static let row: CGFloat = WP.rowGap  // between rows: 16 pt, 8 above and below a row (it was 12 under larger covers and names)
+    static var row: CGFloat { WP.flat() ? 12 : WP.rowGap }  // between rows: 16 pt, 8 above and below a row (it was 12 under larger covers and names)
     static let corner: CGFloat = 22      // cards
     static let art: CGFloat = 52         // a row's cover
     static let tile: CGFloat = 136       // a panorama's cover
@@ -38,7 +39,7 @@ enum S {
     static let soft = Color.white.opacity(0.6)
     // PhoneTextLargeStyle, 32 px Semilight (WP.large, 26 pt; it was 30): a list's names, a section's head
     // (PhoneTextGroupHeaderStyle is the same 32), the presets, the tags. They were 28, 30 and 32 for the one style.
-    static let large: CGFloat = WP.large
+    static var large: CGFloat { WP.flat() ? 30 : WP.large }
     // Windows Phone's dark chrome (PhoneChromeBrush, #1F1F1F): a tile or a ground with no picture and no colour of its own.
     // Never the accent for those: his friends, most without a picture, stood pink (Richard, 12-23).
     static let chrome = Color(white: 0.12)
@@ -51,7 +52,7 @@ enum S {
 // on purpose, never stopped at the bar's edge (Richard's phone, 2026-11-14: his name cut mid-word at the bar).
 struct HubTitle: View {
     let text: String
-    var size: CGFloat = WP.title1
+    var size: CGFloat = WP.pt(72)
     // How far it may shrink to fit. WP's page title is one size always, cut at the edge (fidelity-audit-1214 F4); only his
     // own name keeps his exception and is always whole (0.3, "also look at my username", 11-14).
     var least: CGFloat = 1
@@ -716,6 +717,13 @@ private struct FilmAimProbe: UIViewRepresentable {
         let c = CGPoint(x: r.midX, y: r.midY)
         // On screen and clear of the edges (a pivot builds its neighbours off to the side).
         guard c.x > 24, c.x < w.width - 24, c.y > 24, c.y < w.height - 24 else { return }
+        put(name, c, w)
+        // A Start tile's corner too ("tile-profile-corner"), a fifth of the way in from its top left: pressed at its middle a
+        // tile only sinks, as Windows Phone's does, and a film of that shows no tilt (run 217, home-tap 34.33: the tile 6 %
+        // smaller from one frame to the next and flat, read as "no tilt seen"). Pressed here it tips toward the finger.
+        if name.hasPrefix("tile-") { put(name + "-corner", CGPoint(x: r.minX + r.width * 0.2, y: r.minY + r.height * 0.2), w) }
+    }
+    private static func put(_ name: String, _ c: CGPoint, _ w: CGRect) {
         if let p = last[name], abs(p.x - c.x) < 2, abs(p.y - c.y) < 2 { return }
         last[name] = c
         let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("aim.txt")
@@ -794,8 +802,9 @@ enum Diag {
         let lay = String(format: "%.0fx%.0f %@", wb.width, wb.height, wb.width > wb.height ? "w8" : "wp")
         if wb.width > 0, lay != layout { layout = lay; lines.append(String(format: "t %5.1f layout ", now - began) + lay) }
         // (pager: how many times a pivot told its names where it is in this second; in a drag it should match the frames.)
-        lines.append(String(format: "t %5.1f frames %3d late %2d missed %3d longest_ms %4.0f pager %3d", now - began, second.frames, second.late, second.missed, second.longest * 1000, PagerMotion.moves))
-        PagerMotion.moves = 0
+        // (laid: how many times a page's readers were asked for its layout in this second, LaidCount.)
+        lines.append(String(format: "t %5.1f frames %3d late %2d missed %3d longest_ms %4.0f pager %3d laid %3d", now - began, second.frames, second.late, second.missed, second.longest * 1000, PagerMotion.moves, LaidCount.n))
+        PagerMotion.moves = 0; LaidCount.n = 0
         second = (0, 0, 0, 0); mark = now
         peakMB = max(peakMB, Self.footprintMB())
         let head = String(format: "total seconds %.1f frames %d late %d missed %d longest_ms %.0f interval_ms %.1f peak_mb %.0f", now - began, total.frames, total.late, total.missed, total.longest * 1000, interval * 1000, peakMB)

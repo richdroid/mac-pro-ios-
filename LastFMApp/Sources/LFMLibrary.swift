@@ -460,7 +460,7 @@ struct LibrarySearchPage: View {
         // On the same title line as every detail page (capsRow; run 150 review B5: 140 px lower upright).
         Page(capsRow: true) {
             VStack(alignment: .leading, spacing: S.head) {
-                VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library", besideBack: true); HubTitle(text: "search", size: WP.title1) }
+                VStack(alignment: .leading, spacing: 0) { AppTitle(text: "library", besideBack: true); HubTitle(text: "search", size: WP.pt(72)) }
                 TextField("", text: Binding(get: { m.query }, set: { m.query = $0 }), prompt: Text("artists, albums and songs").foregroundStyle(.black.opacity(0.45)))
                     .font(.zune(size: WP.pt(20)))
                     .foregroundStyle(.black)

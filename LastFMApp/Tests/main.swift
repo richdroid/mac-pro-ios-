@@ -1352,5 +1352,25 @@ do {
     }
 }
 
+// The old page in the new shape until the new one is drawn (LFMSettle.swift, TurnRule.whole).
+do {
+    let up = CGSize(width: 669, height: 951), flat = CGSize(width: 951, height: 669), shut = CGSize(width: 466, height: 678)
+    check(abs(TurnRule.whole(up, in: flat) - 669.0 / 951) < 0.001 && abs(TurnRule.whole(shut, in: CGSize(width: 678, height: 466)) - 466.0 / 678) < 0.001, "turn: the old page whole in the new shape")
+    check(TurnRule.whole(shut, in: up) == 1 && TurnRule.whole(up, in: up) == 1 && TurnRule.whole(.zero, in: up) == 1 && TurnRule.whole(up, in: .zero) == 1, "turn: never larger than it was")
+}
+
+// Which tiles an opening turns to new faces (LFMSettle.swift, HandoverRule).
+do {
+    let w = 100, h = 100
+    var a = [UInt8](repeating: 60, count: w * h * 4), b = a
+    for i in b.indices { b[i] = UInt8(60 + (i * 7) % 30) }
+    check(!HandoverRule.changed(a, b, width: w, x: 10, y: 10, w: 40, h: 40), "handover: the same face drawn another way has not changed")
+    // Other words: two lines of them, a twentieth of the tile.
+    for y in 40..<43 { for x in 14..<40 { b[(y * w + x) * 4] = 240 } }
+    check(HandoverRule.changed(a, b, width: w, x: 10, y: 10, w: 40, h: 40) && !HandoverRule.changed(a, b, width: w, x: 60, y: 10, w: 30, h: 40), "handover: other words have, and only the tile they are on")
+    a = [UInt8](repeating: 200, count: w * h * 4)
+    check(HandoverRule.changed(a, b, width: w, x: -20, y: 80, w: 40, h: 60) && !HandoverRule.changed(a, b, width: w, x: 200, y: 10, w: 40, h: 40) && HandoverRule.changed(a, [], width: w, x: 0, y: 0, w: 9, h: 9), "handover: half off the screen, wholly off it, nothing to compare with")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

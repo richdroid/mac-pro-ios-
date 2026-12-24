@@ -287,7 +287,8 @@ struct MusicRow: View {
         .clearOfBox()
         .accessibilityElement(children: .contain)
     }
-    private var side: CGFloat { w8 ? 64 : 76 }
+    // (76 px of Windows Phone's, 61 pt: it was 76 pt, half as large again as a list's cover.)
+    private var side: CGFloat { w8 ? 64 : WP.flat() ? 76 : WP.len(76) }
 }
 
 struct FriendArtistRow: View {

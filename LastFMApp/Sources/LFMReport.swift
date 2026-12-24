@@ -66,7 +66,7 @@ struct ReportPage: View {
                     AppTitle(text: "report", besideBack: true)
                     // A stretch's name is the title ("the past 3 days"): folded it steps down further than a page's name
                     // before it would be cut (run 174 review, #52: "the past 3 d" still cut at the strip at 70 %).
-                    HubTitle(text: name, size: WP.title1, least: 0.52)
+                    HubTitle(text: name, size: WP.pt(72), least: 0.52)
                 }
                 // (S.head from a title to what follows, on every pushed page: BioPage.)
                 .padding(.bottom, S.head - S.section)

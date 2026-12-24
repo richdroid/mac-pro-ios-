@@ -159,7 +159,8 @@ final class StallSampler: @unchecked Sendable {
     // review, prof-posture-home: dladdr 1,304 ms). Only the four frames nearest the leaf still get a symbol by dladdr.
     private struct Img { let lo: UInt64; let hi: UInt64; let name: String; let app: Bool }
     private var imgs: [Img] = []
-    private func loadImages() {
+    private func loadImages() { imgs = readImages() }
+    private func readImages() -> [Img] {
         var out: [Img] = []
         for i in 0..<_dyld_image_count() {
             guard let h = _dyld_get_image_header(i), let c = _dyld_get_image_name(i) else { continue }
@@ -181,9 +182,10 @@ final class StallSampler: @unchecked Sendable {
                 p = p.advanced(by: Int(lc.cmdsize))
             }
         }
-        imgs = out.sorted { $0.lo < $1.lo }
+        return out.sorted { $0.lo < $1.lo }
     }
-    private func image(_ a: UInt64) -> Img? {
+    private func image(_ a: UInt64) -> Img? { Self.image(a, in: imgs) }
+    private static func image(_ a: UInt64, in imgs: [Img]) -> Img? {
         var lo = 0, hi = imgs.count - 1
         while lo <= hi {
             let m = (lo + hi) / 2
@@ -234,6 +236,51 @@ final class StallSampler: @unchecked Sendable {
         }
     }
 
+    // After a long drag (films only): its stalls are written out at once, by their images and offsets alone (the app's own
+    // frames are named on the runner by atos, as ever; no symbol is looked up here). The namer runs at background priority and
+    // looks symbols up with dladdr, slow on the simulator's unshared libraries, so that it never lengthens the stall it
+    // names; on a runner with no idle time the launch's own stall can then take it longer than the film lasts. Run 217 has a
+    // stall file for 14 of its 63 folded films and none for either drag from the edge, whose every second missed 8 to 27
+    // frames. What is written here the namer passes over.
+    private let keepLock = NSLock()
+    private var recent: [(at: CFTimeInterval, start: Double, ms: Double, raw: [[UInt64]])] = []
+    private var written = Set<UInt64>()
+    private let dragQueue = DispatchQueue(label: "rotation.stalls.drag", qos: .utility)
+    private var dragImgs: [Img] = []
+    private static func key(_ at: CFTimeInterval) -> UInt64 { UInt64(max(0, at) * 1_000_000) }
+    private static let fileLock = NSLock()
+    private static func append(_ lines: [String]) {
+        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("stalls.txt")
+        let data = Data((lines.joined(separator: "\n") + "\n").utf8)
+        fileLock.lock(); defer { fileLock.unlock() }
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
+        else { try? data.write(to: url) }
+    }
+    // `since`: when the finger came down (the touch's own stamp, the display link's clock).
+    func flush(since t: CFTimeInterval) {
+        guard StallSampler.always else { return }
+        dragQueue.async { [self] in
+            keepLock.lock()
+            let mine = recent.filter { $0.at >= t - 0.05 }
+            for m in mine { written.insert(Self.key(m.at)) }
+            recent.removeAll { $0.at >= t - 0.05 }
+            keepLock.unlock()
+            guard !mine.isEmpty else { return }
+            if dragImgs.isEmpty { dragImgs = readImages() }
+            var lines: [String] = []
+            for m in mine {
+                lines.append(String(format: "stall t %.2f ms %.0f", m.start, m.ms))
+                for st in m.raw {
+                    lines.append("  " + st.map { a -> String in
+                        guard let img = Self.image(a, in: dragImgs) else { return String(format: "0x%llx", a) }
+                        return img.app ? String(format: "@%@+0x%llx", img.name, a - img.lo) : img.name + "`+" + String(format: "0x%llx", a - img.lo)
+                    }.joined(separator: " | "))
+                }
+            }
+            Self.append(lines)
+        }
+    }
+
     // Called on the sampling thread: the stall's raw addresses copied out, the buffer free again at once, and the naming
     // and writing done by the namer.
     private func write(from: Int, to: Int, start: Double, ms: Double, at: CFTimeInterval) {
@@ -247,7 +294,19 @@ final class StallSampler: @unchecked Sendable {
         used = from
         guard !raw.isEmpty else { return }
         let always = StallSampler.always
+        if always {
+            // Kept raw for a while, for flush(): the last 30 s, 600 stalls at most.
+            keepLock.lock()
+            recent.append((at, start, ms, raw))
+            recent.removeAll { $0.at < at - 30 }
+            if recent.count > 600 { recent.removeFirst(recent.count - 600) }
+            keepLock.unlock()
+        }
         namer.async { [self] in
+            if always {
+                keepLock.lock(); let done = written.contains(Self.key(at)); keepLock.unlock()
+                if done { return }
+            }
             quiet()
             var count = 0
             // On the phone: only the stall's middle sample is kept (with the episode it fell in), so only it is named.
@@ -259,10 +318,7 @@ final class StallSampler: @unchecked Sendable {
             }
             var lines = [String(format: "stall t %.2f ms %.0f", start, ms)]
             for st in raw { lines.append("  " + named(st, &count).joined(separator: " | ")) }
-            let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("stalls.txt")
-            let data = Data((lines.joined(separator: "\n") + "\n").utf8)
-            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
-            else { try? data.write(to: url) }
+            Self.append(lines)
         }
     }
 }
