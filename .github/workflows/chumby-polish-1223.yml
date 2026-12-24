@@ -13,7 +13,10 @@ name: Chumby polish check (chumby-polish-1223)
 #  - typing-*.mp4: Tinker taken to the X widget's account field by the page itself, the keyboard up at about 8 s after
 #    launch, "sample" typed, the keyboard down. Sideways the right pane must stay where it is as the keyboard comes, and
 #    in every posture the typed letters must sit whole above the keyboard. typing-*-log.txt has the split's size
-#    ("split size", which must not change when the keyboard comes) and the room given under it ("split under keyboard");
+#    ("split size", which must not change when the keyboard comes), the room given under it ("split under keyboard",
+#    the keyboard's own height, once), and the inside of it: "pane right" (the right pane's frame and safe area, which
+#    must not change sideways) and "xaccount row" (the field's row: one x and one width from start to end). The pane
+#    moves once as the keyboard comes, by as much as shows the field, and nothing the keyboard doesn't cover moves else;
 #  - tone-*.mp4 (the mock's toneslow scene): an alarm's sound page pushed, a tone tried at about 11 s (a wheel, then
 #    Stop), Stop pressed 4 s later (a wheel, then the play mark back). tonefail-open.mp4: the Stop is turned down, Stop
 #    comes back with its note, and both go when the tone is over by itself;

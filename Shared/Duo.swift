@@ -185,6 +185,22 @@ extension View {
     func holdsWhileMoving(_ name: String) -> some View { modifier(HoldsWhileMoving(name: name)) }
 }
 
+// For the build's films (-swipeLog YES, never on the phone): where a view is, its size and its safe area, each time any of
+// them changes. Put behind a pane or a row, it shows in numbers a frame where that pane or row was laid out elsewhere or
+// wider (the keyboard's arrival open flat, 12-23). `place: false` leaves out where it is, for a row that scrolls.
+struct InsideLog: View {
+    let name: String
+    var place = true
+    var body: some View {
+        Color.clear.onGeometryChange(for: [CGFloat].self) { g in
+            let f = g.frame(in: .global), i = g.safeAreaInsets
+            return ((place ? [f.minX, f.minY, f.width, f.height] : [f.minX, 0, f.width, 0]) + [i.top, i.leading, i.bottom, i.trailing]).map { ($0 * 2).rounded() / 2 }
+        } action: { v in
+            SwipeLog.note(String(format: "%@ x %.1f y %.1f size %.1fx%.1f insets t%.1f l%.1f b%.1f r%.1f", name, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]))
+        }
+    }
+}
+
 // For the build's films of a page swiped off (-swipeLog YES, never on the phone): every reading a page takes and when the
 // move began and ended, to Caches/swipe-log.txt, so a page that changes as it slides is caught in numbers, not only seen.
 enum SwipeLog {
@@ -477,6 +493,10 @@ struct FoldSplit<L: View, R: View>: View {
     // across, printed over the left one, for about a third of a second (gate A round 6, typing-openup 19.195-19.443).
     // So the split keeps the size it has without the keyboard, and each pane is told how much of its foot the keyboard
     // covers as safe area, where its own list keeps its rows clear. Left off, nothing here changes.
+    // That room is the keyboard's own height and no more, given in one step and never animated: iOS brings the field
+    // being typed in just clear of it, once. With more room handed over little by little and a second scroll to the
+    // pane's middle on top (12-23), the right pane ran under the side strip to the screen's edge for a frame, went past
+    // its place and dropped back 27 pt (film typing-open 17.9 to 18.2).
     var underKeyboard = false
     init(underKeyboard: Bool = false, @ViewBuilder _ left: () -> L, @ViewBuilder right: () -> R) {
         self.underKeyboard = underKeyboard; self.left = left(); self.right = right()
@@ -578,8 +598,12 @@ struct FoldSplit<L: View, R: View>: View {
                     right.padding(.leading, use.gutter)
                         .safeAreaPadding(.bottom, under)
                         .scrollIndicators(twoPanes ? .hidden : .automatic, axes: .vertical)
+                        // For the build's typing films (-swipeLog): the pane's own frame and safe area, which the
+                        // split's size says nothing of (the split kept its size while this pane lost the side strip's inset).
+                        .background { if SwipeLog.on { InsideLog(name: "pane right") } }
                 }
                 .arrangementViewStyle(.split)
+                .transaction(value: under) { $0.animation = nil }
                 .onChange(of: read, initial: true) { _, v in
                     take()
                     SwipeLog.note("split ratio \(v.ratio.map { String(format: "%.3f", $0) } ?? "nil") gutter \(Int(v.gutter))\(blind ? " (no crease)" : "")\(NavTransit.shared.inFlight ? " (moving)" : "") using \(use.ratio.map { String(format: "%.3f", $0) } ?? "nil")")

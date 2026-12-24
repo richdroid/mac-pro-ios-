@@ -422,12 +422,14 @@ struct TwoPane<L: View, R: View>: View {
             // Content only, side by side: navigation stays outside (HIG, "Arrangement views"). Pages and editors go over
             // the tab as the system's push or sheet, in every posture (Tinker's See all is the right pane, gate A 12-21).
             // The keyboard comes up over the panes, never resizing them (12-23: the right pane jumped over the left one and
-            // slid back); each pane's list keeps its rows clear of it.
+            // slid back); each pane's list keeps its rows clear of it. The split hands the lists the keyboard's own height,
+            // once, and nothing is added to it here (no `typingPad`): a second, animated change of the same room was a
+            // second move of the pane.
             FoldSplit(underKeyboard: true) {
-                List { Group { left }.listRowBackground(GlassRow()) }.typingPad()
+                List { Group { left }.listRowBackground(GlassRow()) }
             } right: {
                 // A blank title row, so both panes start level.
-                PaneFader(faded: rightFaded) { List { if !rightTitled { PageTitle(" ") }; Group { right }.listRowBackground(GlassRow()) }.typingPad() }
+                PaneFader(faded: rightFaded) { List { if !rightTitled { PageTitle(" ") }; Group { right }.listRowBackground(GlassRow()) } }
             }
             .seaList()
             .animation(.snappy, value: model.unreachable)
@@ -550,12 +552,12 @@ struct TypingPad: ViewModifier {
     @Environment(\.typingAir) private var air
     func body(content: Content) -> some View { content.safeAreaPadding(.bottom, air) }
 }
-// A field's row, brought clear of the keyboard once the keyboard has taken its room. Where iOS has already done it (one
-// column), the row is in view and nothing moves; two panes side by side, where the keyboard comes up over the panes, this
-// is what brings it up, to the middle of what is left.
+// A field's row, brought clear of the keyboard once the keyboard has taken its room: the least scroll that shows it, in
+// every posture. Where iOS has already done it the row is in view and nothing moves. Never to the middle of what is
+// left: two panes side by side, that was a second, longer move after iOS's own, past where the list could rest, and
+// the pane dropped back (film typing-open 17.9 to 18.2, 12-23).
 struct RevealsWhenTyping: ViewModifier {
     @Environment(\.typingAir) private var air
-    @Environment(\.paneLayout) private var panes
     let id: String, on: Bool, scroll: ScrollViewProxy
     func body(content: Content) -> some View {
         content.onChange(of: on && air > 0) { _, up in
@@ -563,7 +565,7 @@ struct RevealsWhenTyping: ViewModifier {
             Task { @MainActor in
                 // A beat later: the lists have the keyboard's room by then.
                 try? await Task.sleep(nanoseconds: 60_000_000)
-                withAnimation(.snappy) { if panes { scroll.scrollTo(id, anchor: .center) } else { scroll.scrollTo(id) } }
+                withAnimation(.snappy) { scroll.scrollTo(id) }
             }
         }
     }
@@ -3290,6 +3292,8 @@ struct TinkerTab: View {
                     .focused($accountFocused)
             } icon: { Image(systemName: "plus.circle.fill").font(.body.weight(.semibold)).foregroundStyle(ChumbyPalette.acc(dark)) }
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                // For the build's typing films: the row's own width, which changes if its pane is laid out wider.
+                .background { if SwipeLog.on { InsideLog(name: "xaccount row", place: false) } }
                 .id("xaccount").revealsWhenTyping("xaccount", on: accountFocused, in: scroll)
             if let f = model.failed("twset") { FailNote(text: f) }
             Picker("Tweet order", selection: order.ticking()) {
