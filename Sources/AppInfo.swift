@@ -47,6 +47,8 @@ struct AppInfoView: View {
     @State private var answer: IPAAnswer?
     // The Mac answered that it doesn't know this request (one from before it): the page shows what the Apps tab knows.
     @State private var oldMac = false
+    // The app being removed from the Mac, from the press until the page closes.
+    @State private var removing: Status.SeedApp?
     // Kept on the phone, so the page opens drawn, as Version History does, while the Mac is asked again.
     @MainActor static var known: [String: IPAAnswer] = {
         // The build's film of a first-ever open starts with nothing kept.
@@ -129,6 +131,12 @@ struct AppInfoView: View {
                         }
                     }
                 }
+            }
+            // Last on the page (the right pane's, open flat): the Mac's copy of an app he added, taken off the Mac.
+            // (Kept from the press on: once the Mac has let it go the app is no longer in its list, and the row has to
+            // stay to say so.)
+            if side != .left, let a = removing ?? app.flatMap({ AppRemoval.offered($0, bundle: info?.bundle) ? $0 : nil }) {
+                AppRemoval(app: a, model: model) { removing = a }
             }
         }
         .contentMargins(.top, 4, for: .scrollContent)
@@ -320,5 +328,84 @@ struct AppInfoView: View {
             catch { if answer == nil { oldMac = true }; return }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
         }
+    }
+}
+
+// An app he added himself, removed from the Mac (the Mac's `ios-remove`: it deletes its copy of the package and the copy
+// it signed for this iPhone, nothing else; the phone is not touched). Asked once, said done only when the Mac's own list
+// no longer has it (the Mac answers yes to the request whatever happened), and said why when it isn't.
+struct AppRemoval: View {
+    let app: Status.SeedApp
+    let model: AppModel
+    var began: () -> Void = {}
+    @Environment(\.dismiss) private var dismiss
+    enum Stage: Equatable { case idle, removing, done, failed(String) }
+    @State private var stage: Stage = .idle
+    @State private var asking = false
+
+    // Only what he put there himself (`picked`, the Mac's mark for an app added from the phone). Never his own apps:
+    // the three from TestFlight, Rotation, or anything carrying his apps' bundle prefix, whatever the Mac marks.
+    static let never: Set<String> = Status.SeedApp.ourFiles.union(["LastFM.ipa", "Rotation.ipa"])
+    static func offered(_ a: Status.SeedApp, bundle: String?) -> Bool {
+        guard a.picked == true, a.own, !a.testFlight, !a.file.isEmpty, !never.contains(a.file) else { return false }
+        if let b = bundle, b.hasPrefix("local.macpro.") { return false }
+        return !["Rotation", "Mac Pro", "Chumby", "Mint Remote", "TV Remote"].contains(a.name)
+    }
+
+    var body: some View {
+        Section {
+            switch stage {
+            case .done:
+                Label("Removed from the Mac", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+            default:
+                Button(role: .destructive) { asking = true } label: {
+                    HStack {
+                        Text(stage == .removing ? "Removing…" : "Remove from the Mac…")
+                        Spacer()
+                        if stage == .removing { ProgressView() }
+                    }
+                }
+                .disabled(stage == .removing)
+                .accessibilityIdentifier("appinfo.remove")
+                if case .failed(let why) = stage { FailText(why) }
+            }
+        } footer: {
+            if stage != .done { Text("The Mac deletes its copy, so it can’t install or update \(app.name) any more. The app on this iPhone stays until you delete it there.") }
+        }
+        .confirmationDialog("Remove \(app.name) from the Mac?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { Task { await remove() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The Mac deletes its copy and stops offering updates for it. The app on this iPhone stays until you delete it there.")
+        }
+    }
+
+    private func remove() async {
+        began()
+        withAnimation(Motion.quick) { stage = .removing }
+        let file = app.file
+        do { try await model.api.action("ios-remove", ["file": file]) }
+        catch {
+            // No word back may still be a removal: the Mac's list decides below. Anything else is its no.
+            if !MacReply.unheard(error) { withAnimation(Motion.quick) { stage = .failed("Not removed: " + AppModel.say(error)) }; return }
+        }
+        let asked = Date()
+        var heard = false
+        for i in 0..<10 {
+            if !heard, Date().timeIntervalSince(asked) > 20 { break }
+            if i > 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
+            guard let now = await model.reading(since: asked) else { continue }
+            heard = true
+            // Gone from the Mac's own apps (a copy on the phone may still be listed, as an app the Mac doesn't hold).
+            if !(now.iosApps?.apps ?? []).contains(where: { $0.file == file && $0.own }) {
+                Haptic.fire(.done)
+                withAnimation(Motion.quick) { stage = .done }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                dismiss()
+                return
+            }
+        }
+        Haptic.fire(.fail)
+        withAnimation(Motion.quick) { stage = .failed(heard ? "Not removed: the Mac still lists \(app.name)." : "The Mac was asked, but hasn’t answered since. Its list will show whether it went.") }
     }
 }
