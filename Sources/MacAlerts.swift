@@ -59,7 +59,7 @@ struct AlertBanner: View {
     let alerts: [Status.Alert]
     @AppStorage(AlertDismissals.key) private var dismissedRaw = ""
     private static var posed = false
-    var shown: [Status.Alert] { let d = AlertDismissals.set(dismissedRaw); return alerts.filter { !d.contains($0.dismissKey) } }
+    var shown: [Status.Alert] { let d = AlertDismissals.set(dismissedRaw); return alerts.filter { !d.contains($0.dismissKey) && !($0.kind == "claude" && ClaudeSignedIn.justNow) } }
     func dismiss(_ a: Status.Alert) {
         withAnimation(.snappy) { AlertDismissals.dismiss(a) }
         AlertWatch.shared.putAway(a.id)

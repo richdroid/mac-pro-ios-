@@ -1666,7 +1666,7 @@ struct Hero: View, Equatable {
             Text("Mac Pro").font(.system(size: 28, weight: .bold)).padding(.top, 6)
             Text("Late 2013 · macOS \(macos) · up \(up)").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             // Claude's usage running out isn't the Mac being unwell: it has its banner row, and stays out of this.
-            HeroChips(alerts: alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" }, healthBad: healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
+            HeroChips(alerts: alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" && !($0.kind == "claude" && ClaudeSignedIn.justNow) }, healthBad: healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
                 model.macPage = .health
             }
             .padding(.top, 9)
@@ -2325,7 +2325,7 @@ struct ClaudeTab: View {
     var body: some View {
         if side != .right {
             // Claude's sign-in needs him, or soon will: above everything, since nothing below runs without it.
-            if let a = s.claude.auth, a.needed || a.expiring { ClaudeSignInCard(auth: a) }
+            if let a = s.claude.auth, a.expiring || (a.needed && !ClaudeSignedIn.justNow) { ClaudeSignInCard(auth: a) }
             LimitsSection(s: s)
             Section("Sessions on this Mac (\(s.claude.sessions.count))") {
                 if s.claude.sessions.isEmpty { Text("None running").foregroundStyle(.secondary) }

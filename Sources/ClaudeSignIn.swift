@@ -25,6 +25,13 @@ enum ClaudeCode {
 
 // At the top of the Claude tab while the sign-in needs him: what's wrong and the one thing to do. Ending soon is one
 // compact row, so the sessions stay where he expects them for those three days (Claude tab order, 2026-11-10).
+// He has just signed Claude in from this iPhone, and the Mac said so. For a minute and a half a status that still says
+// "needed" is an old one (the Mac answers from its last drawn status and raises its alerts once a minute).
+enum ClaudeSignedIn {
+    @MainActor static var at: Date?
+    @MainActor static var justNow: Bool { at.map { Date().timeIntervalSince($0) < 90 } ?? false }
+}
+
 struct ClaudeSignInCard: View {
     @EnvironmentObject var model: AppModel
     let auth: Status.ClaudeAuth
@@ -350,6 +357,12 @@ struct ClaudeSignInSheet: View {
                     email = a.email ?? email; until = a.expiresAt; restarted = a.restarted == true
                     step = .done
                     Haptic.fire(.done)
+                    // Signed in on the Mac's own word: its card, its banner row and its notice go now. The Mac's next
+                    // status is often one drawn before the sign-in, and still said "needs signing in" for up to a minute.
+                    ClaudeSignedIn.at = Date()
+                    AlertWatch.shared.putAway("claude:signin")
+                    await model.refresh()
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
                     await model.refresh()
                 } else if a.restart == true {
                     Haptic.fire(.fail); note = a.say; url = nil; step = .failed

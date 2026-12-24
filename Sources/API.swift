@@ -421,7 +421,9 @@ struct API {
         let (data, response) = try await session.data(for: r)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw APIError.signInNeeded }
-        if code == 404 { throw APIError.message("The Mac dashboard can’t sign Claude in yet. Restart it under Connections.") }
+        // Only a Mac that doesn't have the sign-in at all; a 404 with its own reason ("Only through Tailscale.") is said as it is.
+        if MacReply.older(code, data) { throw APIError.message("The Mac dashboard can’t sign Claude in yet. Restart it under Connections.") }
+        if code == 404 { throw APIError.reply(code, data) }
         if let a = try? JSONDecoder().decode(ClaudeLogin.self, from: data) { return a }
         throw APIError.status(code)
     }
