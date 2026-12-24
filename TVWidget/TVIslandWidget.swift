@@ -91,7 +91,11 @@ struct IslandTitles: View {
         // Whole, never cut: each on one line when they fit, else both wrap (to two lines at most).
         ViewThatFits(in: .horizontal) {
             titles(titleLines: 1, subLines: 1)
-            titles(titleLines: 2, subLines: 2)
+            // Two lines each, and past that the whole words that fit: never dots.
+            VStack(alignment: .leading, spacing: 2) {
+                WholeLines(text: state.title, font: .system(size: under ? 16 : 15, weight: .semibold), smaller: .system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                if under { WholeLines(text: state.subtitle, font: .system(size: 13), smaller: .system(size: 12)).foregroundStyle(.white.opacity(0.62)) }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
