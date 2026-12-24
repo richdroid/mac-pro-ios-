@@ -130,10 +130,12 @@ jobs:
             cp "$C/Library/Caches/stalls.txt" dist/$n-stalls-$P.txt 2>/dev/null || true
           }
           # 12-23, round two: only what the judge sent back, the upright phone first (the first run had no time for it).
-          for P in openup open closed; do
+          # 12-24: the upright phone passed at 2d9a0c8. `rotate` turns from where the phone stands, so folded and flat come first
+          # and are never turned (after openup they were filmed the wrong way round).
+          for P in closed open; do
             case $P in
               closed) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose closed || true; d=1 ;;
-              open) $D "$DEVICE" pose open || true; sleep 3; $D "$DEVICE" rotate 0 || true; d=3 ;;
+              open) $D "$DEVICE" rotate 0 || true; $D "$DEVICE" pose open || true; d=3 ;;
               openup) $D "$DEVICE" pose open || true; sleep 3; $D "$DEVICE" rotate 1 || true; d=3 ;;
             esac
             sleep 5
