@@ -400,7 +400,10 @@ film_once() {
       ready) c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null); n=0
         while ! grep -qx "${arg}" "$c/Library/Caches/ready.txt" 2>/dev/null && [ $n -lt 90 ]; do sleep 0.5; n=$((n + 1)); done
         echo "ready $name $arg after $((n / 2)) s"; [ $n -ge 90 ] && echo "::warning::READY TIMEOUT $name $arg";;
-      side) $D "$DEVICE" drag 0.8 ${Y:-0.75} 0.2 ${Y:-0.75} 0.25 || echo "drag failed";;
+      # (SX1, SX2: a wider swipe for a film that is not about the swipe itself and must be on the next page whatever the
+      # runner does to it. 0.8 to 0.2 moves a pivot 0.56 of a page, let go at rest, with half a page the line: run 217's
+      # edge-back-pivot got the drag's first quarter second late, followed 0.44 and sprang back, "land 0 drag 0.44 v 0.00".)
+      side) $D "$DEVICE" drag ${SX1:-0.8} ${Y:-0.75} ${SX2:-0.2} ${Y:-0.75} 0.25 || echo "drag failed";;
       sideback) $D "$DEVICE" drag 0.2 ${Y:-0.75} 0.8 ${Y:-0.75} 0.25 || echo "drag failed";;
       sideslow) $D "$DEVICE" drag 0.75 ${Y:-0.75} 0.35 ${Y:-0.75} 1.2 || echo "drag failed";;
       # A slow drag well under half a page anywhere (a panorama section and an open-flat pane are narrower than the
