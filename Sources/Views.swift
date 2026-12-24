@@ -2292,6 +2292,8 @@ struct ClaudeTab: View {
             // The Mac starts it again by itself within seconds; done is said on its own word that it's running.
             let asked = Date()
             for _ in 0..<10 where !up {
+                // About 40 s of looking in all, however slowly the Mac answers (ten full waits were over two minutes).
+                if Date().timeIntervalSince(asked) > 40 { break }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 // Only a reading asked for since counts: the last one kept says "running" from before.
                 up = await model.reading(since: asked)?.claude.remoteControl == true

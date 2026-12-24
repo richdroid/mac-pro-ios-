@@ -759,6 +759,9 @@ final class AppModel: ObservableObject {
         let asked = Date()
         var heard = false
         for _ in 0..<9 {
+            // A Mac that says nothing at all is given about 20 s, as an app being opened is: nine full waits kept every
+            // Quit spinning and dimmed for two minutes.
+            if !heard, Date().timeIntervalSince(asked) > 20 { break }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard let now = await reading(since: asked) else { continue }
             heard = true
