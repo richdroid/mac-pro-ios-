@@ -673,7 +673,8 @@ function chumbyScene(q, s) {
   if ((scene === 'livenap' || scene === 'livenapfail') && !chumbyLive[scene]) { const st = JSON.parse(JSON.stringify(data.state)); st.alarms = [...st.alarms, alarm({ name: 'Nap', when: 'once', time: String(Math.floor(Date.now() / 60000) + 21), duration: '5' })]; chumbyLive[scene] = { sys: { ...data.sys, ring: '' }, state: st, ...(scene === 'livenapfail' ? { failsLeft: 1 } : {}) }; }
   if (scene === 'livenap' && q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), 4000); return s; }; }
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); return true; };
-  // The backup birdsong (12-23, the 12-24 device build's answers): a=ring says "backup" on with an empty ring line until
+  // The Chumby's backup (12-23, the 12-24 device build's answers; a plain alarm beep since that evening, "Backup beep" in
+  // the app, the scenes keeping their names): a=ring says "backup" on with an empty ring line until
   // Stop (cmd ringoff) is answered "backup stopped" 1.5 s later. birdsongfail: the Stop gets no answer worth the name.
   if (scene === 'birdsong' || scene === 'birdsongfail') {
     const t = Math.floor(Date.now() / 1000), b = (birdsongs[scene] = birdsongs[scene] || { since: t - 40, on: true });

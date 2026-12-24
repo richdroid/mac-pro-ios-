@@ -1010,6 +1010,7 @@ actor AlarmWriter {
 
     static let fullText = "The Chumby holds 16 alarms. Delete one, then try again."
     // The Chumby's own reasons, in words.
+    static let backupRefusal = "the backup "
     static func explain(_ e: Error) -> String {
         switch e {
         case ChumbyError.waiting(let why): return "Waiting: \(why)."
@@ -1026,8 +1027,9 @@ actor AlarmWriter {
             case "an alarm is ringing": return "An alarm is ringing, so nothing was changed."
             case "can't read": return "The Chumby couldn’t read its alarms. Nothing was changed."
             default:
-                // A Snooze while only the backup birdsong plays (the 12-24 device build's 409).
-                if m.hasPrefix("the backup birdsong") { return "That’s the backup birdsong. Stop ends it." }
+                // A Snooze while only the Chumby's backup plays (the 12-24 device build's 409: "the backup birdsong is
+                // playing: Stop ends it", and since the backup became a plain beep, 12-23, "the backup …" something else).
+                if m.hasPrefix(Self.backupRefusal) { return "That’s the backup beep. Stop ends it." }
                 return m.hasPrefix("bad ") ? "The Chumby turned that down (\(m))." : m
             }
         case is URLError: return ChumbyWords.notAnswering + "."
@@ -1036,6 +1038,8 @@ actor AlarmWriter {
     }
 }
 
+// 12-23, Richard: "no bugle omg its so undignified use a standard alarm sound". The Chumby's backup is a plain alarm
+// beep now, and everything he reads says "backup beep". The names in the code (RingBirdsong, birdsong) stay as they were.
 // The Chumby's backup birdsong (its chbackup.sh): an alarm never rang, or restarts cut its ring three times, so the
 // Chumby plays birdsong for up to five minutes instead. Its ring line stays empty then, so a phone that reads only the
 // line says "quiet" while the room rings. From the 12-24 device build a=ring (and every command's `now`) says so:
@@ -1051,11 +1055,54 @@ struct RingBirdsong: Decodable, Equatable, Sendable {
         guard let a = try? JSONDecoder().decode(Answer.self, from: data), let b = a.backup, b.on else { return nil }
         return b
     }
-    // "Your 11:00 AM alarm didn’t ring properly, so the Chumby is playing birdsong instead." Not "didn't ring": a ring
-    // cut short by restarts brings the birdsong too.
+    // "Your 11:00 AM alarm didn’t ring properly, so the Chumby is beeping instead." Not "didn't ring": a ring cut short
+    // by restarts brings the backup too.
     var words: String {
         let t = due.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0).formatted(date: .omitted, time: .shortened) : nil }
-        return "\(t.map { "Your \($0) alarm" } ?? "Your alarm") didn’t ring properly, so the Chumby is playing birdsong instead."
+        return "\(t.map { "Your \($0) alarm" } ?? "Your alarm") didn’t ring properly, so the Chumby is beeping instead."
+    }
+}
+
+// "Nothing ringing", read from the Chumby's status, and what the phone may then take away (ChumbyModel.ringWentQuiet,
+// ChumbyRingCard.sweep). Kept here for the tests.
+enum RingQuiet {
+    enum Plan: Equatable {
+        // Something sounds, or is believed to: nothing of the ring goes.
+        case keep
+        // An ordinary reading: what is older than the reading goes. `songOver`: the Chumby itself has said no backup
+        // plays, so a backup's card and notice left behind go too.
+        case sweep(songOver: Bool)
+        // A tap on a notice or card whose ring is over: all of it goes.
+        case clear
+    }
+    // `answered`: a=ring came. `sounding`: it says the backup plays, or its line says a ring is on. `believed`: the app
+    // or the Lock Screen still shows a backup's card. `tapped`: he tapped the ring's notice or card.
+    // 12-23: a tap cleared everything away on the status reading's word alone, without asking a=ring, and a backup's
+    // card stayed protected for six minutes even after the Chumby had said it was over. When a=ring can't answer,
+    // nothing changes from before: what is believed playing is kept, the rest is swept or cleared.
+    static func plan(answered: Bool, sounding: Bool, believed: Bool, tapped: Bool) -> Plan {
+        if answered { return sounding ? .keep : tapped ? .clear : .sweep(songOver: true) }
+        if believed { return .keep }
+        return tapped ? .clear : .sweep(songOver: false)
+    }
+    // How long a backup can last (5 min, and the Chumby's own 4 s looks): its card and notice are left alone that long
+    // by a sweep that has no word from the Chumby, and a kept ring is looked at again after it.
+    static let songFor: TimeInterval = 330
+    // A card on the Lock Screen, its ring begun at `at` (snoozed until `until`), against a reading taken 30 s after `cut`.
+    static func takesCard(at: Double, until: Double?, liveSong: Bool, cut: Double, songOver: Bool) -> Bool {
+        if liveSong && !songOver { return false }
+        return at < cut && (until ?? 0) < cut
+    }
+    // A delivered notice of a ring begun at `at` (when it says).
+    static func takesNotice(at: Double?, delivered: Double, song: Bool, cut: Double, songOver: Bool) -> Bool {
+        if song && !songOver && delivered > cut - songFor { return false }
+        return (at ?? delivered) < cut && delivered < cut
+    }
+    // Whether a fresh reading with nothing ringing is taken through ringWentQuiet: at a ring's end, once per opening,
+    // and (12-23) again once something kept as too fresh can be judged: with the app left open, the phone's own alarm
+    // for a ring was never looked at again after its 12 minutes. No timer: an ordinary reading after `again` does it.
+    static func looks(rangBefore: Bool, swept: Bool, again: Date?, now: Date) -> Bool {
+        rangBefore || !swept || (again.map { now >= $0 } ?? false)
     }
 }
 extension ChumbyState {

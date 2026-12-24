@@ -109,7 +109,14 @@ final class ChumbyModel: ObservableObject {
             return
         }
         if sys.ringing == nil, !unreachable, let seen = seenAt, Date().timeIntervalSince(seen) < 8, running {
-            Task { await ChumbyRingCard.over() }
+            // 12-23: not on the status reading's word alone. Its line is empty through a backup beep too, so the Chumby's
+            // a=ring is asked first (ringWentQuiet), and what was tapped is cleared only if nothing sounds.
+            Task {
+                guard await ringWentQuiet(asOf: seen, tapped: true) == .keep else { return }
+                // Kept: the backup plays (its card is on Home, with Stop), or a ring has begun since that reading.
+                if birdsong != nil { birdsongAskUntil = Date().addingTimeInterval(6 * 60); if tab != 0 { tab = 0 } }
+                else { ringHint = hint; ringScreen = true }
+            }
             return
         }
         ringHint = hint
@@ -435,8 +442,12 @@ final class ChumbyModel: ObservableObject {
                 if sounding && !before && running && !ChumbyNotify.shared.staged { ringScreen = true }
                 // Nothing ringing: a card or notification left from a ring that ended where the phone wasn't told (stopped
                 // on the Chumby, the Mac's push not delivered) goes now. Once per opening and at each ring's end.
-                if s.ringing == nil, sys.ringing != nil || !ringSwept {
-                    ringSwept = true; ringHint = nil
+                // 12-23: and once more when an alarm kept as too fresh can be judged (ringLookAgain), by the first ordinary
+                // reading after that time: with the app left open it was never looked at again.
+                let first = sys.ringing != nil || !ringSwept
+                if s.ringing == nil, RingQuiet.looks(rangBefore: sys.ringing != nil, swept: ringSwept, again: ringLookAgain, now: Date()) {
+                    if first { ringHint = nil }
+                    ringSwept = true; ringLookAgain = nil
                     let asOf = readingAt
                     // and the ring's own alarm, should it still be up (12-11). 12-23: an empty line is all the ring line
                     // says through a backup birdsong, so the Chumby's own word on that is asked first, and neither goes
@@ -1389,6 +1400,9 @@ final class ChumbyModel: ObservableObject {
     var birdsongQuietUntil = Date.distantPast
     // The Mac's card or notice said the birdsong plays: the Chumby is asked about it until then, whatever is due.
     var birdsongAskUntil = Date.distantPast
+    // When a quiet reading is next taken through ringWentQuiet though nothing changed: something was kept (the phone's own
+    // alarm for a ring, too fresh; or everything, under a backup beep) and can be judged from then.
+    var ringLookAgain: Date?
     // Which try an answer belongs to: only the newest one's counts.
     var toneAsk = 0
     @Published var pandoraStarting: NamedID?

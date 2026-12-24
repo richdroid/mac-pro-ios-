@@ -369,6 +369,8 @@ final class ChumbyBackupAlarm: ObservableObject {
     // the end didn't reach this phone).
     // 12-23: never while the backup birdsong plays, and only once the Chumby has been quiet long enough (BackupPlan.quiet;
     // `rang`: when this phone last saw it ringing).
+    // When a quiet reading will next have one to end (BackupPlan.quietNext): the app looks again then.
+    func quietNext(asOf: Date, rang: Date?) -> Date? { BackupPlan.quietNext(shownList, now: Date(), asOf: asOf, rang: rang) }
     func quiet(asOf: Date, birdsong: Bool = false, rang: Date? = nil) {
         queue { [self] in
             let r = BackupPlan.quiet(shownList, now: Date(), asOf: asOf, birdsong: birdsong, rang: rang)

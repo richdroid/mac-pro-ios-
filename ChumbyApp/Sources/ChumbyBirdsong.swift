@@ -44,17 +44,30 @@ extension ChumbyModel {
     //  - None, or a Chumby that can't say (today's, or no answer): the card and notice of a ring from before the reading
     //    go as they always did, and the phone's own alarm only once the Chumby has been quiet long enough for one that
     //    can't say to have finished whatever it may still play (BackupPlan.quietSettle).
-    func ringWentQuiet(asOf: Date) async {
+    // `tapped` (12-23): he tapped the ring's notice or card and the status says nothing rings. That cleared everything
+    // away without asking; now the Chumby's own word decides here too, and only then is what he tapped cleared.
+    // Answers what was done (RingQuiet.plan, with its tests).
+    @discardableResult func ringWentQuiet(asOf: Date, tapped: Bool = false) async -> RingQuiet.Plan {
         // (believed of the app's own card or the Lock Screen's, until the Chumby itself says otherwise)
-        var playing = birdsong != nil || ChumbyRingCard.birdsong
-        if let api, let r = try? await api.raw("ring"), r.age < 30 {
-            let b = RingBirdsong.playing(in: r.data)
-            playing = b != nil
-            if let b, birdsong == nil, ringWorking == nil, Date() >= birdsongQuietUntil { withAnimation(.snappy) { birdsong = b } }
+        let believed = birdsong != nil || ChumbyRingCard.birdsong
+        var now: RingNow?
+        if let api, let r = try? await api.raw("ring"), r.age < 30 { now = try? JSONDecoder().decode(RingNow.self, from: r.data) }
+        var line = Sys(); line.ring = now?.ring ?? ""
+        let plan = RingQuiet.plan(answered: now != nil, sounding: now?.birdsong == true || line.ringing != nil, believed: believed, tapped: tapped)
+        if let b = now?.backup, b.on, birdsong == nil, ringWorking == nil, Date() >= birdsongQuietUntil { withAnimation(.snappy) { birdsong = b } }
+        let rang = RingSeen.lastRang
+        switch plan {
+        case .keep:
+            // Looked at again, by an ordinary reading, once a backup can be over.
+            ringLookAgain = Date().addingTimeInterval(RingQuiet.songFor)
+            return plan
+        case .clear: await ChumbyRingCard.over()
+        case .sweep(let songOver): await ChumbyRingCard.sweep(asOf: asOf, songOver: songOver)
         }
-        guard !playing else { return }
-        await ChumbyRingCard.sweep(asOf: asOf)
-        ChumbyBackupAlarm.shared.quiet(asOf: asOf, rang: RingSeen.lastRang)
+        ChumbyBackupAlarm.shared.quiet(asOf: asOf, rang: rang)
+        // An alarm kept as too fresh is looked at again once its 12 minutes are up (ChumbyModel.applySys).
+        ringLookAgain = ChumbyBackupAlarm.shared.quietNext(asOf: asOf, rang: rang)
+        return plan
     }
     // Stop: the Chumby's own Stop (cmd ringoff, which ends the birdsong: "backup stopped"), through the one desk every
     // Stop goes through. "Stopping…" at the press; the card goes only when the Chumby says it is quiet; a Stop that
@@ -81,7 +94,7 @@ struct BirdsongCard: View {
         VStack(spacing: 14) {
             VStack(spacing: 3) {
                 ZStack {
-                    Text(model.ringWorking ?? "Backup birdsong").id(model.ringWorking ?? "birdsong")
+                    Text(model.ringWorking ?? "Backup beep").id(model.ringWorking ?? "birdsong")
                         .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.14))))
                 }
                 .font(.custom("Trebuchet MS", size: 24).weight(.bold))
@@ -99,7 +112,7 @@ struct BirdsongCard: View {
             .buttonStyle(.plain)
             .font(.custom("Trebuchet MS", size: 20).weight(.bold))
             .opacity(model.ringWorking != nil ? 0.45 : 1).allowsHitTesting(model.ringWorking == nil)
-            .accessibilityLabel("Stop the backup birdsong")
+            .accessibilityLabel("Stop the backup beep")
             if let f = model.failed("ring") { FailNote(text: f) }
         }
         .padding(16)

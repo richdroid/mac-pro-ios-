@@ -459,22 +459,23 @@ enum ChumbyRingCard {
     // The Chumby, read at `asOf`, says nothing is ringing: whatever is left of a ring from before then goes. A ring is
     // only told once it has begun, within seconds of its minute, so half a minute past that a reading is newer than it;
     // a reading older than that could be a copy from before the ring, and ends nothing.
-    static func sweep(asOf: Date) async {
+    // `songOver` (12-23): the Chumby's a=ring has answered and says no backup plays, so a backup's card and notice left
+    // behind go like any other; without that word they are left for as long as a backup can last (RingQuiet, tested).
+    static func sweep(asOf: Date, songOver: Bool = false) async {
         let cut = asOf.timeIntervalSince1970 - 30
         // 12-23: not the backup birdsong's card while it is live. "Nothing ringing" is what the Chumby's ring line says all
         // through a birdsong, and the card's time is its alarm's, minutes back: opening the app swept the card away while
         // the room rang. The Mac ends that card when the Chumby is quiet, and it goes stale by itself six minutes on.
         func song(_ a: Activity<ChumbyRingAttributes>) -> Bool { a.activityState == .active && a.content.state.birdsong == true }
-        for a in Activity<ChumbyRingAttributes>.activities where a.activityState != .pending && !song(a) && a.content.state.at < cut && (a.content.state.until ?? 0) < cut { await a.end(nil, dismissalPolicy: .immediate) }
+        for a in Activity<ChumbyRingAttributes>.activities where a.activityState != .pending && RingQuiet.takesCard(at: a.content.state.at, until: a.content.state.until, liveSong: song(a), cut: cut, songOver: songOver) { await a.end(nil, dismissalPolicy: .immediate) }
         let c = UNUserNotificationCenter.current()
         let old = await delivered().filter { n in
             let info = n.request.content.userInfo
             guard (info["alert"] as? String) == ChumbyRingActions.noticeID else { return false }
             let ring = info["ring"] as? [String: Any]
-            // (nor the birdsong's notice, for as long as a birdsong can last)
-            if (ring?["birdsong"] as? NSNumber)?.boolValue == true, n.date.timeIntervalSince1970 > cut - 330 { return false }
-            let at = (ring?["at"] as? NSNumber)?.doubleValue ?? n.date.timeIntervalSince1970
-            return at < cut && n.date.timeIntervalSince1970 < cut
+            // (nor the backup's notice, for as long as a backup can last, unless the Chumby has said it is over)
+            return RingQuiet.takesNotice(at: (ring?["at"] as? NSNumber)?.doubleValue, delivered: n.date.timeIntervalSince1970,
+                                         song: (ring?["birdsong"] as? NSNumber)?.boolValue == true, cut: cut, songOver: songOver)
         }.map(\.request.identifier)
         if !old.isEmpty { c.removeDeliveredNotifications(withIdentifiers: old) }
     }
@@ -492,7 +493,7 @@ enum ChumbyRingCard {
     static func show(_ s: ChumbyRingAttributes.ContentState) async {}
     static func change(_ edit: (inout ChumbyRingAttributes.ContentState) -> Void) async {}
     static func clearNotice() async {}
-    static func sweep(asOf: Date) async {}
+    static func sweep(asOf: Date, songOver: Bool = false) async {}
 }
 #endif
 

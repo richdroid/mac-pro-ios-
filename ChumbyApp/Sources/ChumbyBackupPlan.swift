@@ -452,6 +452,11 @@ enum BackupPlan {
     // So the phone's own alarm stays until 12 min (6 + 5, and one to spare) have passed since it came up and since this
     // phone last saw the Chumby ringing (`rang`), whichever is later, unless he stops it; a quiet reading after that ends it.
     static let quietSettle: TimeInterval = 12 * 60
+    // When a quiet reading will next have something to end: the earliest moment an alarm that is up now, and was too
+    // fresh to end at `asOf`, has been up long enough. Nil when nothing waits.
+    static func quietNext(_ entries: [Entry], now: Date, asOf: Date, rang: Date? = nil, settle: TimeInterval = quietSettle) -> Date? {
+        entries.filter { $0.fireAt <= now }.map { max($0.fireAt, rang ?? .distantPast).addingTimeInterval(settle) }.filter { $0 >= asOf }.min()
+    }
     static func quiet(_ entries: [Entry], now: Date, asOf: Date, birdsong: Bool = false, rang: Date? = nil, settle: TimeInterval = quietSettle) -> Result {
         guard !birdsong else { return Result(entries: entries, cancel: [], add: []) }
         let gone = entries.filter { $0.fireAt <= now && max($0.fireAt, rang ?? .distantPast) < asOf.addingTimeInterval(-settle) }

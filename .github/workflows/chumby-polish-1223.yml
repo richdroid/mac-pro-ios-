@@ -5,7 +5,8 @@ name: Chumby polish check (chumby-polish-1223)
 #    pins-*, pins-scrolled-*, pinsone-* (a list of one sample pin);
 #  - quietday-*: Alarms scrolled to My alarms on a calendar day (the mock's quietday scene): the daily alarm's row says
 #    "Skipped today: your “Shift” alarm rang at …" (in the day's first two hours: "wakes you at …");
-#  - birdsong-open.mp4 (the mock's birdsong scene, the 12-24 device build's answers): Home with "Backup birdsong" where
+#  - birdsong-open.mp4 (the mock's birdsong scene, the 12-24 device build's answers; the Chumby's backup is a plain
+#    alarm beep since 12-23 evening, the films and scenes keeping their names): Home with "Backup beep" where
 #    a ringing alarm's card goes, and Stop alone; Stop pressed about 9 s in ("Stopping…"), the card gone when the
 #    stand-in says "backup stopped", and the next alarm back in its place. birdsong-alarms-open.png: the same card on
 #    Alarms. birdsongfail-open.mp4: the Stop gets no answer; Stop comes back with its note under it;

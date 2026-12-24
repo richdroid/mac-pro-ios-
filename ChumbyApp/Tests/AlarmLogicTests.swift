@@ -1570,8 +1570,8 @@ do {
     expect(read(#"{"ok":true,"ring":"","backup":{"on":true}}"#) == RingBirdsong(on: true, due: nil, since: nil), "on with no times: still shown")
     expect(read(#"{"ok":true,"ring":"","press":{"what":"stop","at":1798045259,"state":"done","when":1798045261,"why":"stopped"}}"#) == nil, "after its Stop: gone")
     expect(read("<html>502</html>") == nil && read("{}") == nil, "no answer or another shape: nothing claimed")
-    expect(RingBirdsong(on: true, due: nil, since: nil).words == "Your alarm didn’t ring properly, so the Chumby is playing birdsong instead.", "its words with no time")
-    expect(RingBirdsong(on: true, due: at(2026, 11, 11, 11).timeIntervalSince1970, since: nil).words.hasSuffix(" alarm didn’t ring properly, so the Chumby is playing birdsong instead."), "and with the alarm's time")
+    expect(RingBirdsong(on: true, due: nil, since: nil).words == "Your alarm didn’t ring properly, so the Chumby is beeping instead.", "its words with no time")
+    expect(RingBirdsong(on: true, due: at(2026, 11, 11, 11).timeIntervalSince1970, since: nil).words.hasSuffix(" alarm didn’t ring properly, so the Chumby is beeping instead."), "and with the alarm's time")
     // When the app asks at all: only with an alarm due in the last 20 minutes.
     let daily = alarm("omg", "daily", "660")
     expect(state([daily]).ringDue(within: 1200, now: at(2026, 11, 11, 11, 5)), "five minutes after an alarm's time: asked")
@@ -1583,7 +1583,11 @@ do {
     var off = daily; off.enabled = "0"
     expect(!state([off]).ringDue(within: 1200, now: at(2026, 11, 11, 11, 5)), "a repeating alarm that's off was never due")
     // A Snooze while only the birdsong plays, in the app's words.
-    expect(AlarmWriter.explain(ChumbyError.message("the backup birdsong is playing: Stop ends it")) == "That’s the backup birdsong. Stop ends it.", "the birdsong's refusal of a Snooze")
+    // (12-23: the Chumby's backup is a plain beep now, and its refusal may name it differently: matched by "the backup ")
+    expect(AlarmWriter.explain(ChumbyError.message("the backup birdsong is playing: Stop ends it")) == "That’s the backup beep. Stop ends it.", "the backup's refusal of a Snooze, in the 12-24 build's words")
+    expect(AlarmWriter.explain(ChumbyError.message("the backup beep is playing: Stop ends it")) == "That’s the backup beep. Stop ends it.", "and in the words of a build that calls it a beep")
+    expect(AlarmWriter.explain(ChumbyError.message("the backup alarm is sounding: Stop ends it")) == "That’s the backup beep. Stop ends it.", "or anything else after 'the backup '")
+    expect(AlarmWriter.explain(ChumbyError.message("the backups are off")) == "the backups are off", "another message is left as it is")
 }
 
 section("an empty line is not quiet; a press the Chumby holds is said and never called done (12-23)")
@@ -1682,7 +1686,7 @@ do {
     b = Bench(t0)
     b.answer = { _ in throw ChumbyError.message("the backup birdsong is playing: Stop ends it") }
     r = follow(b, stop: false)
-    expect(r.out == .failed("That’s the backup birdsong. Stop ends it.") && b.sends == 1, "Snooze while only the birdsong plays: refused, said so")
+    expect(r.out == .failed("That’s the backup beep. Stop ends it.") && b.sends == 1, "Snooze while only the birdsong plays: refused, said so")
 
     // 2. A queued Stop whose panel comes back after 90 s. The Chumby holds the press ("queued"); a=ring shows it waiting
     // beside a line that still says ringing, and 90 s on the panel is back and carries it out.
@@ -1839,6 +1843,57 @@ do {
     r = follow(b)
     expect(!r.out.cardAfterStop.over && r.out.cardAfterStop.problem == "Didn’t stop. Try again." && !r.out.stopEnds.backups, "no answer: the card stays and says it didn't stop; the backups stay")
     expect(RingOutcome.nothingRinging.cardAfterStop.over, "nothing was ringing: the card goes")
+}
+
+section("nothing ringing: asked of the Chumby before anything goes, and looked at again (12-23)")
+do {
+    // What a quiet status reading may do, by a=ring's own word.
+    // An ordinary reading (the app opening, a ring's line going empty):
+    expect(RingQuiet.plan(answered: true, sounding: true, believed: false, tapped: false) == .keep, "the Chumby says its backup plays: nothing goes")
+    expect(RingQuiet.plan(answered: true, sounding: false, believed: false, tapped: false) == .sweep(songOver: true), "it says nothing plays: swept, a backup's card with it")
+    expect(RingQuiet.plan(answered: true, sounding: false, believed: true, tapped: false) == .sweep(songOver: true), "a backup's card the phone still shows, and the Chumby says it is over: it goes too")
+    expect(RingQuiet.plan(answered: false, sounding: false, believed: true, tapped: false) == .keep, "no answer, a backup believed playing: kept, as before")
+    expect(RingQuiet.plan(answered: false, sounding: false, believed: false, tapped: false) == .sweep(songOver: false), "no answer, none believed: swept as before, a backup's card left alone")
+    // A tap on the ring's notice or card, the status saying nothing rings:
+    expect(RingQuiet.plan(answered: true, sounding: true, believed: false, tapped: true) == .keep, "a tap while the Chumby says its backup plays (or a ring has begun): nothing is cleared")
+    expect(RingQuiet.plan(answered: true, sounding: false, believed: false, tapped: true) == .clear, "a tap, and the Chumby says nothing sounds: what was tapped is cleared")
+    expect(RingQuiet.plan(answered: false, sounding: false, believed: false, tapped: true) == .clear, "a tap with no answer from a=ring: cleared, as before")
+    expect(RingQuiet.plan(answered: false, sounding: false, believed: true, tapped: true) == .keep, "but never what is believed to be playing")
+
+    // The sweep itself. A reading at `read`; its cut is 30 s before. The backup's card carries its alarm's time, minutes back.
+    let read = at(2026, 11, 11, 11, 6).timeIntervalSince1970, cut = read - 30
+    let due = at(2026, 11, 11, 11).timeIntervalSince1970
+    expect(!RingQuiet.takesCard(at: due, until: nil, liveSong: true, cut: cut, songOver: false), "a live backup card, no word from the Chumby: left")
+    expect(RingQuiet.takesCard(at: due, until: nil, liveSong: true, cut: cut, songOver: true), "the Chumby has said no backup plays: that card goes")
+    expect(RingQuiet.takesCard(at: due, until: nil, liveSong: false, cut: cut, songOver: false) && RingQuiet.takesCard(at: due, until: nil, liveSong: false, cut: cut, songOver: true), "a ring's card from before the reading goes either way")
+    expect(!RingQuiet.takesCard(at: read - 10, until: nil, liveSong: false, cut: cut, songOver: true), "a ring begun in the reading's last 30 s is newer than it: left")
+    expect(!RingQuiet.takesCard(at: read + 60, until: nil, liveSong: true, cut: cut, songOver: true), "and a backup's card for an alarm after the reading, too")
+    expect(!RingQuiet.takesCard(at: due, until: read + 300, liveSong: false, cut: cut, songOver: true), "a snooze still ahead: left")
+    // Its notice (delivered when the backup began, two minutes after its alarm).
+    expect(!RingQuiet.takesNotice(at: due, delivered: due + 120, song: true, cut: cut, songOver: false), "the backup's notice, 4 min old, no word from the Chumby: left")
+    expect(RingQuiet.takesNotice(at: due, delivered: due + 120, song: true, cut: cut, songOver: true), "the Chumby has said no backup plays: it goes")
+    expect(RingQuiet.takesNotice(at: cut - 520, delivered: cut - 400, song: true, cut: cut, songOver: false), "one older than a backup can last goes without a word (as before)")
+    expect(RingQuiet.takesNotice(at: due, delivered: due + 5, song: false, cut: cut, songOver: false), "a ring's notice from before the reading goes")
+    expect(!RingQuiet.takesNotice(at: read - 5, delivered: read - 5, song: false, cut: cut, songOver: true) && !RingQuiet.takesNotice(at: nil, delivered: read - 5, song: true, cut: cut, songOver: true), "one newer than the reading stays, whatever it is")
+
+    // Looked at again. The app left open: a ring's own alarm came up at 11:00, the first quiet reading (11:01) kept it as too fresh.
+    let up = at(2026, 11, 11, 11), id = UUID()
+    let own = [BackupPlan.Entry(id: id, ringAt: up, name: "omg", fireAt: up)]
+    let first = up.addingTimeInterval(60)
+    expect(BackupPlan.quiet(own, now: first, asOf: first).cancel.isEmpty, "11:01: kept")
+    let again = BackupPlan.quietNext(own, now: first, asOf: first)
+    expect(again == up.addingTimeInterval(BackupPlan.quietSettle), "looked at again at 11:12, when its 12 minutes are up")
+    expect(!RingQuiet.looks(rangBefore: false, swept: true, again: again, now: up.addingTimeInterval(600)), "a reading at 11:10 with nothing changed: not yet")
+    expect(RingQuiet.looks(rangBefore: false, swept: true, again: again, now: up.addingTimeInterval(725)), "the first ordinary reading after 11:12: looked at again")
+    let late = up.addingTimeInterval(725)
+    expect(BackupPlan.quiet(own, now: late, asOf: late).cancel.map(\.id) == [id], "and that reading ends it")
+    expect(BackupPlan.quietNext(own, now: late, asOf: late) == nil, "after which nothing waits (no reading asks again)")
+    expect(!RingQuiet.looks(rangBefore: false, swept: true, again: nil, now: late.addingTimeInterval(60)), "with nothing waiting, a quiet reading changes nothing")
+    expect(RingQuiet.looks(rangBefore: true, swept: true, again: nil, now: late) && RingQuiet.looks(rangBefore: false, swept: false, again: nil, now: late), "a ring's end, and the first reading of an opening, as before")
+    // Seen ringing later than its minute: the wait counts from then.
+    expect(BackupPlan.quietNext(own, now: first, asOf: first, rang: up.addingTimeInterval(300)) == up.addingTimeInterval(300 + BackupPlan.quietSettle), "seen ringing at 11:05: looked at again at 11:17")
+    // An alarm still ahead (a snooze moved it) waits for nothing; nor does an empty list.
+    expect(BackupPlan.quietNext([BackupPlan.Entry(id: id, ringAt: up, name: "omg", fireAt: up.addingTimeInterval(540))], now: first, asOf: first) == nil && BackupPlan.quietNext([], now: first, asOf: first) == nil, "nothing up: nothing to look at again")
 }
 
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")

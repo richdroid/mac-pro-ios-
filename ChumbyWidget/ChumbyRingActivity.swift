@@ -17,7 +17,7 @@ enum RingCardLook {
     // doing, which is still ringing (or snoozed) until it answers.
     static func headline(_ s: ChumbyRingAttributes.ContentState, stale: Bool) -> String {
         if stale { return "Rang at \(time(s.rang))" }
-        if s.birdsong == true { return "Backup birdsong" }
+        if s.birdsong == true { return "Backup beep" }
         if s.snoozed { return "Snoozed" }
         return "Ringing"
     }
