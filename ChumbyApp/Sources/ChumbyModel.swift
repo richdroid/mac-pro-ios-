@@ -206,6 +206,8 @@ final class ChumbyModel: ObservableObject {
             if let d = try? Data(contentsOf: Self.cache("rings")), let v = try? JSONDecoder().decode([Ring].self, from: d) { rings = v }
         } else { lastHeard = nil }
         CalendarWake.shared.saved = { [weak self] s in self?.adopt(s) }
+        // Said at the next alarm's card, where a skip not confirmed is, and it stays until put away.
+        AlarmWriter.unsure = { why in Task { @MainActor [weak self] in self?.fail("skip", why) } }
         ScrollHold.onRelease = { [weak self] in self?.releaseHeld() }
         // What waited for a slide lands as it ends, simply there, as on the Mac Pro app (Model.start).
         NavTransit.shared.onEnd = { [weak self] in
@@ -369,6 +371,7 @@ final class ChumbyModel: ObservableObject {
             // believed (RingReading; the Mac's copy can be ten seconds old).
             s.ring = RingReading.believed(s.ring, shown: sys.ring, takenAt: Date().addingTimeInterval(-r.age), stoppedAt: ringStoppedAt, snoozedAt: ringSnoozedAt)
             readingAt = Date().addingTimeInterval(-r.age)
+            if let sent = sentAccounts, readingAt > sent.after { sentAccounts = nil; if s.tw != sent.list { fail("twset", Self.half) } }
             // Not while a page is moving: a row changing height mid-bounce snaps the page back. A ring starting,
             // snoozing or ending never waits.
             if parks, s.ringing == sys.ringing { SwipeLog.note("sys held"); heldSys = (r.data, fresh, readingAt); return }
@@ -501,6 +504,7 @@ final class ChumbyModel: ObservableObject {
         if r.data == stateBytes { if recent, !stateConfirmed { stateConfirmed = true }; return recent }
         guard Date() >= stateHold, let s = try? JSONDecoder().decode(ChumbyState.self, from: r.data) else { return true }
         // Not while a page is moving (see releaseHeld). The ring is sys's, which never waits.
+        if recent { checkLists(s, takenAt: Date().addingTimeInterval(-r.age)) }
         if parks { SwipeLog.note("state held"); heldState = (r.data, s, recent); return recent }
         SwipeLog.note("state landed")
         applyState(s, data: r.data, recent: recent)
@@ -711,18 +715,25 @@ final class ChumbyModel: ObservableObject {
     // Respond at once and let the Chumby catch up; only a failure interrupts.
     // Night mode, as the Chumby reports it, changed at once here so the button answers straight away.
     func setNight(_ v: String) {
+        let wasNight = sys.night == 1
         sys.night = v == "off" ? 0 : 1
         hold(5)
         Task {
             var took = false
             do {
-                try await api?.cmd("night", v); took = true
+                let a = try await api?.cmd("night", v, lock: sys.lock, night: wasNight); took = true
+                // Taken but not shown yet (a slow panel): looked at for a while, and said if it never came.
+                if a?.done == false, await shown("night", v) == false {
+                    sys.night = v == "off" ? 1 : 0
+                    fail("remote", v == "off" ? "The Chumby hasn’t switched to day. Try again." : "The Chumby hasn’t switched to night. Try again.")
+                    return
+                }
                 // Ending night mode also brings the screen back up, one after the other so neither gets lost.
                 if v == "off" { try await api?.cmd("screen", "bright") }
                 widgetsFollowNight()
             } catch {
                 // Night did end and only the brightening failed: the button stays on Day (12-22).
-                fail("remote", took ? "Night is off, but the screen didn’t brighten. \(AlarmWriter.explain(error))" : "The Chumby didn’t get that. \(AlarmWriter.explain(error))")
+                fail("remote", took ? "Night is off, but the screen didn’t brighten. \(AlarmWriter.explain(error))" : ChumbyWords.notDone(error))
                 if took { widgetsFollowNight() } else { sys.night = v == "off" ? 1 : 0 }
             }
         }
@@ -780,11 +791,10 @@ final class ChumbyModel: ObservableObject {
     private func sendVolumes() async {
         while let w = volumeWanted {
             volumeWanted = nil
-            do { try await api?.setVolume(w.level, checkRing: false) } catch {
+            do { try await api?.setVolume(w.level, checkRing: false, lock: sys.lock) } catch {
                 // Superseded by a newer level: that one goes, and says how it went.
                 guard volumeWanted == nil else { continue }
-                if case ChumbyError.refused(let why) = error { fail(w.id, why) }
-                else { fail(w.id, "The Chumby didn’t get that. \(AlarmWriter.explain(error))") }
+                fail(w.id, ChumbyWords.notDone(error))
                 // Not taken: back to what the Chumby has.
                 if volumeHold?.sentAt == w.at { volumeHold = nil; if reportedVol >= 0 { sys.vol = reportedVol } }
             }
@@ -799,8 +809,26 @@ final class ChumbyModel: ObservableObject {
         tick()
         hold(holdFor)
         return Task {
-            do { try await api.cmd(c, v); return true } catch { fail(id, "The Chumby didn’t get that. \(AlarmWriter.explain(error))"); return false }
+            do {
+                let a = try await api.cmd(c, v, lock: sys.lock)
+                // A widget asked for by name counts once the Chumby shows it (12-24: "ticked" though it had only been sent).
+                if c == "widget", a.done == false, await shown(c, v) == false { fail(id, "The Chumby hasn’t switched to \(v ?? "it")."); return false }
+                return true
+            } catch { fail(id, ChumbyWords.notDone(error)); return false }
         }
+    }
+    // Reads the Chumby until it shows a press it took but hadn't shown yet, for 10 s: true once it does, false when it never
+    // did, nil when nothing could be read.
+    private func shown(_ c: String, _ v: String?) async -> Bool? {
+        var last: Bool?
+        for _ in 0..<10 {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard let api, let r = try? await api.raw("now"), r.age < 1.5, let n = try? JSONDecoder().decode(NowAnswer.self, from: r.data) else { continue }
+            guard let yes = n.shows(c, v) else { return nil }
+            if yes { return true }
+            last = false
+        }
+        return last
     }
     // A channel chosen to play, from Home or Channels. Kept here, so the channel editor moves to it whichever screen it came
     // from, even one opened later.
@@ -1220,14 +1248,30 @@ final class ChumbyModel: ObservableObject {
         let task = Task { [weak self] in
             await before?.value
             guard let self, self.newestSave[action] == number else { return }
-            do { try await self.api?.post(action, body: body); WidgetCenter.shared.reloadAllTimelines() }
+            do { try await self.api?.postWhole(action, body: body); self.lookFor(action, id: id); WidgetCenter.shared.reloadAllTimelines() }
             catch { self.fail(id, "Couldn’t save. \(AlarmWriter.explain(error))"); self.stateHold = .distantPast }
         }
         saveTail = task
         await task.value
     }
+    // What a list just saved should read back as, looked at in the Chumby's next ordinary reading, so it costs nothing (12-24):
+    // a Chumby before the 12-25 build keeps half a list with an "ok" when the line drops on the way.
+    private var sentLists: [String: (id: String, after: Date, same: (ChumbyState) -> Bool)] = [:]
+    private var sentAccounts: (list: [String], after: Date)?
+    static let half = "The Chumby kept only part of that. Look at the list and change it again."
+    private func lookFor(_ action: String, id: String) {
+        let streams = state.streams.map { $0.name + "\t" + $0.url }, times = state.schedule.map { $0.time + $0.cmd + $0.val }
+        guard action == "streams" || action == "sched" else { return }
+        sentLists[action] = (id, Date(), { s in action == "streams" ? s.streams.map { $0.name + "\t" + $0.url } == streams : s.schedule.map { $0.time + $0.cmd + $0.val } == times })
+    }
+    func accountsSent(_ list: [String]) { sentAccounts = (list, Date()) }
+    private func checkLists(_ s: ChumbyState, takenAt: Date) {
+        for (k, l) in sentLists where takenAt > l.after { sentLists[k] = nil; if !l.same(s) { fail(l.id, Self.half) } }
+    }
     // The same queue as the saves, for a command whose value goes in the address. Returns why it failed, if it did.
-    private func sendInOrder(_ action: String, extra: String) async -> String? {
+    // An answer that never came is no failure here when `asked` says so: the request may have been carried out, so the caller
+    // reads the Chumby for it (12-24: "Couldn't skip it" was said of a skip that stood, and the morning was silent).
+    private func sendInOrder(_ action: String, extra: String, lostIsAsked: Bool = false) async -> String? {
         let number = (newestSave[action] ?? 0) + 1
         newestSave[action] = number
         let before = saveTail
@@ -1235,7 +1279,7 @@ final class ChumbyModel: ObservableObject {
         let task = Task { [weak self] in
             await before?.value
             guard let self, self.newestSave[action] == number else { return }
-            do { try await self.api?.post(action, extra: extra) } catch { failure = AlarmWriter.explain(error) }
+            do { try await self.api?.post(action, extra: extra) } catch { if !(lostIsAsked && ChumbyAPI.lost(error)) { failure = AlarmWriter.explain(error) } }
         }
         saveTail = task
         await task.value
@@ -1258,7 +1302,7 @@ final class ChumbyModel: ObservableObject {
         tick()
         hold(4)
         let minute = Int((at.timeIntervalSince1970 / 60).rounded())
-        guard let why = await sendInOrder("skip", extra: "&name=" + ChumbyAPI.enc(a.name) + "&at=\(minute)") else {
+        guard let why = await sendInOrder("skip", extra: "&name=" + ChumbyAPI.enc(a.name) + "&at=\(minute)", lostIsAsked: true) else {
             // Checked in the background: the card already shows it, and whoever needs the answer first (a "just this
             // once") reads it for itself.
             let wanted = state.skipped
@@ -1277,7 +1321,7 @@ final class ChumbyModel: ObservableObject {
         skipWanted = (nil, Date().addingTimeInterval(10))
         tick()
         hold(4)
-        guard let why = await sendInOrder("unskip", extra: "") else {
+        guard let why = await sendInOrder("unskip", extra: "", lostIsAsked: true) else {
             skipSettle?.cancel()
             // The alarm that stays skipped if this undo doesn't land: the one the skip was on.
             if settle { holdForSkipCheck(); skipSettle = Task { await settleSkip(wanted: nil, alarmAt: before?.date); if !Task.isCancelled { endSkipHold() } } }

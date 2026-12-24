@@ -190,7 +190,7 @@ extension ChumbyModel {
                 guard toneAsk == ask, toneTry == .stopping(tone) else { return }
                 // Not stopped: Stop is back, and the tone ends by itself when its 6 s are up.
                 withAnimation(.snappy) { toneTry = .playing(tone) }
-                fail("test", "Couldn’t stop it. \(AlarmWriter.explain(error)) It ends by itself in a few seconds.")
+                fail("test", ToneWords.stopFailed(error))
             }
         }
     }
