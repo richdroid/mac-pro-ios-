@@ -53,7 +53,7 @@ struct TVNow: Equatable {
         }
         if model.videoIsCurrent, let p = s.session, !p.showName.isEmpty {
             return TVNow(kind: .video, title: p.showName, line: p.seasonEpisode.map { "S\($0.season) E\($0.episode)" } ?? p.channel,
-                         art: model.picture(for: p), playing: model.staleStatus ? nil : p.playing)
+                         art: cover(p, model), playing: model.staleStatus ? nil : p.playing)
         }
         // Opening on a kept song that was on, before the TV's first answer: its name and artist over its kept cover, as a
         // kept episode has its words, never the cover under a blank home face (gate A on r18, note 5). The picture shows the
@@ -69,6 +69,15 @@ struct TVNow: Equatable {
         // The app in front with its own icon, not a generic TV glyph beside its name (12-16 designer review).
         let icon = found.flatMap { $0.hasIcon ? model.url("/api/tv/icon?pkg=\($0.pkg)&v=2")?.absoluteString : nil }
         return TVNow(kind: .home, title: found?.name ?? "Home", line: nil, art: icon, playing: nil)
+    }
+    // The film's or the show's own cover whenever one is known, by the same steps as the Remote's picture: the reading's own,
+    // then the episode's still or the show's poster from the show's lookup; the app's banner only when there is none
+    // (Richard: "Should be cover of movie"; r37: Stremio's logo beside "Sample Series · S1 E2" while the Remote under it
+    // showed the episode).
+    @MainActor static func cover(_ s: TVStatus.Session, _ model: TVModel) -> String? {
+        if let p = model.poster(for: s) { return p }
+        if s.pkg == "com.stremio.one", let u = MirrorView.showPicture(s, NextUp.shared.series) { return u }
+        return model.picture(for: s)
     }
     // Said from the start itself, ahead of the TV's reading: the reading in hand is of what was on before.
     @MainActor static func heard(_ model: TVModel) -> Bool { model.starting.map { $0.landed && !$0.failed } ?? false }
