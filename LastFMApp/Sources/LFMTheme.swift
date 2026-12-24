@@ -717,6 +717,13 @@ private struct FilmAimProbe: UIViewRepresentable {
         let c = CGPoint(x: r.midX, y: r.midY)
         // On screen and clear of the edges (a pivot builds its neighbours off to the side).
         guard c.x > 24, c.x < w.width - 24, c.y > 24, c.y < w.height - 24 else { return }
+        put(name, c, w)
+        // A Start tile's corner too ("tile-profile-corner"), a fifth of the way in from its top left: pressed at its middle a
+        // tile only sinks, as Windows Phone's does, and a film of that shows no tilt (run 217, home-tap 34.33: the tile 6 %
+        // smaller from one frame to the next and flat, read as "no tilt seen"). Pressed here it tips toward the finger.
+        if name.hasPrefix("tile-") { put(name + "-corner", CGPoint(x: r.minX + r.width * 0.2, y: r.minY + r.height * 0.2), w) }
+    }
+    private static func put(_ name: String, _ c: CGPoint, _ w: CGRect) {
         if let p = last[name], abs(p.x - c.x) < 2, abs(p.y - c.y) < 2 { return }
         last[name] = c
         let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("aim.txt")
