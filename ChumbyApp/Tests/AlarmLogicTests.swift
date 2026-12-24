@@ -1940,11 +1940,19 @@ do {
 section("What the Chumby answers to a press, and what is said of it (12-24)")
 do {
     let air = CmdAnswer(["ok": true, "done": false, "held": "airplay", "now": ["night": 0]]), game = CmdAnswer(["ok": true, "done": false, "held": "nes-demo", "now": ["night": 0]])
-    expect(air.stoppedBy("night", lock: "") == "airplay" && air.stoppedBy("volume", lock: "") == "airplay", "a press held by AirPlay never happens")
-    expect(game.stoppedBy("night", lock: "") == nil, "the channel's own game ends for a press")
-    expect(CmdAnswer(["ok": true]).stoppedBy("next", lock: "airplay") == "airplay", "an older Chumby says a bare ok: the last reading's lock tells")
-    expect(CmdAnswer(["ok": true, "done": true, "now": ["night": 1]]).stoppedBy("night", lock: "airplay") == nil, "an old reading's lock says nothing against the Chumby's own answer")
-    expect(air.stoppedBy("stopmusic", lock: "airplay") == nil && CmdAnswer().stoppedBy("shuffle", lock: "airplay") == nil, "Stop goes to AirPlay itself, shuffle is kept in a file")
+    expect(air.fate("night", lock: "") == .stopped(by: "airplay") && air.fate("volume", lock: "") == .stopped(by: "airplay"), "a press held by AirPlay never happens")
+    expect(game.fate("night", lock: "") == .done, "the channel's own game ends for a press")
+    expect(CmdAnswer(["ok": true, "done": true, "now": ["night": 1]]).fate("night", lock: "airplay") == .done, "an old reading's lock says nothing against the Chumby's own answer")
+    expect(air.fate("stopmusic", lock: "airplay") == .done && CmdAnswer().fate("shuffle", lock: "airplay") == .done, "Stop goes to AirPlay itself, shuffle is kept in a file")
+    // An older Chumby says a bare ok, and the screen's holder is known only from a reading older than the press (12-23:
+    // AirPlay had just ended, the press worked, and it was called "nothing changed").
+    let bare = CmdAnswer(["ok": true])
+    expect(bare.fate("next", lock: "airplay") == .askAgain, "the last reading's holder alone settles nothing: the Chumby is read once more")
+    expect(bare.fate("next", lock: "airplay", after: .some("airplay")) == .stopped(by: "airplay"), "still held by a reading since the press: it never happened")
+    expect(bare.fate("next", lock: "airplay", after: .some("")) == .done, "free by then: carried out, not refused")
+    expect(bare.fate("next", lock: "airplay", after: .some(nil)) == .unconfirmed, "no reading to be had: not confirmed, never \"nothing changed\"")
+    expect(bare.fate("next", lock: "") == .done && bare.fate("volume", lock: "nes-demo") == .done, "nobody had the screen: nothing to ask")
+    expect(!ChumbyWords.pressUnconfirmed.contains("nothing changed") && ChumbyWords.notDone(ChumbyError.refused(ChumbyWords.pressUnconfirmed)) == ChumbyWords.pressUnconfirmed, "and it is said in its own words")
     expect(ChumbyWords.refusal("airplay has the screen") == ChumbyWords.taken("airplay") && ChumbyWords.taken("airplay").contains("nothing changed"), "said as it is")
     expect(ChumbyWords.notDone(ChumbyError.message("night mode is on")) == "The Chumby is in night mode. Switch to day first.", "the Chumby's own no isn't called a press that didn't arrive")
     expect(ChumbyWords.notDone(ChumbyError.message("an alarm is snoozing")) == "Not while an alarm is snoozing.", "nor under an alarm")
@@ -1966,6 +1974,103 @@ do {
     var off = a; off.enabled = "0"; expect(!AlarmWriter.holds([off, b], sent: [a, b], clock: now), "one switched off")
     var spent = past; spent.enabled = "0"; expect(AlarmWriter.holds([a, spent, once("Catch-up", now)], sent: [a, past], clock: now), "a one-off whose time came, and the Chumby's own Catch-up, are not")
     var set = ahead; set.type = "audio"; set.arg = "pandora"; expect(AlarmWriter.holds([set], sent: [ahead], clock: now), "nor the shared sound the Chumby puts on a calendar alarm")
+    // The Chumby keeps one alarm per name, day and time: of two sent under one key, the one that's on (12-23).
+    var twin = a; twin.enabled = "0"; twin.arg = "Bells"
+    expect(AlarmWriter.holds([a, b], sent: [a, twin, b], clock: now) && AlarmWriter.holds([a, b], sent: [twin, a, b], clock: now), "two sent under one key read back as the one that's on: nothing to say")
+    expect(!AlarmWriter.holds([twin, b], sent: [a, twin, b], clock: now), "but not as the one that's off")
+    var twinOff = twin; twinOff.arg = "Chime"; expect(AlarmWriter.holds([twin, b], sent: [twin, twinOff, b], clock: now), "both off: the first")
+}
+
+section("The read-back belongs to the moment of the save (12-23)")
+do {
+    // A stand-in Chumby and a clock that only the steps move: `reads` are the lists it shows, one per reading, and
+    // `held` is how long iOS holds the app still inside that step (the reading, the short wait, the send).
+    final class Desk: @unchecked Sendable {
+        var t = now.timeIntervalSince1970, reads: [[Alarm]?], heldInRead: [Double], heldInWait = 0.0, heldInSend = 0.0, sendOK = true
+        var sent: [[(String, String)]] = [], said: [String] = [], read = 0
+        init(_ reads: [[Alarm]?], heldInRead: [Double] = []) { self.reads = reads; self.heldInRead = heldInRead }
+    }
+    let work = alarm("Work", "weekday", "420"), omg = alarm("omg", "daily", "720"), late = alarm("late", "daily", "600")
+    let list = state([work, omg])
+    func run(_ d: Desk, forced: Bool = false, sent: ChumbyState? = nil) {
+        let s = DispatchSemaphore(value: 0), savedAt = Date(timeIntervalSince1970: d.t), what = sent ?? list
+        Task.detached {
+            await AlarmWriter.readBack(sent: what, forced: forced, savedAt: savedAt,
+                read: {
+                    let i = d.read; d.read += 1
+                    d.t += 0.4 + (i < d.heldInRead.count ? d.heldInRead[i] : 0)
+                    guard i < d.reads.count, let l = d.reads[i] else { return nil }
+                    return state(l, clock: Date(timeIntervalSince1970: d.t))
+                },
+                send: { form in d.sent.append(form); d.t += 0.5 + d.heldInSend; return d.sendOK },
+                say: { d.said.append($0) },
+                clock: { Date(timeIntervalSince1970: d.t) },
+                sleep: { d.t += $0 + d.heldInWait })
+            s.signal()
+        }
+        s.wait()
+    }
+    // As it should go: the list is what was sent, and nothing more happens.
+    var d = Desk([[work, omg]]); run(d)
+    expect(d.read == 1 && d.sent.isEmpty && d.said.isEmpty, "the list as sent: one reading, nothing sent, nothing said")
+    // The Mac's old copy: other at first, right on the second look.
+    d = Desk([[work], [work, omg]]); run(d)
+    expect(d.read == 2 && d.sent.isEmpty && d.said.isEmpty, "an old copy first: read again, nothing sent")
+    // Half a list kept: sent once more, whole, and then it holds.
+    d = Desk([[work], [work], [work, omg]]); run(d)
+    expect(d.sent.count == 1 && d.said.isEmpty && ChumbyAPI.form(d.sent[0]).contains("omg"), "a list gone wrong is sent once more, whole")
+    // 2. The list goes again as it first went.
+    expect(!d.sent[0].contains { $0.0 == "force" }, "a save that had no force is sent again with none: the Chumby's guard over a calendar wake stays on")
+    d = Desk([[work], [work], [work, omg]]); run(d, forced: true)
+    expect(d.sent.count == 1 && d.sent[0].contains { $0.0 == "force" && $0.1 == "1" }, "one that had it keeps it")
+    // Still wrong after that, or the second send not taken: he is told, once.
+    d = Desk([[work], [work], [work]]); run(d)
+    expect(d.sent.count == 1 && d.said == [AlarmWriter.unsureWords], "still wrong after the second send: said")
+    d = Desk([[work], [work]]); d.sendOK = false; run(d)
+    expect(d.sent.count == 1 && d.said == [AlarmWriter.unsureWords], "the second send not taken: said")
+    // 1. He saves and locks the phone. iOS holds the app still in the short wait and lets it go eight hours later;
+    // meanwhile he deleted "omg" on the Chumby and added another, so the list is other than last night's.
+    d = Desk([[work], [work, late], [work, late]]); d.heldInWait = 8 * 3600; run(d)
+    expect(d.sent.isEmpty, "held in the wait and let go hours later: last night's list is never sent")
+    expect(d.said.isEmpty && d.read == 1, "and nothing is said of a list he has changed since, nor is it read")
+    // Held inside the first reading, or the second, the same.
+    d = Desk([[work, late], [work, late]], heldInRead: [8 * 3600]); run(d)
+    expect(d.sent.isEmpty && d.said.isEmpty && d.read == 1, "held in the first reading: nothing sent, nothing said")
+    d = Desk([[work], [work, late], [work, late]], heldInRead: [0, 8 * 3600]); run(d)
+    expect(d.sent.isEmpty && d.said.isEmpty, "held in the second reading: nothing sent, nothing said")
+    // Held while the second send was on its way: what is read hours later proves nothing about it.
+    d = Desk([[work], [work], [work, late]]); d.heldInSend = 8 * 3600; run(d)
+    expect(d.sent.count == 1 && d.said.isEmpty && d.read == 2, "held in the send: nothing false is said afterwards")
+    d = Desk([[work], [work]]); d.heldInSend = 8 * 3600; d.sendOK = false; run(d)
+    expect(d.said.isEmpty, "nor of a send that failed hours later")
+    // Twenty seconds, counted from the save: a slow Chumby inside them is still answered, one past them is left alone.
+    d = Desk([[work], [work], [work, omg]], heldInRead: [6, 6]); run(d)
+    expect(d.sent.count == 1, "slow readings inside the twenty seconds: still put right")
+    d = Desk([[work], [work], [work, omg]], heldInRead: [9, 9]); run(d)
+    expect(d.sent.isEmpty && d.said.isEmpty && AlarmWriter.readBackWithin == 20, "past them: nothing")
+    // A reading that fails settles nothing; a Chumby that guards its own list ("rev") isn't read at all.
+    d = Desk([nil]); run(d); expect(d.sent.isEmpty && d.said.isEmpty, "no reading: nothing sent")
+    d = Desk([[work], nil]); run(d); expect(d.sent.isEmpty && d.said.isEmpty, "the second reading lost: nothing sent")
+    var guarded = list; guarded.rev = "7"; d = Desk([[work], [work]]); run(d, sent: guarded)
+    expect(d.read == 0 && d.sent.isEmpty, "a Chumby that turns an old list down itself is left to it")
+}
+
+section("A saved list is looked for as it was sent (12-23)")
+do {
+    let form: [(String, String)] = [("n", "2"), ("0_name", "Jazz"), ("0_url", "http://a/jazz"), ("0_id", "1"), ("0_mimetype", "audio/mpeg"), ("1_name", "News"), ("1_url", "http://a/news"), ("1_id", "2"), ("1_mimetype", "audio/mpeg")]
+    let sent = SentList(action: "streams", form: form)
+    var jazz = Stream(); jazz.name = "Jazz"; jazz.url = "http://a/jazz"
+    var news = Stream(); news.name = "News"; news.url = "http://a/news"
+    var s = ChumbyState(); s.streams = [jazz, news]
+    expect(sent?.same(s) == true, "the Chumby shows the list that was sent")
+    s.streams = [jazz]; expect(sent?.same(s) == false, "half of it kept is noticed")
+    // He adds a third while the save is on its way: the page's list is no longer what was sent, and isn't what is looked for.
+    var third = Stream(); third.name = "Talk"; third.url = "http://a/talk"
+    s.streams = [jazz, news]; let page = [jazz, news, third]
+    expect(sent?.same(s) == true && sent?.lines.count == 2 && page.count == 3, "what was sent is looked for, whatever the page holds by then")
+    let times = SentList(action: "sched", form: [("n", "1"), ("0_time", "22:00"), ("0_cmd", "night"), ("0_val", "on")])
+    var t = ChumbyState(); t.schedule = [ScheduleItem()]
+    expect(times?.same(t) == true && SentList(action: "twset", form: []) == nil, "times the same way; other lists aren't looked for here")
 }
 
 section("the two rounds joined: nothing is said twice (12-23)")

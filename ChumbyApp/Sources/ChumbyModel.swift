@@ -1248,7 +1248,7 @@ final class ChumbyModel: ObservableObject {
         let task = Task { [weak self] in
             await before?.value
             guard let self, self.newestSave[action] == number else { return }
-            do { try await self.api?.postWhole(action, body: body); self.lookFor(action, id: id); WidgetCenter.shared.reloadAllTimelines() }
+            do { try await self.api?.postWhole(action, body: body); self.lookFor(SentList(action: action, form: form), id: id); WidgetCenter.shared.reloadAllTimelines() }
             catch { self.fail(id, "Couldn’t save. \(AlarmWriter.explain(error))"); self.stateHold = .distantPast }
         }
         saveTail = task
@@ -1256,17 +1256,17 @@ final class ChumbyModel: ObservableObject {
     }
     // What a list just saved should read back as, looked at in the Chumby's next ordinary reading, so it costs nothing (12-24):
     // a Chumby before the 12-25 build keeps half a list with an "ok" when the line drops on the way.
-    private var sentLists: [String: (id: String, after: Date, same: (ChumbyState) -> Bool)] = [:]
+    private var sentLists: [String: (id: String, after: Date, list: SentList)] = [:]
     private var sentAccounts: (list: [String], after: Date)?
     static let half = "The Chumby kept only part of that. Look at the list and change it again."
-    private func lookFor(_ action: String, id: String) {
-        let streams = state.streams.map { $0.name + "\t" + $0.url }, times = state.schedule.map { $0.time + $0.cmd + $0.val }
-        guard action == "streams" || action == "sched" else { return }
-        sentLists[action] = (id, Date(), { s in action == "streams" ? s.streams.map { $0.name + "\t" + $0.url } == streams : s.schedule.map { $0.time + $0.cmd + $0.val } == times })
+    // The list that was sent (SentList, from the form itself), not the one on the page by the time the save ends.
+    private func lookFor(_ sent: SentList?, id: String) {
+        guard let sent else { return }
+        sentLists[sent.action] = (id, Date(), sent)
     }
     func accountsSent(_ list: [String]) { sentAccounts = (list, Date()) }
     private func checkLists(_ s: ChumbyState, takenAt: Date) {
-        for (k, l) in sentLists where takenAt > l.after { sentLists[k] = nil; if !l.same(s) { fail(l.id, Self.half) } }
+        for (k, l) in sentLists where takenAt > l.after { sentLists[k] = nil; if !l.list.same(s) { fail(l.id, Self.half) } }
     }
     // The same queue as the saves, for a command whose value goes in the address. Returns why it failed, if it did.
     // An answer that never came is no failure here when `asked` says so: the request may have been carried out, so the caller
