@@ -1896,5 +1896,17 @@ do {
     expect(BackupPlan.quietNext([BackupPlan.Entry(id: id, ringAt: up, name: "omg", fireAt: up.addingTimeInterval(540))], now: first, asOf: first) == nil && BackupPlan.quietNext([], now: first, asOf: first) == nil, "nothing up: nothing to look at again")
 }
 
+section("one Stop, one clock (12-23)")
+do {
+    // The Now card's Stop keeps the ringing page's steps, counted from the press.
+    expect(StopSteps.step(elapsed: 0) == .stopping && StopSteps.step(elapsed: 2.9) == .stopping, "the first three seconds: Stopping…")
+    expect(StopSteps.step(elapsed: 3) == .waiting && StopSteps.step(elapsed: 11.9) == .waiting, "from 3 s: Waiting for the Chumby…")
+    expect(StopSteps.step(elapsed: 12) == .unconfirmed && StopSteps.step(elapsed: 40) == .unconfirmed, "from 12 s: not confirmed, and the key is back")
+    expect(StopSteps.words(.stopping) == "Stopping…" && StopSteps.words(.waiting) == RingFollow.waitingWords && StopSteps.words(.unconfirmed) == "Sent. The Chumby hasn’t confirmed yet.", "in the ringing page's words")
+    // The ringing page's own 12 s: the Chumby's answer (about 2 s) and then its ten seconds of readings.
+    expect(RingAnswer(done: false).wait + 2 == StopSteps.unconfirmedAt, "the same twelve seconds as a ring's Stop that the Chumby holds")
+    expect(RingOutcome.unconfirmed.cardAfterStop.problem == StopSteps.unconfirmed, "and the Lock Screen card's sentence is the same one")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

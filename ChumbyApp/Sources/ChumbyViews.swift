@@ -2533,7 +2533,9 @@ struct NowPlaying: View {
         let starting = model.macStarting
         let mac = starting ?? model.macPlaying
         // Stopped a moment ago (12-22): the card says so whatever an older copy of the state still has.
-        let stopping = model.musicStop == .stopping, stopped = model.musicStop == .stopped
+        // (12-23: its words are the ringing page's, on the same clock: "Stopping…", then "Waiting for the Chumby…")
+        let stopping = model.musicStop?.onItsWay == true, stopped = model.musicStop == .stopped
+        let stopWords = StopSteps.words(model.musicStop == .waiting ? .waiting : .stopping)
         // A Pandora station just asked for (Sounds' Pandora rows): named at once, with its Stop, until the Chumby plays it.
         let station = mac == nil ? model.pandoraStarting : nil
         let song = stopped ? nil : stopping && kept.song != nil ? kept.song : mac.map { Song(t: 0, title: $0.name, artist: $0.artist, album: $0.album) } ?? station.map { Song(t: 0, title: $0.name, artist: "", album: "") } ?? nowSong
@@ -2576,14 +2578,14 @@ struct NowPlaying: View {
                                     .minimumScaleFactor(station != nil ? 0.7 : 1)
                                 // Chosen a moment ago and not yet sounding: said so, where its artist will be.
                                 // Two lines while starting, so the one status of the wait is never cut short beside the spinner.
-                                Text(stopping ? "Stopping…" : station != nil ? "Starting…" : starting != nil ? "Starting on the Chumby…" : song.artist).foregroundStyle(.secondary).lineLimit(starting != nil ? 2 : 1)
+                                Text(stopping ? stopWords : station != nil ? "Starting…" : starting != nil ? "Starting on the Chumby…" : song.artist).foregroundStyle(.secondary).lineLimit(starting != nil ? 2 : 1)
                                     .contentTransition(.identity)   // changed in one cut, at the press: a crossfade printed both (12-22)
                             } else if playing, let held {
                                 Text(held.label).font(.custom("Trebuchet MS", size: 19).weight(.bold)).lineLimit(2).minimumScaleFactor(0.7)
-                                Text(stopping ? "Stopping…" : held.source == "pandora" ? "Pandora" : held.source == "airplay" ? "AirPlay" : "Radio").foregroundStyle(.secondary).lineLimit(1)
+                                Text(stopping ? stopWords : held.source == "pandora" ? "Pandora" : held.source == "airplay" ? "AirPlay" : "Radio").foregroundStyle(.secondary).lineLimit(1)
                                     .contentTransition(.identity)
                             } else {
-                                Text(stopping ? "Stopping…" : playing ? "Playing" : stopped ? "Stopped" : "Nothing playing").contentTransition(.identity).font(.custom("Trebuchet MS", size: 19).weight(.bold))
+                                Text(stopping ? stopWords : playing ? "Playing" : stopped ? "Stopped" : "Nothing playing").contentTransition(.identity).font(.custom("Trebuchet MS", size: 19).weight(.bold))
                             }
                         }
                     }

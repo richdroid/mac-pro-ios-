@@ -354,7 +354,7 @@ enum RingOutcome: Equatable {
     var cardAfterStop: (over: Bool, problem: String?) {
         switch self {
         case .confirmed, .nothingRinging: return (true, nil)
-        case .unconfirmed: return (false, "Sent. The Chumby hasn’t confirmed yet.")
+        case .unconfirmed: return (false, StopSteps.unconfirmed)
         case .failed: return (false, "Didn’t stop. Try again.")
         }
     }
@@ -1061,6 +1061,22 @@ struct RingBirdsong: Decodable, Equatable, Sendable {
         let t = due.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0).formatted(date: .omitted, time: .shortened) : nil }
         return "\(t.map { "Your \($0) alarm" } ?? "Your alarm") didn’t ring properly, so the Chumby is beeping instead."
     }
+}
+
+// One Stop, one way, wherever it is pressed (12-23, the films: the Now card's Stop that never landed held "Stopping…"
+// for 21.5 s before any word, while the ringing page said "Waiting for the Chumby…" 3 s after its press and gave the key
+// back, with "Sent. The Chumby hasn’t confirmed yet.", at 12 s). The ringing page's clock is the Chumby's own (its
+// answer, then ten seconds of its readings); a Stop with no such answer to wait on keeps the same clock by the seconds
+// since the press.
+enum StopSteps {
+    enum Step: Equatable { case stopping, waiting, unconfirmed }
+    static let waitingAt: TimeInterval = 3, unconfirmedAt: TimeInterval = 12
+    static let unconfirmed = "Sent. The Chumby hasn’t confirmed yet."
+    static func step(elapsed: TimeInterval) -> Step {
+        elapsed >= unconfirmedAt ? .unconfirmed : elapsed >= waitingAt ? .waiting : .stopping
+    }
+    // What the card says while a Stop is on its way.
+    static func words(_ s: Step) -> String { s == .stopping ? "Stopping…" : s == .waiting ? RingFollow.waitingWords : unconfirmed }
 }
 
 // "Nothing ringing", read from the Chumby's status, and what the phone may then take away (ChumbyModel.ringWentQuiet,

@@ -132,7 +132,7 @@ extension ChumbyModel {
     func stopMacMusic() {
         tick()
         letGo("macmusic")
-        guard musicStop != .stopping else { return }
+        guard musicStop?.onItsWay != true else { return }
         withAnimation(.snappy) { musicStop = .stopping }
         Task {
             do { try await MacMusic.stop(); withAnimation(.snappy) { macPlaying = nil }; await musicStopped() }
@@ -278,26 +278,38 @@ extension ChumbyModel {
     }
     // The Chumby's own music stopped, a station still starting included (the Chumby ends that too).
     // The card says so from the press (a turning wheel in Stop's place, "Stopping…"), and "Stopped" only once the Chumby
-    // itself says nothing plays; if it still plays 20 s on, Stop comes back with a note (12-22).
+    // itself says nothing plays (12-22).
+    // 12-23: on the ringing page's clock (StopSteps), counted from the press: "Waiting for the Chumby…" at 3 s, and at
+    // 12 s Stop is back with "Sent. The Chumby hasn’t confirmed yet." It held "Stopping…" for 20 s and more, and then
+    // said something else again. If the music stops after that, the card says so by its ordinary readings.
     func stopChumbyMusic(id: String) {
-        guard musicStop != .stopping else { return }
+        guard musicStop?.onItsWay != true else { return }
         letGo("pplay"); clearFail(id)
         pandoraAsk += 1
         let ask = pandoraAsk   // a station picked while this waits is newer: nothing here speaks over it (gate B 12-22)
+        let began = Date()
         withAnimation(.snappy) { musicStop = .stopping }
         let sent = cmd("stopmusic", id: id, holdFor: 1)   // readings wait a second, not five: the answer is looked for at once
+        // The waiting word comes by the clock, whether the command's own answer is in by then or not.
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(StopSteps.waitingAt * 1_000_000_000))
+            if pandoraAsk == ask, musicStop == .stopping { musicStop = .waiting }
+        }
         Task {
             guard await sent.value else { if pandoraAsk == ask { withAnimation(.snappy) { musicStop = nil } }; return }   // cmd has said why
-            let began = Date()
-            while Date().timeIntervalSince(began) < 20 {
+            while StopSteps.step(elapsed: Date().timeIntervalSince(began) + 1) != .unconfirmed {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard pandoraAsk == ask else { return }
                 // only a reading taken since the press counts: the Mac's copy can be from before it
                 if await loadState(), !state.musicPlaying { break }
             }
             guard pandoraAsk == ask else { return }
+            // (a last look that is cut short doesn't hold the key past its time)
+            let left = StopSteps.unconfirmedAt - Date().timeIntervalSince(began)
+            if state.musicPlaying, left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
+            guard pandoraAsk == ask else { return }
             withAnimation(.snappy) { pandoraStarting = nil }
-            if state.musicPlaying { withAnimation(.snappy) { musicStop = nil }; fail(id, "The Chumby hasn’t said it stopped. Try Stop again.") }
+            if state.musicPlaying { withAnimation(.snappy) { musicStop = nil }; fail(id, StopSteps.unconfirmed) }
             else { await musicStopped() }
         }
     }

@@ -95,7 +95,7 @@ final class ChumbyModel: ObservableObject {
         withAnimation(.easeOut(duration: 0.2)) { ringWorking = RingFollow.waitingWords }
     }
     // One sentence everywhere for a press the Chumby took and hasn't confirmed (card, notification, app).
-    static let unconfirmed = "Sent. The Chumby hasn’t confirmed yet."
+    static let unconfirmed = StopSteps.unconfirmed
     private var readingAt = Date()
     // Opens the ringing page for a tap on the ring's notification or card. With a reading seconds old in hand that says
     // nothing is ringing, there is no page to show: what was tapped is cleared away instead.
@@ -1385,7 +1385,9 @@ final class ChumbyModel: ObservableObject {
     // Stop pressed on what the Now card shows (Richard, 12-22: "it doesn't really give you any indication that the music
     // stopped … the button doesn't change"): .stopping from the press until the Chumby's own reading says it plays nothing,
     // then .stopped for a moment.
-    enum MusicStop { case stopping, stopped }
+    // `waiting`: still on its way 3 s after the press, said as the ringing page says it (StopSteps).
+    enum MusicStop { case stopping, waiting, stopped
+        var onItsWay: Bool { self != .stopped } }
     @Published var musicStop: MusicStop?
     // A tone tried on the Chumby, from a sound's list or the alarm editor (12-23: the try had no Stop on the phone, and
     // its ▶︎ never changed). .starting from the press until the Chumby says it has begun, .playing (with Stop) while it
