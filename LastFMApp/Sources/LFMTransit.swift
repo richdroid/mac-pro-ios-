@@ -38,10 +38,20 @@ struct RestsWhileMoving: ViewModifier {
     // that reads the sides was rebuilt on the main thread (530-785 ms) right while UIKit finished the slide, so the page
     // vanished in one frame, and the hub took the not-yet-settled insets for six frames, its title 45 pt off, then snapped).
     @State private var grace = false
+    // The whole safe area held, not only what the readers make of it (run 217, back-swipe-slow 28.9-42.9 and edge-back-pivot
+    // 20-31: 38 to 52 frames of 60 for as long as the finger drags a page). The readers below lay out from the insets they
+    // kept, so nothing moves, but they are still asked in every frame: the system hands the sliding page and the one under
+    // it new insets each frame, and each page's whole description is worked out again to arrive at the same picture. Held
+    // this way the page takes no notice of the system's insets while it moves: it runs to its container's edges and is given
+    // the insets it had at rest as its own, so what its readers are told does not change and nothing is asked again.
+    // Off unless -holdSafe YES: written from the films' numbers and the code, not yet from a sample of the drag or a film
+    // of itself. The film back-swipe-held has it on; "laid" on the hitch log's lines counts the pages laid out a second.
+    static let holdsSafe = UserDefaults.standard.string(forKey: "holdSafe") == "YES"
     init(name: String) { self.name = name }
     func body(content: Content) -> some View {
         let held = transit.active && transit.underFinger
-        content
+        // Decided once a launch: with the switch off a page is made exactly as it was before it existed.
+        Group { if Self.holdsSafe { content.modifier(SafeHeld(on: held || grace)) } else { content } }
             .environment(\.restSide, held || grace ? Win.insets : nil)
             .onChange(of: held) { _, h in
                 guard !h else { return }
@@ -50,10 +60,38 @@ struct RestsWhileMoving: ViewModifier {
             }
     }
 }
+// A page's own safe area as it last was at rest, and the window it was read in: nothing under a finger, no turn in flight,
+// no fold or turn of the phone, and the page in a window (taken out of one, its insets are all nothing).
+@MainActor final class RestSafe {
+    private var kept: EdgeInsets?
+    private var size: CGSize = .zero
+    func read(_ i: EdgeInsets) {
+        guard !NavTransit.shared.active, TurnState.shared.quietNow, PostureHold.shared.window == nil else { return }
+        guard i.top + i.bottom + i.leading + i.trailing > 0 else { return }
+        kept = i; size = Win.bounds.size
+    }
+    // Only for the window it was read in: a page last at rest in another shape is left to the system.
+    func kept(for s: CGSize) -> EdgeInsets? { size == s ? kept : nil }
+}
+private struct SafeHeld: ViewModifier {
+    let on: Bool
+    @State private var safe = RestSafe()
+    func body(content: Content) -> some View {
+        let frozen = on ? safe.kept(for: Win.bounds.size) : nil
+        content
+            .safeAreaPadding(frozen ?? EdgeInsets())
+            .ignoresSafeArea(.container, edges: frozen != nil ? .all : [])
+            .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe.read($0) }
+    }
+}
+// How many times a page's readers were asked for its layout (RestInsets.read), for the hitch log's line a second ("laid"):
+// at rest and in a move nothing is asked; a number near the frames drawn is a page laid out again in every frame.
+enum LaidCount { nonisolated(unsafe) static var n = 0 }
 @MainActor final class RestInsets {
     private var kept: EdgeInsets?
     // The insets to lay out from: the live ones at rest (kept), the kept ones while held.
     func read(_ live: EdgeInsets, held: EdgeInsets?) -> EdgeInsets {
+        LaidCount.n += 1
         // Through a fold or a turn too, while the page is still laid out in the old shape (PostureHold).
         if PostureHold.shared.window != nil, let kept { return kept }
         guard let held else { kept = live; return live }

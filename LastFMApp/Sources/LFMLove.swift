@@ -445,6 +445,8 @@ private final class HoldWatch: UIGestureRecognizer, UIGestureRecognizerDelegate 
         // For the films: every lift, with its travel, so a swipe that reached the app is told from one that never did
         // (runs 140-143: pivot and hub swipes begun on list rows never moved the page).
         MainActor.assumeIsolated { HitchLog.shared.note("touch " + TouchClock.shared.summary) }
+        // A long drag let go (a page dragged back from the edge): its stalls reach the films' stall file (StallSampler.flush).
+        if let t = touches.first, TouchClock.shared.press.travel > 100, t.timestamp - TouchClock.shared.press.at > 1 { StallSampler.shared.flush(since: TouchClock.shared.press.at) }
         if event.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true { state = .failed }
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
