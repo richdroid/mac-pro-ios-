@@ -1667,7 +1667,7 @@ struct Hero: View, Equatable {
             Text("Mac Pro").font(.system(size: 28, weight: .bold)).padding(.top, 6)
             Text("Late 2013 · macOS \(macos) · up \(up)").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             // Claude's usage running out isn't the Mac being unwell: it has its banner row, and stays out of this.
-            HeroChips(alerts: alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" && !($0.kind == "claude" && ClaudeSignedIn.justNow) }, healthBad: healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
+            HeroChips(alerts: alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" && $0.dismissed != true && !($0.kind == "claude" && ClaudeSignedIn.justNow) }, healthBad: healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
                 model.macPage = .health
             }
             .padding(.top, 9)
@@ -1728,7 +1728,7 @@ struct HeroChips: View {
             // The disk has no banner row (12-17), so it is named here too: alone it read "1 needs a look", which named
             // nothing and opened nothing.
             let put = AlertDismissals.set(dismissedRaw)
-            if said.allSatisfy({ $0.kind == "disk" || $0.dismissed == true || put.contains($0.dismissKey) }), let worst = said.first(where: { $0.level == "critical" }) ?? said.first { return (tint, worst.title) }
+            if said.allSatisfy({ $0.kind == "disk" || put.contains($0.dismissKey) }), let worst = said.first(where: { $0.level == "critical" }) ?? said.first { return (tint, worst.title) }
             return (tint, look(said.count))
         }
         // Nothing said yet, by the status or by the Mac's Health (a Mac that can't say how its parts are, an older
