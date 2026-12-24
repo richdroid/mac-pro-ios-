@@ -36,7 +36,7 @@ struct MacEntry: TimelineEntry {
     // `unreadable`: the Mac answered, but not with a status this build can read (it wants its code, or its bridge has
     // changed). Every failure used to read "Is Tailscale on?", which pointed at the wrong fix.
     enum State { case ok(WidgetStatus), noAddress, unreachable, unreadable, sample }
-    let date: Date
+    var date: Date
     let state: State
     // Set when the Mac didn't answer this time and the widget shows the last reading it had, taken then (Richard,
     // 2026-11-11: never an offline message for a blip; the last reading at once, a calm word only once it's been a while).
@@ -90,7 +90,14 @@ struct MacProvider: AppIntentTimelineProvider {
         let fresh: Bool = { if case .ok = e.state, e.readAt == nil { return true }; return e.isSample }()
         UserDefaults.standard.set(fresh ? 0 : fails + 1, forKey: key)
         let wait: TimeInterval = fresh ? 15 * 60 : [2, 5, 15, 30][min(fails, 3)] * 60
-        return Timeline(entries: [e], policy: .after(Date().addingTimeInterval(wait)))
+        // The same reading again, dated half an hour after it was taken, where it says "Last seen …": iOS doesn't always
+        // come back when asked, and a reading left on the Lock Screen for hours went on looking like now.
+        var entries = [e]
+        if case .ok = e.state {
+            let read = e.readAt ?? e.date, turn = read.addingTimeInterval(30 * 60 + 1)
+            if turn > e.date { var late = e; late.date = turn; late.readAt = read; entries.append(late) }
+        }
+        return Timeline(entries: entries, policy: .after(Date().addingTimeInterval(wait)))
     }
     private func load(_ c: WidgetAddress) async -> MacEntry {
         // Its own field, else the address the app is using (shared with the widgets once the build has their App Group,
@@ -298,6 +305,8 @@ struct StatusView: View {
         Group {
             switch family {
             case .accessoryCircular:
+                // No figure once the reading is over half an hour old: there's no room here to say when it was taken.
+                let cpu: Double? = entry.quiet ? nil : self.cpu
                 Gauge(value: cpu ?? 0) { Text("CPU") } currentValueLabel: { Text(cpu.map { "\(Int($0 * 100))" } ?? "–") }.gaugeStyle(.accessoryCircular)
             case .accessoryRectangular:
                 VStack(alignment: .leading, spacing: 3) {
@@ -429,9 +438,12 @@ struct TempView: View {
         Group {
             switch family {
             case .accessoryCircular:
+                // As the CPU's: no figure once the reading is over half an hour old.
+                let cpu: Double? = entry.quiet ? nil : self.cpu
                 Gauge(value: min(cpu ?? 20, 100), in: 20...100) { Image(systemName: cpu.map(heatGlyph) ?? "thermometer.medium") } currentValueLabel: { Text(cpu.map { "\(shownTemp($0))" } ?? "–") }.gaugeStyle(.accessoryCircular)
             case .accessoryInline:
-                Label(cpu.map { "CPU \(shownTemp($0))\(tempUnit)" + ($0 >= 75 ? " · hot" : "") } ?? "Mac Pro · waiting", systemImage: cpu.map(heatGlyph) ?? "thermometer.medium")
+                if entry.quiet { Label(entry.when, systemImage: "thermometer.medium") }
+                else { Label(cpu.map { "CPU \(shownTemp($0))\(tempUnit)" + ($0 >= 75 ? " · hot" : "") } ?? "Mac Pro · waiting", systemImage: cpu.map(heatGlyph) ?? "thermometer.medium") }
             case .systemSmall:
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
