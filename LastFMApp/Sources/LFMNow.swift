@@ -425,7 +425,8 @@ struct NowHero: View {
         let n = nth(d, playing), t = today(s, playing)
         // Lowercase, as every label beside it (run 157 early review: "First listen", "Your 4th play" beside "your plays").
         if n <= 1 { return "first listen" }
-        return "your \(Self.ordinal(n)) play" + (t > 1 ? " · \(Self.ordinal(t)) today" : "")
+        // How many plays is the figures' to say, once (12-24: "your 2nd play" beside "1 your play"); here only what they don't.
+        return t > 1 ? "\(Self.ordinal(t)) time today" : nil
     }
     private func words(_ s: Scrobble, _ playing: Bool, line: Bool = true, heartUnder: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: S.pair) {
