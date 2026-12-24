@@ -1330,6 +1330,13 @@ do {
     check(streak.scrobbles == 4321 && streak.song?.title == "Marble" && net.most == 2, "widget: the streak's too")
 }
 
+// The old page in the new shape until the new one is drawn (LFMSettle.swift, TurnRule.whole).
+do {
+    let up = CGSize(width: 669, height: 951), flat = CGSize(width: 951, height: 669), shut = CGSize(width: 466, height: 678)
+    check(abs(TurnRule.whole(up, in: flat) - 669.0 / 951) < 0.001 && abs(TurnRule.whole(shut, in: CGSize(width: 678, height: 466)) - 466.0 / 678) < 0.001, "turn: the old page whole in the new shape")
+    check(TurnRule.whole(shut, in: up) == 1 && TurnRule.whole(up, in: up) == 1 && TurnRule.whole(.zero, in: up) == 1 && TurnRule.whole(up, in: .zero) == 1, "turn: never larger than it was")
+}
+
 // Which tiles an opening turns to new faces (LFMSettle.swift, HandoverRule).
 do {
     let w = 100, h = 100
