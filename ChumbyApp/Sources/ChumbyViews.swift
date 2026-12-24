@@ -409,13 +409,11 @@ struct TwoPane<L: View, R: View>: View {
     @Environment(\.horizontalSizeClass) private var size
     @EnvironmentObject private var model: ChumbyModel
     let left: L, right: R
-    // Open flat, a page shown in the right pane (Tinker's See all) brings its own title row in place of the blank one,
-    // and the pane fades out and in around the change (`rightFaded`, read only by the pane's own small view, so a fade
-    // never works out the whole tab).
+    // Open flat, a page shown in the right pane (Tinker's See all) brings its own title row in place of the blank one.
+    // The pane changes page in one frame (PinsNav).
     var rightTitled = false
-    var rightFaded: (() -> Bool)?
-    init(rightTitled: Bool = false, rightFaded: (() -> Bool)? = nil, @ViewBuilder _ left: () -> L, @ViewBuilder right: () -> R) {
-        self.rightTitled = rightTitled; self.rightFaded = rightFaded; self.left = left(); self.right = right()
+    init(rightTitled: Bool = false, @ViewBuilder _ left: () -> L, @ViewBuilder right: () -> R) {
+        self.rightTitled = rightTitled; self.left = left(); self.right = right()
     }
     var body: some View {
         if panes {
@@ -429,7 +427,7 @@ struct TwoPane<L: View, R: View>: View {
                 List { Group { left }.listRowBackground(GlassRow()) }
             } right: {
                 // A blank title row, so both panes start level.
-                PaneFader(faded: rightFaded) { List { if !rightTitled { PageTitle(" ") }; Group { right }.listRowBackground(GlassRow()) } }
+                List { if !rightTitled { PageTitle(" ") }; Group { right }.listRowBackground(GlassRow()) }
             }
             .seaList()
             .animation(.snappy, value: model.unreachable)
@@ -442,16 +440,6 @@ struct TwoPane<L: View, R: View>: View {
                 // readings that decide it are left alone.
                 .animation(.snappy, value: model.unreachable)
         }
-    }
-}
-
-// The right pane's opacity while its page changes (TwoPane.rightFaded): watched here alone.
-private struct PaneFader<C: View>: View {
-    let faded: (() -> Bool)?
-    @ViewBuilder let content: () -> C
-    var body: some View {
-        let out = faded?() ?? false
-        content().opacity(out ? 0 : 1).allowsHitTesting(!out)
     }
 }
 
@@ -3324,7 +3312,7 @@ struct TinkerTab: View {
         let pinsPane = wide && PinsNav.shared.pane
         let _ = SwipeLog.mark("tinker body")
         ScrollViewReader { scroll in
-            TwoPane(rightTitled: pinsPane, rightFaded: { PinsNav.shared.faded }) {
+            TwoPane(rightTitled: pinsPane) {
                 PageTitle("Enjoy tinkering?")
                 // CI's still of the Backup words (-pose backup): it comes first, in view without a scroll
                 if ChumbyModel.pose == "backup" { BackupAlarmSettings() }

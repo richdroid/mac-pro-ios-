@@ -489,7 +489,7 @@ struct PinnedSection: View {
 // Where every pin is open: pushed over Tinker (folded, open upright), or in Tinker's right pane (open flat), as the
 // app's other pages are there, with Tinker's cover and rows left beside it (gate A 12-21: one full-width list across
 // the hinge). Its own object, watched by Observation property by property: the push is watched only by PinsPagePush,
-// the pane's fade only by the pane itself, so opening See all never works out all of Tinker in the turn the slide
+// so opening See all never works out all of Tinker in the turn the slide
 // should start (the 12-21 swipe logs: a later push still 85-140 ms late; the AlarmsNav lesson of 11-27).
 @MainActor @Observable final class PinsNav {
     static let shared = PinsNav()
@@ -497,13 +497,15 @@ struct PinnedSection: View {
     var pushed = false { didSet { if pushed != oldValue { SwipeLog.note("pins pushed \(pushed)") } } }
     // Open flat: Tinker's right pane shows every pin.
     var pane = false
-    // The right pane mid-change: faded out, the pages swapped unseen, faded in (the app's pane rule, 11-10: one
-    // animated change traded two pages' rows through each other).
-    var faded = false
+    // The right pane changes page in one frame, the way a split view's second column does: the old page stays, whole,
+    // until the new one is there in its place. No animated change (11-10: one traded two pages' rows through each
+    // other), and no fade out and in around it: that left the pane empty between the two, for two frames at best and
+    // longer whenever the main thread was late, the new page once showing faintly before the gap (film
+    // pins-edit-film-open 14.88 and 24.68, 12-23).
     // The page's Edit, kept here so the pose's film and a fold or turn carry it with the page.
     @ObservationIgnored private(set) var edit = PinsEdit()
     @ObservationIgnored private var swapping = false
-    // The page on screen and still (pushed and slid in, or the pane faded in): the film's steps are timed from it.
+    // The page on screen and still (pushed and slid in, or there in the pane): the film's steps are timed from it.
     @ObservationIgnored var landed = false
     func open(wide: Bool, edit startEditing: Bool) {
         SwipeLog.mark("pins: push asked")
@@ -523,25 +525,20 @@ struct PinnedSection: View {
     func carry(wide: Bool) {
         var still = Transaction(); still.disablesAnimations = true
         withTransaction(still) {
-            if wide, pushed { pushed = false; pane = true; faded = false }
-            else if !wide, pane { pane = false; faded = false; pushed = true }
+            if wide, pushed { pushed = false; pane = true }
+            else if !wide, pane { pane = false; pushed = true }
         }
     }
     private func swap(to open: Bool) {
         swapping = true
         ChumbyModel.holdStill(0.6)
-        withAnimation(.easeOut(duration: 0.12)) { faded = true }
+        var still = Transaction(); still.disablesAnimations = true
+        withTransaction(still) { pane = open }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 130_000_000)
-            var still = Transaction(); still.disablesAnimations = true
-            withTransaction(still) { pane = open }
-            // The new page laid out unseen, then shown.
-            await PoseClock.frames(1)
-            if open { SwipeLog.mark("pins: page drawn") }
-            withAnimation(.easeIn(duration: 0.2)) { faded = false }
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            // Its first frames drawn: a second tap meanwhile changes nothing.
+            await PoseClock.frames(2)
             swapping = false
-            if open { SwipeLog.mark("pins: push landed"); landed = true }
+            if open { SwipeLog.mark("pins: page drawn"); SwipeLog.mark("pins: push landed"); landed = true }
         }
     }
 }

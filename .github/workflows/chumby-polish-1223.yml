@@ -22,7 +22,9 @@ name: Chumby polish check (chumby-polish-1223)
 #  - tone-*.mp4 (the mock's toneslow scene): an alarm's sound page pushed, a tone tried at about 11 s (a wheel, then
 #    Stop), Stop pressed 4 s later (a wheel, then the play mark back). tonefail-open.mp4: the Stop is turned down, Stop
 #    comes back with its note, and both go when the tone is over by itself;
-#  - pins-edit-film-*.mp4: See all pushed, Edit, two removals, Done and Back, with pins-swipe-log-*.txt and the stalls;
+#  - pins-edit-film-*.mp4: See all pushed, Edit, two removals, Done and Back, with pins-swipe-log-*.txt and the stalls.
+#    Open flat, See all and Close change the right pane's page in one frame: the old page whole until the new one is
+#    in its place, the pane never empty and never both pages at once;
 #  - stopnever-*.mp4: Stop on the Now card never lands. On the ringing page's clock: "Stopping…" at the press,
 #    "Waiting for the Chumby…" 3 s after it, and 12 s after it Stop is back with "Sent. The Chumby hasn’t confirmed yet."
 #    in a row of its own, which opens with its words and closes after them;
