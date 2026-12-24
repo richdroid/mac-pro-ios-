@@ -319,7 +319,7 @@ struct ManageAppsView: View {
         List {
             // On the page's own left line, with no hairlines round it, as its sibling pages set their names (gate B on r2:
             // 4 pt from the edge, boxed by separators).
-            Section { PageHeading("Apps on the TV").listRowSeparator(.hidden) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)).listSectionSeparator(.hidden)
+            Section { PageHeading("Apps on the TV").listRowSeparator(.hidden) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: panes ? 20 : 4, bottom: 0, trailing: 20)).listSectionSeparator(.hidden)
             if let s = store.state {
                 // An app can only move within its own row on the TV, so that's how they're grouped here.
                 ForEach(rows(s), id: \.self) { row in
@@ -368,9 +368,10 @@ struct ManageAppsView: View {
         // The page's name where the other pushed pages put theirs: the list's own room above its first section set it
         // about 23 pt lower (fourth pass).
         .contentMargins(.top, 0, for: .scrollContent)
-        // Open flat, the same 20 pt page inset as TV settings beside it, so sibling pages' titles and cards share an edge
-        // (sixth pass: 20 pt further left, the card's right edge on the hinge's band).
-        .contentMargins(.horizontal, panes ? 20 : 0, for: .scrollContent)
+        // The same 20 pt page inset as TV settings beside it, so sibling pages' titles and cards share an edge (sixth pass:
+        // open flat 20 pt further left, the card's right edge on the hinge's band). Upright too: with none, the rows ran
+        // edge to edge with no corners, the one Settings page not in rounded cards (r37).
+        .contentMargins(.horizontal, 20, for: .scrollContent)
         .listSectionSpacing(.compact)
     }
 }
