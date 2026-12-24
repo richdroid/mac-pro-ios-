@@ -11,6 +11,11 @@ func chumbyRoutes(_ override: String?) -> [URL] {
     // Never the Mac's bridge (SavedAddress.isMacBridge): it has no Chumby path, and asking it first cost every press a 404.
     return list.filter { !$0.isEmpty && !SavedAddress.isMacBridge($0) && seen.insert($0).inserted }.compactMap { URL(string: $0) }.filter { $0.host != nil }
 }
+// The same, for a press from Siri, Shortcuts, Control Center or the Home Screen: a failure in the app's own words ("The
+// Chumby isn’t answering."), never the system's for a lost connection (12-23).
+func chumbySaid<T>(_ work: (ChumbyAPI) async throws -> T) async throws -> T {
+    do { return try await chumbyTry(work) } catch { throw ChumbyError.message(AlarmWriter.explain(error)) }
+}
 func chumbyTry<T>(_ work: (ChumbyAPI) async throws -> T) async throws -> T {
     var last: Error = ChumbyError.deviceDown
     for base in chumbyRoutes(nil) {
@@ -33,7 +38,7 @@ struct ChumbyPress: AppIntent {
     init() {}
     init(_ command: String, _ value: String? = nil) { self.command = command; self.value = value }
     func perform() async throws -> some IntentResult {
-        try await chumbyTry { try await $0.cmd(command, value) }
+        try await chumbySaid { try await $0.cmd(command, value) }
         return .result()
     }
 }
@@ -46,6 +51,8 @@ struct ChumbyPress: AppIntent {
 @discardableResult
 func chumbySetSkip(_ on: Bool, tell: Bool = false) async throws -> String {
     var said = on ? "No alarm to skip." : "No alarm was skipped."
+    // Whether the request had gone to the Chumby when it failed: before that nothing can have changed (SkipNotice).
+    var sent = false
     func when(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide).hour().minute()) }
     do {
         try await chumbyTry { api in
@@ -68,6 +75,7 @@ func chumbySetSkip(_ on: Bool, tell: Bool = false) async throws -> String {
                     if tell { await chumbyTellRefused(said) }
                     return
                 }
+                sent = true
                 confirmed = took(try await api.post("skip", extra: "&name=" + ChumbyAPI.enc(n.alarm.name) + "&at=\(Int((n.at.timeIntervalSince1970 / 60).rounded()))"))
                 said = "Skipped \(when(n.at))." + (s.ring(of: n.alarm, after: n.at.addingTimeInterval(60)).map { " It rings again \(when($0))." } ?? "")
                 asked = true
@@ -76,6 +84,7 @@ func chumbySetSkip(_ on: Bool, tell: Bool = false) async throws -> String {
                 // taken back first, so the usual ring is on again, then its one-off removed. Never neither.
                 let s = try AlarmWriter.strict(await api.fresh("state"))
                 guard let k = s.skipped, k.date > Date() else { return }
+                sent = true
                 confirmed = took(try await api.post("unskip"))
                 said = "The \(when(k.date)) alarm will ring."
                 asked = true
@@ -97,9 +106,15 @@ func chumbySetSkip(_ on: Bool, tell: Bool = false) async throws -> String {
                     cached = true; confirmed = true
                 }
             }
-            if !confirmed { throw ChumbyError.refused(on ? "The Chumby didn’t confirm the skip. Check the alarm before you sleep." : "The Chumby didn’t confirm the undo. Check the alarm before you sleep.") }
+            if !confirmed { throw ChumbyError.refused(on ? SkipNotice.skipDoubt : SkipNotice.undoDoubt) }
         }
-    } catch { WidgetCenter.shared.reloadAllTimelines(); throw ChumbyError.message(AlarmWriter.explain(error)) }
+    } catch {
+        WidgetCenter.shared.reloadAllTimelines()
+        // The widget's button and Control Center can't say it failed, and a button that quietly reads as before would
+        // leave him sure of an alarm that may not be as he thinks: one notice for this press (12-23).
+        if tell { let w = SkipNotice.words(skip: on, sent: sent, error: error); await chumbyTellRefused(w.body, title: w.title) }
+        throw ChumbyError.message(AlarmWriter.explain(error))
+    }
     WidgetCenter.shared.reloadAllTimelines()
     return said
 }
@@ -129,16 +144,23 @@ struct ChumbyWidgetSkipIntent: AppIntent {
     static var isDiscoverable = false
     func perform() async throws -> some IntentResult { _ = try await chumbySetSkip(true, tell: true); return .result() }
 }
-// A skip refused because that ring is the day's wake-up (ChumbyState.takesTheDay), said where no dialog can be.
-func chumbyTellRefused(_ text: String) async {
+// A skip refused because that ring is the day's wake-up (ChumbyState.takesTheDay), or a skip or undo that failed or
+// was never confirmed (SkipNotice), said where no dialog can be. One notice, replaced by the next press's.
+func chumbyTellRefused(_ text: String, title: String = "Not skipped") async {
     let c = UNMutableNotificationContent()
-    c.title = "Not skipped"; c.body = text; c.interruptionLevel = .active
+    c.title = title; c.body = text; c.interruptionLevel = .active
     try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "chumby-skip-refused", content: c, trigger: nil))
 }
 struct ChumbyUnskipIntent: AppIntent {
     static var title: LocalizedStringResource = "Undo Chumby Alarm Skip"
     static var description = IntentDescription("Lets the skipped alarm ring after all.")
     func perform() async throws -> some IntentResult & ProvidesDialog { .result(dialog: IntentDialog(stringLiteral: try await chumbySetSkip(false))) }
+}
+// The Home Screen widget's Undo: the same undo, with a failure said as a notice, since the button can't say it.
+struct ChumbyWidgetUnskipIntent: AppIntent {
+    static var title: LocalizedStringResource = "Undo Chumby Alarm Skip"
+    static var isDiscoverable = false
+    func perform() async throws -> some IntentResult { _ = try await chumbySetSkip(false, tell: true); return .result() }
 }
 // For Control Center's toggle: on skips, off undoes.
 struct ChumbySkipToggleIntent: SetValueIntent {
@@ -184,13 +206,13 @@ func chumbyNightWanted() -> Bool? {
 struct ChumbyNextIntent: AppIntent {
     static var title: LocalizedStringResource = "Next Chumby Widget"
     static var description = IntentDescription("Moves the Chumby on to its next widget.")
-    func perform() async throws -> some IntentResult { try await chumbyTry { try await $0.cmd("next") }; return .result() }
+    func perform() async throws -> some IntentResult { try await chumbySaid { try await $0.cmd("next") }; return .result() }
 }
 struct ChumbyGoodnightIntent: AppIntent {
     static var title: LocalizedStringResource = "Chumby Goodnight"
     static var description = IntentDescription("Puts the Chumby in night mode.")
     func perform() async throws -> some IntentResult {
-        try await chumbyTry { api in
+        try await chumbySaid { api in
             let style = (try? JSONDecoder().decode(ChumbyState.self, from: try await api.raw("state").data))?.nightStyle ?? "on"
             try await api.cmd("night", style)
         }
@@ -201,7 +223,7 @@ struct ChumbyMorningIntent: AppIntent {
     static var title: LocalizedStringResource = "Chumby Good Morning"
     static var description = IntentDescription("Turns off night mode and brightens the screen.")
     func perform() async throws -> some IntentResult {
-        try await chumbyTry { try await $0.cmd("night", "off"); try await $0.cmd("screen", "bright") }
+        try await chumbySaid { try await $0.cmd("night", "off"); try await $0.cmd("screen", "bright") }
         return .result()
     }
 }
@@ -209,7 +231,7 @@ struct ChumbyStopMusicIntent: AppIntent {
     static var title: LocalizedStringResource = "Stop Chumby Music"
     static var description = IntentDescription("Stops whatever the Chumby is playing.")
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        try await chumbyTry { try await $0.cmd("stopmusic") }
+        try await chumbySaid { try await $0.cmd("stopmusic") }
         // Done when the Chumby itself plays nothing (10 s at most): the Home Screen's Stop keeps its pending look until then,
         // and the redraw that follows no longer catches the old "playing" and leaves Stop up (12-22).
         let began = Date()
@@ -225,7 +247,7 @@ struct ChumbyVolumeIntent: AppIntent {
     static var title: LocalizedStringResource = "Set Chumby Volume"
     static var description = IntentDescription("Sets the volume from 0 to 100.")
     @Parameter(title: "Volume", inclusiveRange: (0, 100)) var volume: Int
-    func perform() async throws -> some IntentResult { try await chumbyTry { try await $0.setVolume(volume) }; return .result() }
+    func perform() async throws -> some IntentResult { try await chumbySaid { try await $0.setVolume(volume) }; return .result() }
 }
 struct ChumbyNapIntent: AppIntent {
     static var title: LocalizedStringResource = "Chumby Nap"
@@ -347,6 +369,9 @@ struct ChumbyRingAttributes: Codable, Hashable {
         // 12-16: the Mac's beat while it rings (push.js ringBeat), counted up every 3 s: the octopus swings across with a
         // rattle at each (RingOctopus). Nil in every real change, so a snooze or a press leaves him still.
         var beat: Int?
+        // 12-23: the Chumby's backup birdsong is what's playing (its alarm never rang, or its ring was cut). The card
+        // says so and offers Stop only. Sent by the Mac when it starts the card for the birdsong; absent otherwise.
+        var birdsong: Bool?
         var rang: Date { Date(timeIntervalSince1970: at) }
         var again: Date? { until.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
         // "Work", or the time it's for when it has no name of its own.
@@ -367,6 +392,8 @@ enum ChumbyRingCard {
     // When the card says a snooze rings again, and this alarm's snooze length.
     static var again: Date? { all.first?.content.state.again }
     static var snooze: Int? { all.first?.content.state.snooze }
+    // 12-23: the card up now is the backup birdsong's (the Mac says so when it starts or changes the card).
+    static var birdsong: Bool { all.contains { $0.activityState == .active && $0.content.state.birdsong == true } }
     static var all: [Activity<ChumbyRingAttributes>] { Activity<ChumbyRingAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale } }
     static func over() async {
         // a card scheduled for a ring still to come isn't this ring's (RingLink.schedule)
@@ -432,15 +459,23 @@ enum ChumbyRingCard {
     // The Chumby, read at `asOf`, says nothing is ringing: whatever is left of a ring from before then goes. A ring is
     // only told once it has begun, within seconds of its minute, so half a minute past that a reading is newer than it;
     // a reading older than that could be a copy from before the ring, and ends nothing.
-    static func sweep(asOf: Date) async {
+    // `songOver` (12-23): the Chumby's a=ring has answered and says no backup plays, so a backup's card and notice left
+    // behind go like any other; without that word they are left for as long as a backup can last (RingQuiet, tested).
+    static func sweep(asOf: Date, songOver: Bool = false) async {
         let cut = asOf.timeIntervalSince1970 - 30
-        for a in Activity<ChumbyRingAttributes>.activities where a.activityState != .pending && a.content.state.at < cut && (a.content.state.until ?? 0) < cut { await a.end(nil, dismissalPolicy: .immediate) }
+        // 12-23: not the backup birdsong's card while it is live. "Nothing ringing" is what the Chumby's ring line says all
+        // through a birdsong, and the card's time is its alarm's, minutes back: opening the app swept the card away while
+        // the room rang. The Mac ends that card when the Chumby is quiet, and it goes stale by itself six minutes on.
+        func song(_ a: Activity<ChumbyRingAttributes>) -> Bool { a.activityState == .active && a.content.state.birdsong == true }
+        for a in Activity<ChumbyRingAttributes>.activities where a.activityState != .pending && RingQuiet.takesCard(at: a.content.state.at, until: a.content.state.until, liveSong: song(a), cut: cut, songOver: songOver) { await a.end(nil, dismissalPolicy: .immediate) }
         let c = UNUserNotificationCenter.current()
         let old = await delivered().filter { n in
             let info = n.request.content.userInfo
             guard (info["alert"] as? String) == ChumbyRingActions.noticeID else { return false }
-            let at = ((info["ring"] as? [String: Any])?["at"] as? NSNumber)?.doubleValue ?? n.date.timeIntervalSince1970
-            return at < cut && n.date.timeIntervalSince1970 < cut
+            let ring = info["ring"] as? [String: Any]
+            // (nor the backup's notice, for as long as a backup can last, unless the Chumby has said it is over)
+            return RingQuiet.takesNotice(at: (ring?["at"] as? NSNumber)?.doubleValue, delivered: n.date.timeIntervalSince1970,
+                                         song: (ring?["birdsong"] as? NSNumber)?.boolValue == true, cut: cut, songOver: songOver)
         }.map(\.request.identifier)
         if !old.isEmpty { c.removeDeliveredNotifications(withIdentifiers: old) }
     }
@@ -450,6 +485,7 @@ enum ChumbyRingCard {
     static var name: String? { nil }
     static var again: Date? { nil }
     static var snooze: Int? { nil }
+    static var birdsong: Bool { false }
     static func handled() async {}
     static func pressing() async {}
     static func diag(_ fields: [String: Any]) async {}
@@ -457,7 +493,7 @@ enum ChumbyRingCard {
     static func show(_ s: ChumbyRingAttributes.ContentState) async {}
     static func change(_ edit: (inout ChumbyRingAttributes.ContentState) -> Void) async {}
     static func clearNotice() async {}
-    static func sweep(asOf: Date) async {}
+    static func sweep(asOf: Date, songOver: Bool = false) async {}
 }
 #endif
 
@@ -505,6 +541,9 @@ actor RingDesk {
     enum Kind: String { case stop = "ringoff", snooze = "ringsnooze" }
     typealias Result = (out: RingOutcome, how: String)
     private var running: (kind: Kind, at: Date, id: UUID, task: Task<Result, Never>)?
+    // Said in the app and on the card the moment the Chumby says it holds the press for its panel (slow, or restarting),
+    // in place of "Stopping…".
+    static let waitingNote = Notification.Name("ChumbyRingWaiting")
     // How the Chumby said the last press went (its answer's `how`, or how this phone came to know), for the Mac's log.
     private(set) var lastHow = ""
     // How long the Chumby's line is read for after an answer that doesn't settle it (RingAnswer.wait).
@@ -560,40 +599,16 @@ actor RingDesk {
         let t = UserDefaults.standard.double(forKey: key)
         return t > 0 ? Date(timeIntervalSince1970: t) : nil
     }
-    // One press, to its end. The Chumby's answer is read first: done, with its line agreeing, is the confirmation, and
-    // the snooze's time comes from that line. "still ringing" is asked once more. A done:false (or an older Chumby's
-    // bare ok) is followed by reading its line until it shows the change; only that, or done, is ever called confirmed.
+    // One press, to its end: RingFollow.run (ChumbyAPI.swift, with its tests). 12-23: every reading is judged there: an
+    // empty line is quiet only with no birdsong beside it, and the Chumby's own word on the press ("waiting", "nothing",
+    // "late") comes before the line. When the Chumby says it holds the press for its panel, the app and the card say so
+    // at once.
     private static func run(_ kind: Kind, send: @Sendable (String) async throws -> RingAnswer, read: @Sendable () async throws -> (data: Data, age: Double)) async -> Result {
-        let sent = Date()
-        var answer = RingAnswer(), again = false
-        while true {
-            do { answer = try await send(kind.rawValue); break }
-            catch ChumbyError.message("not delivered") { return (.nothingRinging, "not delivered") }
-            catch where RingAnswer.stillRinging(error) && !again { again = true }
-            catch { return (.failed(AlarmWriter.explain(error)), (again ? "asked twice, " : "") + (RingAnswer.stillRinging(error) ? "still ringing" : "no answer")) }
-        }
-        let how = (again ? "asked twice, " : "") + (answer.how ?? (answer.done == nil ? "bare ok" : "done \(answer.done == true)"))
-        switch answer.read(stop: kind == .stop) {
-        case .confirmed(let until): return (.confirmed(until: until), how)
-        case .nothingRinging: return (.nothingRinging, how)
-        case .wait: break
-        }
-        let from = Date()
-        while Date().timeIntervalSince(from) < answer.wait {
-            try? await Task.sleep(nanoseconds: UInt64(answer.step * 1_000_000_000))
-            guard let r = try? await read(), let line = try? JSONDecoder().decode(RingLine.self, from: r.data) else { continue }
-            var sys = Sys(); sys.ring = line.ring
-            // Only a reading taken after the press says anything about it.
-            guard r.age < Date().timeIntervalSince(sent) - 0.5 else { continue }
-            switch (kind, sys.ringing) {
-            case (_, nil): return (kind == .stop ? .confirmed(until: nil) : .nothingRinging, how + ", then its line")
-            case (.snooze, let n?) where n.snoozed:
-                let f = sys.ring.components(separatedBy: "\t")
-                return (.confirmed(until: f.count > 3 ? Double(f[3]).flatMap { $0 > 0 ? $0 : nil } : nil), how + ", then its line")
-            default: continue
-            }
-        }
-        return (.unconfirmed, how + ", line unchanged")
+        await RingFollow.run(stop: kind == .stop, command: kind.rawValue, send: send, read: read, held: {
+            NotificationCenter.default.post(name: waitingNote, object: nil)
+            // On the card only where its own Stop was pressed (it says "Stopping…" then); a waiting Snooze keeps its word.
+            if kind == .stop { await ChumbyRingCard.change { if $0.working != nil { $0.working = RingFollow.waitingKey } } }
+        })
     }
 }
 
@@ -645,16 +660,11 @@ enum ChumbyRingActions {
         await shown
         lastOut = out
         var said: String?
-        switch out {
-        case .confirmed, .nothingRinging:
-            await ChumbyRingCard.over()
-        case .unconfirmed:
-            // It may well have stopped (the Mac ends the card when it sees so); the keys are back in case it didn't.
-            await ChumbyRingCard.change { $0.working = nil; $0.problem = "Sent. The Chumby hasn’t confirmed yet." }
-        case .failed(let why):
-            await ChumbyRingCard.change { $0.working = nil; $0.problem = "Didn’t stop. Try again." }
-            said = why
-        }
+        // Gone only when the Chumby says it is quiet; else the keys are back, with why (RingOutcome.cardAfterStop). An
+        // unconfirmed Stop may well have stopped it: the Mac ends the card when it sees so.
+        let after = out.cardAfterStop
+        if after.over { await ChumbyRingCard.over() } else { await ChumbyRingCard.change { $0.working = nil; $0.problem = after.problem } }
+        if case .failed(let why) = out { said = why }
         let backup = await backupAfter(out, stop: true, name: name)
         // The report to the Mac goes on its own, never holding anything (gate, 11-18).
         Task.detached { await report(from, "stop", out, since: began, backup: backup) }

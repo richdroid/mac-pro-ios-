@@ -122,7 +122,7 @@ struct MarkNote: View {
     @Environment(\.colorScheme) private var scheme
     let mark: String
     var open: (() -> Void)?
-    // Its words come in once its row has opened (model.arriving) and go before the row closes (model.fading), so the
+    // Its words come in as its row opens (model.arriving, NoteSteps) and go before the row closes (model.fading), so the
     // rows below never slide over them.
     // The words the title shows, a beat behind the mark: on a swap the old words go out, then the new come in, never
     // drawn over each other.
@@ -311,6 +311,8 @@ func alarmLabel(_ a: Alarm) -> String {
     if a.isCalendar { return String(a.name.dropFirst(Alarm.calendarPrefix.count)) }
     return a.name.isEmpty ? "your \(a.clock) \(a.meridiem) alarm" : a.name
 }
+// The same at the start of a line: his own spelling of a name, a capital only on the app's words for a nameless one.
+func alarmLineStart(_ a: Alarm) -> String { AlarmNameLine.starting(name: a.name, label: alarmLabel(a)) }
 
 // One alarm row, the same shape for his own alarms and the calendar's: the kind's tile, the time large, what it is, a line
 // about when (or which event), any word about it under that, and the switch alone on the right. Tapped anywhere but the
@@ -617,6 +619,8 @@ enum RingSeen {
         else { m.append(Mark(t: t, kind: kind, until: until)) }
         save(m)
     }
+    // When this phone last saw the Chumby ringing or snoozing, by a fresh reading of its own.
+    static var lastRang: Date? { marks.last { $0.kind != .ended }.map { Date(timeIntervalSince1970: $0.t) } }
     // A fresh reading with nothing ringing: the ring ended here, but only if this phone was watching just before.
     static func quiet(at t: Double = Date().timeIntervalSince1970) {
         var m = marks
@@ -681,7 +685,15 @@ final class SongArt: ObservableObject {
         // Kept from before: shown at once, never fetched again.
         let sk = Self.stored(s)
         if let d = try? Data(contentsOf: Self.file(sk)), let i = PlatformImage(data: d) {
-            found[k] = Found(image: i, link: links[sk].flatMap(URL.init(string:)), tint: Self.tint(d))
+            // Its colour is worked out off the main thread (or already in hand); nothing is drawn from it while it isn't.
+            found[k] = Found(image: i, link: links[sk].flatMap(URL.init(string:)), tint: Self.tints[sk])
+            if Self.tints[sk] == nil {
+                Task {
+                    guard let c = await Self.tint(sk, d) else { return }
+                    var still = Transaction(); still.disablesAnimations = true
+                    withTransaction(still) { found[k]?.tint = c }
+                }
+            }
             return
         }
         Task {
@@ -701,7 +713,7 @@ final class SongArt: ObservableObject {
                     // A white frame some covers carry inside the picture (American Teen's) is trimmed, so a cover fills its tile.
                     let img = Self.unframed(raw)
                     try? img.write(to: Self.file(sk), options: .atomic)
-                    f.image = PlatformImage(data: img); f.tint = Self.tint(img)
+                    f.image = PlatformImage(data: img); f.tint = await Self.tint(sk, img)
                 }
             }
             // Arriving late, the cover crossfades in rather than cutting.
@@ -739,8 +751,17 @@ final class SongArt: ObservableObject {
         CGImageDestinationAddImage(dst, inner, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
         return CGImageDestinationFinalize(dst) ? out as Data : d
     }
-    // The cover's average colour, for the tile behind it.
-    static func tint(_ d: Data) -> Color? {
+    // The cover's average colour, worked out once per cover and never on the main thread: Core Image's render there held
+    // it 1.4 s and 0.66 s in one launch of the 12-22 build films (CI 4be9357, CIContext.render under look(_:)), in the
+    // turn a page was being pushed. Kept by the cover's own key for the life of the app.
+    private static var tints: [String: Color] = [:]
+    static func tint(_ key: String, _ d: Data) async -> Color? {
+        if let c = tints[key] { return c }
+        let c = await Task.detached(priority: .utility) { render(d) }.value
+        if let c { tints[key] = c }
+        return c
+    }
+    nonisolated private static func render(_ d: Data) -> Color? {
         guard let i = CIImage(data: d), let f = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: i, kCIInputExtentKey: CIVector(cgRect: i.extent)]), let o = f.outputImage else { return nil }
         var px = [UInt8](repeating: 0, count: 4)
         CIContext(options: [.workingColorSpace: NSNull()]).render(o, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
@@ -1103,6 +1124,7 @@ struct AlarmsTab: View {
             ReachRow()
             PhoneAlertsRow()
             if model.sys.ringing != nil { Section { RingingCard() } }
+            else if model.birdsong != nil { Section { BirdsongCard() } }
             Section { glance }
             if !missed.isEmpty {
                 Section {
@@ -1339,7 +1361,7 @@ struct AlarmsTab: View {
                     // button beside it carries the usual time ("Back to 6:45 AM"), so it isn't said twice. Both lines
                     // keep one pitch, and the button centres on the two as Skip does.
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(dayWord(n.at)) · \((fromCalendar ? CalendarWake.shared.eventLine(name: shownAlarm.name, at: moved?.usual ?? n.at) : nil) ?? alarmLabel(shownAlarm).capitalizedFirst)" + (moved?.usual != nil ? " · just this once" : ""))
+                        Text("\(dayWord(n.at)) · \((fromCalendar ? CalendarWake.shared.eventLine(name: shownAlarm.name, at: moved?.usual ?? n.at) : nil) ?? alarmLineStart(shownAlarm))" + (moved?.usual != nil ? " · just this once" : ""))
                             .foregroundStyle(.secondary).lineLimit(2).contentTransition(.numericText())
                         UntilText(at: n.at).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -1462,6 +1484,8 @@ struct AlarmsTab: View {
                                  Task { if let why = await model.undoJustOnce() { model.fail("skip", why) } }
                              } else { model.change(.toggle(a, on)) }
                          })) {
+                    // Quiet today because the calendar set today's alarm: said here, where he'd look for why it didn't ring.
+                    if let q = model.state.quietToday(a) { RowNote(icon: "calendar", text: q.words(), color: .secondary) }
                     if JustOnce.isOne(a), let j = model.state.justOnce(), j.alarm.key == a.key {
                         if let r = j.replaces { RowNote(icon: "clock.arrow.circlepath", text: "In place of the \(r.date.formatted(date: .omitted, time: .shortened)), just this once", color: .secondary) }
                         else if j.orphan, let u = j.usual { RowNote(icon: "exclamationmark.circle.fill", text: "The usual \(u.formatted(date: .omitted, time: .shortened)) isn’t skipped, so both ring") }
@@ -1725,7 +1749,6 @@ extension Alarm {
         if kind != "none" && duration == "0" { duration = "30" }
     }
 }
-extension String { var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }
 
 // MARK: - Sound
 // What an alarm plays, as the editor's pickers hold it, and how it's written into an alarm the way the Chumby reads it.
@@ -1792,10 +1815,8 @@ struct SoundRows: View {
         }
         if kind == "beep" {
             Picker("Tone", selection: $choice.tone.ticking()) { ForEach(model.state.tones, id: \.self) { Text($0).tag($0) } }
-            Button {
-                Task { do { try await model.api?.post("test", extra: "&tone=" + ChumbyAPI.enc(choice.tone)) } catch { model.fail("test", "Couldn’t play it. \(AlarmWriter.explain(error))") } }
-            } label: { Label("Play on the Chumby", systemImage: "play.fill") }
-            .foregroundStyle(.tint)
+            // Stop while it sounds, and a wheel while the Chumby is asked (12-23).
+            ToneTryRow(tone: choice.tone)
             if let f = model.failed("test") { FailNote(text: f) }
         }
         if kind == "stream" {
@@ -2108,7 +2129,9 @@ struct AlarmEditor: View {
                 } }
             }
     }
-    func stopTest() { Task { try? await model.api?.post("test", extra: "&stop=1") } }
+    // Leaving ends a tone still playing. Nothing is sent when none is (12-23: every Cancel and Save sent the Chumby's
+    // "quiet the player", tone or no tone).
+    func stopTest() { model.quietTone() }
     // The nap's length from now, in whole minutes (rounded up: the Chumby rings on the minute), and the time to match it.
     var napMinutes: Int { max(Int((onceAt.timeIntervalSinceNow / 60).rounded(.up)), 1) }
     var napIn: String {
@@ -2239,9 +2262,16 @@ struct GlassKeyLabel: View {
 private struct AlarmsPagePush: ViewModifier {
     @ObservedObject private var nav = AlarmsNav.shared
     func body(content: Content) -> some View {
-        content.navigationDestination(isPresented: $nav.page) {
-            Group { if let k = nav.day { CalendarDayPage(key: k) } else { CalendarWakeSettings() } }
-                .holdsWhileMoving("calendar")
-        }
+        content.navigationDestination(isPresented: $nav.page) { AlarmsPushed() }
+    }
+}
+// The pushed page as the destination hands it over: a view with nothing stored in it, which makes the page in its own
+// body, never the page made in the destination's closure (see PinsPushed: See all froze 1.1 to 21.6 s on its first
+// push that way, 12-22). A day's "Change in Calendar settings" still swaps the page in place: the day is watched here.
+private struct AlarmsPushed: View {
+    @ObservedObject private var nav = AlarmsNav.shared
+    var body: some View {
+        Group { if let k = nav.day { CalendarDayPage(key: k) } else { CalendarWakeSettings() } }
+            .holdsWhileMoving("calendar")
     }
 }

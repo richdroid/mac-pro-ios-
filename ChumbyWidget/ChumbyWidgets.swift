@@ -190,7 +190,7 @@ struct SkipButton: View {
         if entry.skipped != nil {
             // Undo for a skip; "Back to 6:45 AM" for an alarm moved just this once (the same intent: it takes the
             // app's undoJustOnce path when a just-once stands behind the skip).
-            Button(intent: ChumbyUnskipIntent()) {
+            Button(intent: ChumbyWidgetUnskipIntent()) {
                 // On the night-navy gel: a white pill was the loudest thing in the widget, and a lit block by the bed.
                 Text(entry.usualText.map { "Back to \($0)" } ?? "Undo").font(.trebuchet(15, .bold)).foregroundStyle(.white)
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -430,12 +430,13 @@ struct RemoteBody: View {
                     Button(intent: ChumbyNightToggleIntent(!entry.night)) { face(entry.night ? "moon.fill" : "sun.max.fill", on: entry.night) }
                         .buttonStyle(.plain).invalidatableContent()
                         .accessibilityLabel(entry.night ? "Night mode, tap for day" : "Day, tap for night mode")
-                    Button(intent: ChumbyPress("next")) { face("forward.fill") }.buttonStyle(.plain).accessibilityLabel("Next widget")
+                    Button(intent: ChumbyPress("next")) { face("forward.fill") }.buttonStyle(.plain).invalidatableContent().accessibilityLabel("Next widget")
                 }
                 GridRow {
                     // No nap here: one brush of the Home Screen set a real alarm (2026-11-05). Naps stay in the app and
                     // Control Center, where they're deliberate.
-                    Button(intent: ChumbyPress("prev")) { face("backward.fill") }.buttonStyle(.plain).accessibilityLabel("Previous widget")
+                    // The system's pending look while the Chumby is asked, as the two beside them have (12-23).
+                    Button(intent: ChumbyPress("prev")) { face("backward.fill") }.buttonStyle(.plain).invalidatableContent().accessibilityLabel("Previous widget")
                     // Stop while something plays; otherwise the app, a tap away.
                     if entry.playing {
                         Button(intent: ChumbyStopMusicIntent()) { face("stop.fill") }.buttonStyle(.plain).invalidatableContent().accessibilityLabel("Stop music")

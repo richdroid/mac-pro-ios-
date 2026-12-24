@@ -132,7 +132,7 @@ extension ChumbyModel {
     func stopMacMusic() {
         tick()
         letGo("macmusic")
-        guard musicStop != .stopping else { return }
+        guard musicStop?.onItsWay != true else { return }
         withAnimation(.snappy) { musicStop = .stopping }
         Task {
             do { try await MacMusic.stop(); withAnimation(.snappy) { macPlaying = nil }; await musicStopped() }
@@ -142,6 +142,68 @@ extension ChumbyModel {
                 else { fail("macmusic", "The Mac didn’t stop the song. \(error.localizedDescription)") }
             }
         }
+    }
+}
+
+// A tone tried on the Chumby (12-23, after Richard on 12-22: "the button doesn't change … Just do more polish like that").
+// The Chumby plays a tried tone for 6 s (its a=test) and is then quiet by itself; a=test&stop=1 ends it sooner.
+extension ChumbyModel {
+    static let toneLength: Double = 6
+    func tryTone(_ tone: String) {
+        // Not under a ring: a tone handed to the Chumby's player would take the ring's place there.
+        if let why = alarmBusy { fail("test", "Not while \(why)."); return }
+        guard let api else { fail("test", "Couldn’t play it. \(ChumbyWords.notAnswering)."); return }
+        tick(); clearFail("test")
+        toneAsk += 1; let ask = toneAsk
+        withAnimation(.snappy) { toneTry = .starting(tone) }
+        Task {
+            do { try await api.post("test", extra: "&tone=" + ChumbyAPI.enc(tone)) } catch {
+                guard toneAsk == ask else { return }
+                withAnimation(.snappy) { toneTry = nil }
+                // The 12-24 device build turns a try down under a ring, a snooze, or with an alarm about to ring.
+                if case ChumbyError.message(let m) = error, m.hasPrefix("an alarm is") { fail("test", "Not while \(m)."); return }
+                fail("test", "Couldn’t play it. \(AlarmWriter.explain(error))")
+                return
+            }
+            guard toneAsk == ask else { return }
+            withAnimation(.snappy) { toneTry = .playing(tone) }
+            try? await Task.sleep(nanoseconds: UInt64(Self.toneLength * 1_000_000_000))
+            // Over by itself (a Stop that landed has already put ▶︎ back, and made this try an old one). A note about
+            // this tone goes with it ("Couldn’t stop it. … It ends by itself in a few seconds." stood 4.5 s after the
+            // tone had ended, film tonefail, 12-23).
+            if toneAsk == ask, toneTry != nil { withAnimation(.snappy) { toneTry = nil }; clearFail("test") }
+        }
+    }
+    func stopTone() {
+        guard case .playing(let tone)? = toneTry else { return }
+        if let why = alarmBusy { fail("test", "Not while \(why). The tone ends by itself."); return }
+        guard let api else { return }
+        tick(); clearFail("test")
+        let ask = toneAsk
+        withAnimation(.snappy) { toneTry = .stopping(tone) }
+        Task {
+            do {
+                try await api.post("test", extra: "&stop=1")
+                // The Chumby says it is quiet: ▶︎ again, unless the tone was already over or another was tried meanwhile.
+                if toneAsk == ask, toneTry == .stopping(tone) { toneAsk += 1; withAnimation(.snappy) { toneTry = nil } }
+            } catch {
+                guard toneAsk == ask, toneTry == .stopping(tone) else { return }
+                // Not stopped: Stop is back, and the tone ends by itself when its 6 s are up.
+                withAnimation(.snappy) { toneTry = .playing(tone) }
+                fail("test", ToneWords.stopFailed(error))
+            }
+        }
+    }
+}
+
+extension ChumbyModel {
+    // The page that tried a tone is closing: the tone is ended without a word (it would end by itself in seconds), and
+    // only when one is playing and no alarm is ringing.
+    func quietTone() {
+        guard toneTry != nil else { return }
+        toneAsk += 1; toneTry = nil
+        guard alarmBusy == nil, let api else { return }
+        Task { try? await api.post("test", extra: "&stop=1") }
     }
 }
 
@@ -218,26 +280,38 @@ extension ChumbyModel {
     }
     // The Chumby's own music stopped, a station still starting included (the Chumby ends that too).
     // The card says so from the press (a turning wheel in Stop's place, "Stopping…"), and "Stopped" only once the Chumby
-    // itself says nothing plays; if it still plays 20 s on, Stop comes back with a note (12-22).
+    // itself says nothing plays (12-22).
+    // 12-23: on the ringing page's clock (StopSteps), counted from the press: "Waiting for the Chumby…" at 3 s, and at
+    // 12 s Stop is back with "Sent. The Chumby hasn’t confirmed yet." It held "Stopping…" for 20 s and more, and then
+    // said something else again. If the music stops after that, the card says so by its ordinary readings.
     func stopChumbyMusic(id: String) {
-        guard musicStop != .stopping else { return }
+        guard musicStop?.onItsWay != true else { return }
         letGo("pplay"); clearFail(id)
         pandoraAsk += 1
         let ask = pandoraAsk   // a station picked while this waits is newer: nothing here speaks over it (gate B 12-22)
+        let began = Date()
         withAnimation(.snappy) { musicStop = .stopping }
         let sent = cmd("stopmusic", id: id, holdFor: 1)   // readings wait a second, not five: the answer is looked for at once
+        // The waiting word comes by the clock, whether the command's own answer is in by then or not.
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(StopSteps.waitingAt * 1_000_000_000))
+            if pandoraAsk == ask, musicStop == .stopping { musicStop = .waiting }
+        }
         Task {
             guard await sent.value else { if pandoraAsk == ask { withAnimation(.snappy) { musicStop = nil } }; return }   // cmd has said why
-            let began = Date()
-            while Date().timeIntervalSince(began) < 20 {
+            while StopSteps.step(elapsed: Date().timeIntervalSince(began) + 1) != .unconfirmed {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard pandoraAsk == ask else { return }
                 // only a reading taken since the press counts: the Mac's copy can be from before it
                 if await loadState(), !state.musicPlaying { break }
             }
             guard pandoraAsk == ask else { return }
+            // (a last look that is cut short doesn't hold the key past its time)
+            let left = StopSteps.unconfirmedAt - Date().timeIntervalSince(began)
+            if state.musicPlaying, left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
+            guard pandoraAsk == ask else { return }
             withAnimation(.snappy) { pandoraStarting = nil }
-            if state.musicPlaying { withAnimation(.snappy) { musicStop = nil }; fail(id, "The Chumby hasn’t said it stopped. Try Stop again.") }
+            if state.musicPlaying { withAnimation(.snappy) { musicStop = nil }; fail(id, StopSteps.unconfirmed) }
             else { await musicStopped() }
         }
     }

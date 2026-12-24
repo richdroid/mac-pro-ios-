@@ -714,7 +714,11 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
   livelate: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
   // 12-13: a ringing Chumby that answers a Stop or Snooze in 5.5 s, as his does while it rings (12-12: 4 to 6 s).
   liveslow: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
-  livestill: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) } };
+  livestill: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
+  // 12-23: a ringing Chumby whose panel is restarting, as the 12-24 device build answers: a Stop or Snooze is "queued"
+  // (done false), a=ring shows the press "waiting" beside a line that still says ringing, and 20 s on the panel is back
+  // and carries it out. The app must say it is waiting, send nothing more, and say "stopped" only then.
+  livequeued: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) } };
 // Sounds as Richard's looks (build 281, 11-13): long Pandora station names on every alarm and on calendar alarms, and
 // "Woke up to" with three one-song rings whose artists run to two lines (soundsreal), or the five rings of the sample
 // history, several songs each (soundsmany). Both are live, so a sound picked in a film is kept as the Chumby keeps it.
@@ -809,7 +813,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livemany|skipped|playing|night|songchange|orphan|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livequeued|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday|noalarm)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -821,6 +825,37 @@ function chumbyScene(q, s) {
   if ((scene === 'livenap' || scene === 'livenapfail') && !chumbyLive[scene]) { const st = JSON.parse(JSON.stringify(data.state)); st.alarms = [...st.alarms, alarm({ name: 'Nap', when: 'once', time: String(Math.floor(Date.now() / 60000) + 21), duration: '5' })]; chumbyLive[scene] = { sys: { ...data.sys, ring: '' }, state: st, ...(scene === 'livenapfail' ? { failsLeft: 1 } : {}) }; }
   if (scene === 'livenap' && q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), 4000); return s; }; }
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); return true; };
+  // The Chumby's backup (12-23, the 12-24 device build's answers; a plain alarm beep since that evening, "Backup beep" in
+  // the app, the scenes keeping their names): a=ring says "backup" on with an empty ring line until
+  // Stop (cmd ringoff) is answered "backup stopped" 1.5 s later. birdsongfail: the Stop gets no answer worth the name.
+  if (scene === 'birdsong' || scene === 'birdsongfail') {
+    const t = Math.floor(Date.now() / 1000), b = (birdsongs[scene] = birdsongs[scene] || { since: t - 40, on: true });
+    if (a === 'ring') return json(b.on ? { ok: true, ring: '', backup: { on: true, due: b.since - 120, since: b.since } } : { ok: true, ring: '' });
+    if (a === 'cmd' && q.method === 'POST' && new URL(q.url, 'http://x').searchParams.get('c') === 'ringoff') {
+      q.resume();
+      if (scene === 'birdsongfail') { setTimeout(() => json({ ok: false, error: 'No answer' }), 1500); return true; }
+      setTimeout(() => { b.on = false; json({ ok: true, done: true, how: 'backup stopped', ring: '', now: { t: t + 2, ring: '', hook: true } }); }, 1500);
+      return true;
+    }
+  }
+  // noalarm (12-23): every alarm switched off, so nothing rings next and Home has no alarm card under the remote.
+  if (scene === 'noalarm' && a === 'state') return json({ ...stateNow(data.state), skipped: null, alarms: data.state.alarms.map(x => ({ ...x, enabled: '0' })) });
+  // quietday (12-23): today is a calendar day, so the daily alarm is passed over; the calendar's alarm rang 90 minutes
+  // ago (in the day's first two hours: it rings 90 minutes from now), for the note on the daily alarm's row.
+  if (scene === 'quietday' && a === 'state') {
+    const now = Math.floor(Date.now() / 60000), past = new Date().getHours() >= 2, m = now + (past ? -90 : 90);
+    return json({ ...stateNow(data.state), skipped: null, ends: past ? [{ t: m * 60 + 180, kind: 'stop', name: 'Calendar: Shift' }] : [],
+      alarms: [alarm({ name: 'omg', when: 'daily', time: '660' }), alarm({ name: 'Calendar: Shift', when: 'once', time: String(m), enabled: past ? '0' : '1' })] });
+  }
+  // A tone tried from a sound's list (12-23): both scenes answer the try 1.5 s late, so the wheel is seen before Stop.
+  // toneslow takes the Stop 1.5 s late too (the wheel, then the try again); tonefail never answers it as done ("No
+  // answer"), so Stop comes back with its note and goes by itself when the tone's 6 s are up.
+  if ((scene === 'toneslow' || scene === 'tonefail') && a === 'test' && q.method === 'POST') {
+    const stop = new URL(q.url, 'http://x').searchParams.has('stop');
+    q.resume();
+    setTimeout(() => json(stop && scene === 'tonefail' ? { ok: false, error: 'No answer' } : { ok: true }), 1500);
+    return true;
+  }
   if (scene.startsWith('sounds')) {
     if (a === 'hist') return json(soundsHist(scene));
     // soundsfail: every save is turned down after 3 s, for the film of a pick that doesn't reach the Chumby.
@@ -859,6 +894,13 @@ function chumbyScene(q, s) {
           };
           if (scene === 'livestale') { apply(); return json({ ok: true }); }
           if (idle) return json({ ok: true, done: true, how: 'nothing ringing', ring: '' });
+          if (scene === 'livequeued') {
+            const secs = () => Math.floor(Date.now() / 1000);
+            live.press = { what: c === 'ringoff' ? 'stop' : 'snooze', at: secs(), state: 'waiting' };
+            setTimeout(() => { apply(); live.press = { ...live.press, state: 'done', when: secs(), why: 'carried out by the panel that came back' }; }, 20000);
+            setTimeout(() => json({ ok: true, done: false, how: 'queued', ring: live.sys.ring, now: { t: secs(), press: live.press } }), 1500);
+            return;
+          }
           if (scene === 'livelate') { setTimeout(apply, 2500); setTimeout(() => json({ ok: true, done: false, how: 'tap sent', ring: live.sys.ring }), 1000); return; }
           if (scene === 'livestill' && c === 'ringoff' && !live.refused) { live.refused = true; setTimeout(() => json({ ok: false, error: 'still ringing' }), 1500); return; }
           setTimeout(() => { apply(); json({ ok: true, done: true, how: 'hook', ring: live.sys.ring }); }, scene === 'liveslow' ? 5500 : 700);
@@ -950,7 +992,7 @@ function chumbyScene(q, s) {
     if (a === 'state') return json(stateNow(live.state));
     if (a === 'chlist' && live.chlist) return json(live.chlist);
     // The hook's ringing line alone, as the Chumby's a=ring answers it (chumby 11-18).
-    if (a === 'ring') return json({ ok: true, ring: live.sys.ring });
+    if (a === 'ring') return json(live.press ? { ok: true, ring: live.sys.ring, press: live.press } : { ok: true, ring: live.sys.ring });
     return false;
   }
   if (scene === 'slow') {
@@ -998,6 +1040,18 @@ function chumbyScene(q, s) {
     return json({ ...stateNow(data.state), skipped: null, rang: { t: +m * 60 + 2, name: 'Up early' }, alarms: [alarm({ name: 'Work', time: '405', enabled: '0' }), alarm({ name: 'omg', when: 'daily', time: '660' }),
       alarm({ name: 'Calendar: Shift', when: 'once', time: m, enabled: '0' })] });
   }
+  // onceonly (12-22, chumby-hotfix-1222): his own one-time alarm is the next ring (Work off), so Just this once opens
+  // on it and its header reads "set for", never "usually" (88cb948).
+  if (scene === 'onceonly' && a === 'state') {
+    const m = String(Math.floor(Date.now() / 60000) + 180);
+    return json({ ...stateNow(data.state), skipped: null, alarms: [alarm({ name: 'Work', time: '405', enabled: '0' }), alarm({ name: 'Up early', when: 'once', time: m })] });
+  }
+  // calonly (12-22): a calendar day's alarm is the next ring (Work off), for Just this once on a calendar alarm: it keeps
+  // "usually" and the calendar's words (a calendar alarm is once on the Chumby, but its usual time is the calendar's).
+  if (scene === 'calonly' && a === 'state') {
+    const m = String(Math.floor(Date.now() / 60000) + 200);
+    return json({ ...stateNow(data.state), skipped: null, alarms: [alarm({ name: 'Work', time: '405', enabled: '0' }), alarm({ name: 'Calendar: CR Shift: Screener', when: 'once', time: m })] });
+  }
   if (scene === 'orphan' && a === 'state') {
     const w = nextWork();
     return json({ ...stateNow(data.state), skipped: null, alarms: [...data.state.alarms, alarm({ name: 'Work (just this once)', when: 'once', time: String(Math.floor(w.at / 60) + 10), backupDelay: '5' })] });
@@ -1044,6 +1098,15 @@ function chumbyScene(q, s) {
     const rings = w.rings.map(r => ({ ...r, t: r.t + shift })), ends = w.ends.map(e => ({ ...e, t: e.t + shift }));
     if (a === 'hist') return json({ ok: true, songs: [loc, ...songs].sort((x, y) => y.t - x.t), rings, ends });
     return json({ ...stateNow(data.state), song: loc, rang: rings[0], music: { source: 'pandora', label: 'Step On Me Radio', state: 'playing', playing: true } });
+  }
+  // Stop on the Now card (12-22): stopslow goes quiet 3 s after the press, stopnever keeps playing; airplaying is a phone's
+  // AirPlay on the Chumby, stopped the same way. Each launch starts afresh (a state asked for over 25 s after the Stop).
+  if (scene === 'stopslow' || scene === 'stopnever' || scene === 'stopsong' || scene === 'airplaying') {
+    const st = global.stopDemo = global.stopDemo || {};
+    if (a === 'cmd' && new URL(q.url, 'http://x').searchParams.get('c') === 'stopmusic') { st[scene] = Date.now(); return json({ ok: true }); }
+    const since = st[scene] ? Date.now() - st[scene] : -1, quiet = scene !== 'stopnever' && since > 3000 && since < 25000;
+    const music = scene === 'airplaying' ? { source: 'airplay', label: 'Sample Phone', state: '', playing: true } : { source: 'pandora', label: 'Sample Radio', state: '1', playing: true };
+    if (a === 'state') return json({ ...stateNow(data.state), music: quiet ? null : music, ...(scene === 'stopsong' ? { song: { t: Math.floor(Date.now() / 1000) - 60, title: 'Seagull', artist: 'Slowdive', album: 'Pygmalion' } } : {}) });
   }
   if (scene === 'playing' && a === 'state') return json({ ...stateNow(data.state), music: { source: 'pandora', label: 'Pandora Radio', state: 'playing', playing: true } });
   // Night mode on, for Home's day/night pill lit as Night.
@@ -1974,6 +2037,7 @@ const macSongs = [
   ['00000000000000C1', 'Blue Champagne', 'The Standards Trio', 'Blue Standards', 299],
 ].map(([id, name, artist, album, secs]) => ({ id, name, artist, album, secs }));
 const macNow = {};
+const birdsongs = {};
 const macPinsLate = {};
 // Pinned articles (mac-dash chumby-pins.js): /mac<name>/api/chumby/pins. A Mac named "macpins" has five, "macnopins" none.
 const macPins = () => { const now = Date.now(), m = 60000; return [['NYT', 'Why the Fed held rates, and what it says about spring', 22 * m], ['The Hill', 'House passes stopgap bill hours before the deadline', 3.5 * 60 * m], ['Wikipedia', 'Cephalopod', 26 * 60 * m], ['Politico', 'Inside the quiet fight over the farm bill and a very long headline that has to wrap', 3 * 24 * 60 * m], ['The Nation', 'The case for slow mail', 9 * 24 * 60 * m]].map(([source, title, ago], i) => ({ id: 'a1b2c3d4e' + i, t: now - ago, source, title, url: 'https://example.com/' + i })); };

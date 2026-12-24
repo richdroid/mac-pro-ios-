@@ -22,7 +22,9 @@ enum RingLink {
         guard let d = any as? [String: Any], d["over"] == nil, let name = d["name"] as? String else { return nil }
         return .init(name: name, sound: d["sound"] as? String ?? "", at: (d["at"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970,
                      snoozed: (d["snoozed"] as? NSNumber)?.boolValue ?? false, until: (d["until"] as? NSNumber)?.doubleValue,
-                     snooze: (d["snooze"] as? NSNumber)?.intValue)
+                     snooze: (d["snooze"] as? NSNumber)?.intValue,
+                     // 12-23: the Mac says it is the backup birdsong; kept, or the card went back to "Ringing" with a Snooze
+                     birdsong: (d["birdsong"] as? NSNumber)?.boolValue == true ? true : nil)
     }
     static func fromMac(_ any: Any?) async {
         guard let s = state(any) else { await ChumbyRingCard.over(); return }
@@ -151,10 +153,23 @@ enum RingLink {
 @MainActor enum RingPresenter {
     #if canImport(UIKit)
     private static weak var shown: UIViewController?
+    // Up and still: its slide up over, and not yet on its way out. Only then does the page see the fold (RingFoldRule).
+    private static var settled = false
+    static var atRest: Bool { shown != nil && settled }
+    private static func uncover(_ model: ChumbyModel?) { if shown == nil, model?.ringCover == true { model?.ringCover = false } }
     static func sync(_ model: ChumbyModel) {
         if !model.ringScreen {
-            if let s = shown, !s.isBeingDismissed { s.dismiss(animated: true) }
+            settled = false
+            // `ringCover` goes only once the page is off the display, so the tabs under it stay still until they are
+            // whole in view (and by a clock, should the page have gone by another road and no word of it come).
+            if let s = shown, !s.isBeingDismissed, s.presentingViewController != nil {
+                s.dismiss(animated: true) { [weak model] in uncover(model) }
+            }
             shown = nil
+            Task { @MainActor [weak model] in
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                uncover(model)
+            }
             return
         }
         guard shown == nil else { return }
@@ -166,27 +181,60 @@ enum RingLink {
         let host = UIHostingController(rootView: RingScreen().environmentObject(model))
         host.modalPresentationStyle = .fullScreen
         shown = host
-        top.present(host, animated: true)
+        settled = false
+        // Covered from the moment the page has come to rest over the tabs (while it slides up they still show).
+        top.present(host, animated: true) { [weak host, weak model] in
+            guard let host, shown === host else { return }
+            settled = true
+            if model?.ringCover == false { model?.ringCover = true }
+        }
     }
     #else
+    static var atRest: Bool { false }
     static func sync(_ model: ChumbyModel) {}
     #endif
 }
 
-// Where the Duo's fold crosses this page, in the page's own space: nil folded, or on a phone with no fold.
+// Where the Duo's fold crosses this page, in the page's own space: nil folded, or on a phone with no fold. Read at
+// rest; while the page slides up or away it can't see the fold, and goes by what a page of its size last read at rest,
+// or by where the Duo's hinge is (RingFoldRule), so it is laid out in its place from its first frame to its last.
 struct RingFold: Equatable {
     var crease: CGRect?
     #if os(iOS)
     @MainActor static func read(_ g: GeometryProxy) -> RingFold {
         if #available(iOS 27.1, *) {
-            guard g.reservedRegions(kind: .division).isEmpty else { return RingFold() }
-            return RingFold(crease: g.reservedRegions(kind: .division, options: .includeInactive).first?.frame)
+            let systems = !g.reservedRegions(kind: .division).isEmpty
+            let read = systems ? nil : g.reservedRegions(kind: .division, options: .includeInactive).first?.frame
+            let key = "\(Int(g.size.width))x\(Int(g.size.height))", rest = RingPresenter.atRest
+            if let k = RingFoldRule.keep(read: read, systems: systems, atRest: rest), RingFoldSeen.bySize[key] != k { RingFoldSeen.bySize[key] = k }
+            let i = g.safeAreaInsets
+            let guess = RingFoldRule.guess(size: g.size, top: i.top, bottom: i.bottom, leading: i.leading, trailing: i.trailing)
+            return RingFold(crease: RingFoldRule.use(read: read, systems: systems, atRest: rest, kept: RingFoldSeen.bySize[key], guess: guess))
         }
         return RingFold()
     }
     #else
     @MainActor static func read(_ g: GeometryProxy) -> RingFold { RingFold() }
     #endif
+}
+// What the ringing page read of the fold at rest, by its size, kept across launches: the first ring after a launch
+// opens in its place too.
+@MainActor enum RingFoldSeen {
+    private static let key = "ringFoldSeen"
+    static var bySize: [String: RingFoldRule.Kept] = load() { didSet { save() } }
+    private static func load() -> [String: RingFoldRule.Kept] {
+        guard let raw = UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]] else { return [:] }
+        return raw.compactMapValues { (v: [Double]) -> RingFoldRule.Kept? in
+            if v.count == 4 { return .crease(CGRect(x: v[0], y: v[1], width: v[2], height: v[3])) }
+            return v.isEmpty ? .plain : nil
+        }
+    }
+    private static func save() {
+        UserDefaults.standard.set(bySize.mapValues { k -> [Double] in
+            if case .crease(let c) = k { return [Double(c.minX), Double(c.minY), Double(c.width), Double(c.height)] }
+            return []
+        }, forKey: key)
+    }
 }
 
 struct RingScreen: View {
@@ -220,7 +268,8 @@ struct RingScreen: View {
 
     var status: String {
         if nothing { return "Nothing is ringing now" }
-        if stopping { return "Stopping…" }
+        // (or, once the Chumby says it holds the Stop for its panel, that it is waiting)
+        if stopping { return model.ringWorking == RingFollow.waitingWords ? RingFollow.waitingWords : "Stopping…" }
         // A press from here, the card or the notification, until the Chumby confirms it (the same words everywhere).
         if let w = model.ringWorking { return w }
         if away { return model.reachWords }
@@ -330,6 +379,11 @@ struct RingScreen: View {
         .task {
             guard ChumbyModel.pose == "ringpagedemo" else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000); snooze()
+            try? await Task.sleep(nanoseconds: 5_000_000_000); stop()
+        }
+        // For the build's film of a Stop the Chumby holds for its panel (-pose ringpagestop): Stop alone, 5 s in.
+        .task {
+            guard ChumbyModel.pose == "ringpagestop" else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000); stop()
         }
         .task(id: model.sys.ringing != nil) {
@@ -457,7 +511,7 @@ struct RingScreen: View {
                 }
                 .buttonStyle(GelPress(enabled: !(snoozing || stopping)))
                 .disabled(snoozing || stopping)
-                .opacity(model.ringWorking == "Snoozing…" ? 0.45 : 1)
+                .opacity(model.ringWorking != nil && !model.ringStopping ? 0.45 : 1)   // a Snooze on its way, whatever its words by now
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             // "Stop" in every state, as every other place says it: stopping a snoozed alarm ends it for good.
@@ -470,6 +524,8 @@ struct RingScreen: View {
 
     func stop() {
         guard !stopping else { return }
+        // For the build's logs: which side of the press a late frame is on.
+        SwipeLog.mark("ring page: Stop pressed")
         withAnimation(.easeOut(duration: 0.2)) { stopping = true }
         Task {
             // "Stopping…" is held long enough to be read, however quickly the Chumby answers.
@@ -483,6 +539,7 @@ struct RingScreen: View {
     }
     func snooze() {
         guard !snoozing else { return }
+        SwipeLog.mark("ring page: Snooze pressed")
         snoozing = true
         Task { _ = await model.ringSnoozeTask().value; snoozing = false }
     }
@@ -508,12 +565,16 @@ struct SlideToStop: View {
             let k = landed || busy ? 1 : max(min(max(pull / run, 0), 1), from)
             ZStack(alignment: .leading) {
                 ChumbyGel(colors: ChumbyGel.stop.colors, rim: ChumbyGel.stop.rim)
-                Text("Slide to stop").font(.custom("Trebuchet MS", size: 20).weight(.bold)).foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
+                // The words go as the key crosses, by their own colour and their shadow's, never by the opacity of the two
+                // together: that is drawn off screen first, with a shader of its own, and the first frame to need it
+                // (the key's first move, or a Stop pressed elsewhere landing here) held the main thread 1.56 s while it
+                // was built (stopqueued-open-log 7.00 to 8.56, 12-23), "Stopping…" not yet on the page.
+                let words = max(0, 1 - Double(k) * 1.8)
+                Text("Slide to stop").font(.custom("Trebuchet MS", size: 20).weight(.bold)).foregroundStyle(.white.opacity(words))
+                    .shadow(color: .black.opacity(0.18 * words), radius: 1, y: 1)
                     .lineLimit(1).minimumScaleFactor(0.75)
                     .padding(.leading, Self.key + Self.inset * 2).padding(.trailing, 16)
                     .frame(maxWidth: .infinity)
-                    .opacity(1 - Double(k) * 1.8)
                 RoundedRectangle(cornerRadius: 19, style: .continuous).fill(.white)
                     .shadow(color: ChumbyPalette.hex(0x9c2c08).opacity(0.35), radius: 3, y: 2)
                     .overlay {
