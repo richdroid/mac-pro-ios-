@@ -630,7 +630,7 @@ struct ArtistPage: View {
         if let info, info.bio != nil || !info.tags.isEmpty {
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "about")
-                if let bio = info.bio { MoreText(text: bio) }
+                if let bio = info.bio { AboutText(text: bio) }
                 // The whole of it on a page of its own (warden #84; fable-audit-1209 §2 item 8), when there's more than the
                 // summary: WP's HyperlinkButton, lowercase words in the accent.
                 if let full = info.bioFull, full.count > (info.bio?.count ?? 0) + 40 {
@@ -775,7 +775,7 @@ struct AlbumPage: View {
             if let info, info.wiki != nil || !info.tags.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "about")
-                    if let w = info.wiki { MoreText(text: w) }
+                    if let w = info.wiki { AboutText(text: w) }
                     if !info.tags.isEmpty { TagLine(tags: info.tags) }
                 }
                 .padding(.horizontal, S.margin)
@@ -917,7 +917,7 @@ struct TrackPage: View {
             if let info, info.summary != nil || !info.tags.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "about")
-                    if let w = info.summary { MoreText(text: w) }
+                    if let w = info.summary { AboutText(text: w) }
                     if !info.tags.isEmpty { TagLine(tags: info.tags) }
                 }
                 .padding(.horizontal, S.margin)
@@ -1029,49 +1029,48 @@ func afterPush(_ opened: Date, _ length: TimeInterval = 0.55) async {
     await TurnState.settled()
 }
 
-// Words that grow in place: three lines, and "More" only when there's more than three lines of them.
-struct MoreText: View {
+// Last.fm's words about a song, an album or an artist, on its own page: all of them, at once. He opened the page for the thing;
+// its words were cut to three lines ending "thro…" with a "more" to press under them, on a page with room to spare
+// (Richard, 12-23: "why would i press more song details in a song tile i click"; "clicking on a song title and more comes
+// up"). Nothing to press: the page scrolls.
+struct AboutText: View {
     let text: String
-    // `more`: its frame is open. `whole`: all the words are set (they still are while it closes, so it closes over them
-    // and the third line takes its ellipsis back in one frame at the end).
-    @State private var more = false
-    @State private var whole = false
-    @State private var full: CGFloat = 0
-    @State private var short: CGFloat = 0
-    // Text to read is PhoneTextNormalStyle, 20 px, as the biography's own page sets the same words (17 here, 20 there); open
-    // flat, in a section's narrower column, as it was.
+    // Text to read is PhoneTextNormalStyle, 20 px, as the biography's own page sets the same words; open flat, in a section's
+    // narrower column, as it was.
     @Environment(\.w8Section) private var w8
-    private var face: Font { w8 ? .zune(.body) : .zune(scaled: WP.pt(20), relativeTo: .body) }
     var body: some View {
-        let cut = full > short + 1
-        // It opens as a frame growing over words already in their places, and what is under it moves with the frame's
-        // edge: no hole, and no three lines melting into all of them (it was iOS's spring over a changed line limit,
-        // which cross-faded the two settings of the words; the 12-23 rule). Curve and time: Ease.room.
-        Button {
-            guard cut || more else { return }
-            if more { withAnimation(Ease.room) { more = false } completion: { whole = false } }
-            else { whole = true; withAnimation(Ease.room) { more = true } }
-        } label: {
-            VStack(alignment: .leading, spacing: S.pair) {
-                Text(text).font(face).foregroundStyle(.white.opacity(0.9)).lineLimit(whole ? nil : 3).multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !whole { short = $0 } }
-                    .background {
-                        // The whole of it, measured unseen at the same width.
-                        Text(text).font(face).fixedSize(horizontal: false, vertical: true).hidden()
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0 }
-                    }
-                    .transaction { $0.animation = nil }
-                    .frame(height: more ? full : (whole ? short : nil), alignment: .top)
-                    .clipped()
-                if cut || more { Text(more ? "less" : "more").font(.zune(size: w8 ? 15 : 18)).foregroundStyle(.white).contentTransition(.identity).modifier(FilmAim(name: "more")) }
+        Text(Self.ended(text)).font(w8 ? .zune(.body) : .zune(scaled: WP.pt(20), relativeTo: .body)).foregroundStyle(.white.opacity(0.9))
+            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Words to read keep clear of the strip all the way down: scrolled, seven of their lines lost their ends under the
+            // clock and Back (folded, run 198).
+            .clearOfStrip()
+    }
+    // Last.fm cuts its summaries at a length, often inside a sentence or a word. What is shown ends where a sentence does
+    // when most of the words stay (the last one whole, or closed by a quote or bracket); else on a whole word, with the dots
+    // that say there was more.
+    static func ended(_ raw: String) -> String {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stops: Set<Character> = [".", "!", "?", "…"], closers: Set<Character> = ["\"", "”", "’", ")", "'"]
+        var tail = Substring(t)
+        while let l = tail.last, closers.contains(l) { tail = tail.dropLast() }
+        // (A few words that were never cut are his to read as written.)
+        guard t.count >= 200, let last = tail.last, !stops.contains(last) else { return t }
+        // The last place a sentence ends before a space.
+        var end: String.Index?
+        var i = t.startIndex
+        while i < t.endIndex {
+            let n = t.index(after: i)
+            if stops.contains(t[i]) {
+                var j = n
+                while j < t.endIndex, closers.contains(t[j]) { j = t.index(after: j) }
+                if j < t.endIndex, t[j] == " " || t[j] == "\n" { end = j }
             }
+            i = n
         }
-        .buttonStyle(Tilt())
-        .allowsHitTesting(cut || more)
-        // Words to read keep clear of the strip all the way down: scrolled, seven of their lines lost their ends under the clock
-        // and Back (folded, run 198).
-        .clearOfStrip()
+        if let end, t.distance(from: t.startIndex, to: end) * 5 >= t.count * 3 { return String(t[..<end]) }
+        guard let sp = t.lastIndex(of: " ") else { return t }
+        return String(t[..<sp]).trimmingCharacters(in: CharacterSet(charactersIn: " ,;:–-")) + "…"
     }
 }
 
