@@ -904,10 +904,7 @@ struct TrackPage: View {
         let allIn = aboutIn && (similarIn || late)
         // As the album page: the artist's photo, else the cover's own colours.
         PageLayout(ref: ArtistPhotos.shared.photo(s.artist) ?? s.art, title: s.title, photoOf: s.artist) { wide in
-            PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "songs", extra: [
-                (info?.listeners.map(compact) ?? "–", "listeners"),
-                (info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "–", "length"),
-            ]) { titles }
+            PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "songs", extra: worldFigures) { titles }
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: s.image))) { EmptyView() }
         } rest: {
@@ -943,6 +940,14 @@ struct TrackPage: View {
         .task(id: s.id) { await load() }
         .task(id: s.id) { try? await Task.sleep(nanoseconds: Arrival.patience); if !late { Arrival.fade { late = true } } }
         .onReceive(NotificationCenter.default.publisher(for: PullRefresh.name)) { _ in Task { await load() } }
+    }
+    // Everyone's listeners and the song's length, from Last.fm. Never a dash that stays (they read "–" until the answer, and
+    // for good when Last.fm had neither or didn't answer): while the answer is awaited their two places are kept, empty,
+    // so nothing moves when the figures come; once it is in, a figure it doesn't have is not on the page.
+    private var worldFigures: [(String, String)] {
+        let waiting = !infoIn
+        let l = info?.listeners.map(compact), d = info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) }
+        return [l.map { ($0, "listeners") } ?? (waiting ? (" ", " ") : nil), d.map { ($0, "length") } ?? (waiting ? ("  ", "  ") : nil)].compactMap { $0 }
     }
     private var titles: some View {
         VStack(alignment: .leading, spacing: S.pair) {
