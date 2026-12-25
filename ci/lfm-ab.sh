@@ -42,25 +42,28 @@ ab_places() {
   done; done
 }
 
-# One tap: the app opened anew, 12 s of its own time let pass, the tap, 5 s more.
+# One tap: the app opened anew, 10 s of its own time let pass, the tap, then until its page has moved and 3 s more. (The tap itself
+# takes up to 8 s to land on a loaded machine: run 240 closed the app 6 s after sending it, and 75 taps of 84 were never read.)
 ab_tap() {
-  local p=$1 s=$2 i=$3 b=$4 c at age
-  ab_app $b; c=$(ab_box); hitches clear
+  local p=$1 s=$2 i=$3 b=$4 c h at n
+  ab_app $b; c=$(ab_box); h=$c/Library/Caches/hitches.txt; hitches clear
   eval "at=\$AT_${b}_$s"
   [ -n "$at" ] || return 1
   xcrun simctl launch "$DEVICE" $APP -hitchLog YES $(ab_args $s) > /dev/null
-  ab_until "$c" 12; age=$(ab_age "$c")
+  ab_until "$c" 10
   $D "$DEVICE" touch $at 0.05 || echo "tap failed $p $s $i $b"
-  ab_until "$c" $((age + 6))
-  { echo "# $p $s $i $b load $(sysctl -n vm.loadavg)"; cat "$c/Library/Caches/hitches.txt"; } > dist/ab/$p-$s-$i-$b.txt
+  n=0; while [ $n -lt 100 ] && ! grep -q 'turn page .*moves at' "$h" 2>/dev/null; do sleep 0.25; n=$((n + 1)); done
+  [ $n -ge 100 ] && echo "no page $p $s $i $b"
+  ab_until "$c" $(($(ab_age "$c") + 3))
+  { echo "# $p $s $i $b load $(sysctl -n vm.loadavg)"; cat "$h"; } > dist/ab/$p-$s-$i-$b.txt
   xcrun simctl terminate "$DEVICE" $APP
 }
 
 ab_round() {
   local p=$1 i s b
   ab_places $p
-  for i in $(seq 1 26); do for s in row tile; do
-    [ $s = tile ] && [ $i -gt 16 ] && continue
+  for i in $(seq 1 ${AB_ROW:-20}); do for s in row tile; do
+    [ $s = tile ] && [ $i -gt ${AB_TILE:-14} ] && continue
     for b in A B; do ab_tap $p $s $i $b; done
   done; done
   python3 ci/lfm-ab.py dist/ab | tee ab-results.txt
