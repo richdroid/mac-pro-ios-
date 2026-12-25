@@ -115,6 +115,19 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         .init(id: "month", kind: .month, size: .medium), .init(id: "loved", kind: .loved, size: .medium),
         .init(id: "rediscover", kind: .rediscover, size: .medium), .init(id: "scrobbling", kind: .scrobbling, size: .medium),
     ]
+    // Open flat the hero beside Start is the now playing screen itself, so a Start he hasn't arranged begins with another wide tile
+    // there and has now playing further along: once in view, not twice (12-25). What he has arranged is as he left it everywhere.
+    static let flatDefaults: [StartTile] = ["topArtist", "profile", "today", "friends", "week", "charts", "library", "discover", "month", "loved", "now", "rediscover", "scrobbling"]
+        .compactMap { id in defaults.first { $0.id == id } }
+    // Whether these begin with the tiles as first given, pins only after them; and then the same with the other order.
+    private static func swapped(_ t: [StartTile], from a: [StartTile], to b: [StartTile]) -> [StartTile]? {
+        t.count >= a.count && Array(t.prefix(a.count)) == a && t.dropFirst(a.count).allSatisfy({ $0.kind == .pin }) ? b + t.dropFirst(a.count) : nil
+    }
+    @ObservationIgnored private var asIs = false
+    func shown(flat: Bool) -> [StartTile] {
+        guard flat, !asIs, !editing else { return tiles }
+        return Self.swapped(tiles, from: Self.defaults, to: Self.flatDefaults) ?? tiles
+    }
     // Read tile by tile: one this build doesn't know (a later build's kind) is left out, never the whole Start with his pins.
     private struct Lossy: Decodable { let tile: StartTile?; init(from d: Decoder) throws { tile = try? StartTile(from: d) } }
     private static func kept() -> [StartTile]? {
@@ -122,12 +135,12 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         if UserDefaults.standard.bool(forKey: "startReset") { UserDefaults.standard.removeObject(forKey: key); return nil }
         guard let d = UserDefaults.standard.data(forKey: key), let t = try? JSONDecoder().decode([Lossy].self, from: d) else { return nil }
         let out = t.compactMap(\.tile)
-        return out.isEmpty ? nil : out
+        return out.isEmpty ? nil : swapped(out, from: flatDefaults, to: defaults) ?? out
     }
     private init() {
         tiles = Self.kept() ?? Self.defaults
         // The build's pictures of now playing's other sizes (-nowSize medium).
-        if let s = UserDefaults.standard.string(forKey: "nowSize").flatMap(TileSize.init), let i = tiles.firstIndex(where: { $0.kind == .now }) { tiles[i].size = s }
+        if let s = UserDefaults.standard.string(forKey: "nowSize").flatMap(TileSize.init), let i = tiles.firstIndex(where: { $0.kind == .now }) { tiles[i].size = s; asIs = true }
         said("start")
     }
     // What Start holds, in the build's films' launch log (one file through a relaunch, where the hitch log is each launch's
@@ -161,13 +174,20 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     // When the edit state began: the lift that began it can land again as a tap on the tile's edit form, and chose it off
     // (run 124: open flat the held tile had no check corner).
     @ObservationIgnored var begunAt = Date.distantPast
+    @ObservationIgnored var flat = false
     func begin(_ id: String) {
         pending = nil
+        // Edited as it stands: open flat, the order seen there becomes the one he changes.
+        if !editing, flat { tiles = shown(flat: true) }
         begunAt = Date()
         tileNote("edit begin \(id)")
         withAnimation(W8.decelerate(W8.press)) { editing = true; selected = id }
     }
-    func end() { withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; lifted = nil; swallowNextTap = false }
+    func end() {
+        // Nothing changed after all: each posture has its own first order again.
+        if let t = Self.swapped(tiles, from: Self.flatDefaults, to: Self.defaults) { tiles = t; if UserDefaults.standard.data(forKey: Self.key) != nil { save() } }
+        withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; lifted = nil; swallowNextTap = false
+    }
     func choose(_ id: String) {
         guard Date().timeIntervalSince(begunAt) > 0.4 else { return }
         withAnimation(W8.decelerate(W8.press)) { selected = selected == id ? nil : id }
@@ -294,9 +314,10 @@ struct StartGrid: View {
     nonisolated static let reposition = 0.367
     var body: some View {
         let u = floor((medium - gap) / 2)
-        let place = StartPlacement(layout.tiles, unit: u, gap: gap, maxRows: maxRows, blockGap: blockGap, groupGap: groupGap, cols: cols)
+        let tiles = layout.shown(flat: w8)
+        let place = StartPlacement(tiles, unit: u, gap: gap, maxRows: maxRows, blockGap: blockGap, groupGap: groupGap, cols: cols)
         ZStack(alignment: .topLeading) {
-            ForEach(Array(layout.tiles.enumerated()), id: \.element.id) { i, t in
+            ForEach(Array(tiles.enumerated()), id: \.element.id) { i, t in
                 if let s = place.spots[t.id] {
                     cell(t, s, place, i)
                 }
@@ -316,7 +337,7 @@ struct StartGrid: View {
         // Where Start is on screen, and where each of its tiles is in it: what a new pin and a resize scroll to.
         .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
         .onAppear { StartReveal.shared.register(box, place, w8: w8) }
-        .onChange(of: layout.tiles) { _, _ in StartReveal.shared.register(box, place, w8: w8) }
+        .onChange(of: tiles) { _, _ in StartReveal.shared.register(box, place, w8: w8) }
         .onChange(of: medium) { _, _ in StartReveal.shared.register(box, place, w8: w8) }
     }
     @State private var box = FrameBox()
@@ -346,6 +367,7 @@ struct StartGrid: View {
                         guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving else { return }
                         TouchClock.shared.confirmHold {
                             guard !HomeSwipe.moving, !Store.shared.scrolling, !PagerSwipe.moving else { return }
+                            layout.flat = w8
                             layout.hold(t.id)
                         }
                     })
@@ -364,7 +386,7 @@ struct StartGrid: View {
         .scaleEffect(dragging ? 1.05 : 1)
         .animation(W8.decelerate(0.24), value: dragging)
         .accessibilityLabel(t.kind == .pin ? (t.pin?.label ?? "pinned") : t.kind.name)
-        .accessibilityAction(named: "Edit start") { layout.begin(t.id) }
+        .accessibilityAction(named: "Edit start") { layout.flat = w8; layout.begin(t.id) }
         .modifier(TurnstileOut(index: Home.order(t.id), count: Home.count))
         // Windows 8.1's Start comes in column by column from the right (WinJS enterPage, 83 ms apart): the W8 hub only.
         .modifier(EnterPage(index: w8 ? 1 + Int(s.x / max(1, medium + gap)) : -1, u: 1))

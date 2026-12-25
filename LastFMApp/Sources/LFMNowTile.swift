@@ -20,12 +20,14 @@ struct NowFace: Equatable {
     @MainActor init(_ s: Scrobble) {
         key = Store.key(s.artist, s.title); title = s.title; artist = s.artist; art = s.art; playing = s.nowPlaying
         pictured = s.art.url != nil || ArtStore.shared.cachedNear(s.art, px: 0) != nil
-        ground = Self.ground(s.art, playing: s.nowPlaying)
+        ground = Self.ground(s.art, playing: s.nowPlaying, pictured: pictured)
     }
     // Playing: the cover's own colour, darkened for white words. Last played: Windows Phone's grey for a tile with nothing new.
-    static func ground(_ art: ArtRef, playing: Bool) -> Color {
+    // No picture, or one that is all but black: the neutral dark (a palette lifts a near-black's faint tint into a lavender).
+    static func ground(_ art: ArtRef, playing: Bool, pictured: Bool = true) -> Color {
         guard playing else { return grey }
-        let v = ArtStore.shared.palette(art)?.vivid
+        let p = pictured ? ArtStore.shared.palette(art) : nil
+        let v = p.flatMap { max($0.average.r, $0.average.g, $0.average.b) < 0.08 ? nil : $0.vivid }
         let c = NowTileRule.ground(v.map { ($0.r, $0.g, $0.b) })
         return Color(red: c.0, green: c.1, blue: c.2)
     }
@@ -94,7 +96,7 @@ struct NowLiveTile: View {
         guard var f = now else { set(nil); return }
         f.pictured = await ArtStore.shared.image(f.art, px: 600) != nil
         if f.pictured { _ = await ArtStore.shared.palette(loading: f.art) }
-        f.ground = NowFace.ground(f.art, playing: f.playing)
+        f.ground = NowFace.ground(f.art, playing: f.playing, pictured: f.pictured)
         if Task.isCancelled { return }
         // (One turn at a time: the medium tile's words may be up.)
         for _ in 0..<80 where turning { try? await Task.sleep(nanoseconds: 100_000_000); if Task.isCancelled { return } }
@@ -151,7 +153,7 @@ struct NowLiveTile: View {
                 NowFace.grey
                 Image(systemName: "headphones").font(.system(size: small ? 24 : 38, weight: .light)).foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, small ? 0 : 14)
-                if !small { name("now playing", z) }
+                if !small { name("now playing", z, inset: 19) }
             }
         case .words(let f):
             words(f, z)
@@ -251,10 +253,10 @@ struct NowLiveTile: View {
                     .padding(.top, h * 0.045)
                 }
             }
-            .padding(.horizontal, w8 ? 10 * u : 10)
+            .padding(.leading, w8 ? 20 * u : 10).padding(.trailing, w8 ? 10 * u : 10)
             .frame(width: z.width, height: max(1, z.height - (w8 ? 28 * u : 27)), alignment: .topLeading)
             .clipped()
-            name(f.name, z)
+            name(f.name, z, inset: 19)
             if w8, f.playing { playing(14 * u).padding(.trailing, 10 * u).padding(.bottom, 9 * u).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
         }
     }
@@ -267,10 +269,10 @@ struct NowLiveTile: View {
         .foregroundStyle(.white).multilineTextAlignment(.leading)
     }
     // As every tile's name (LiveTile): the same style on the same line.
-    private func name(_ t: String, _ z: CGSize) -> some View {
+    private func name(_ t: String, _ z: CGSize, inset: CGFloat = 10) -> some View {
         let u = min(z.width, z.height) / (size == .large ? 310 : 150)
         return Text(t).font(w8 ? .w8UI(14.67 * u) : .zune(size: WP.pt(17), .regular)).foregroundStyle(.white).lineLimit(1)
-            .padding(.leading, w8 ? 10 * u : 10).padding(.bottom, w8 ? 7.5 * u : 6)
+            .padding(.leading, w8 ? inset * u : 10).padding(.bottom, w8 ? 7.5 * u : 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
     // Windows Phone's count badge, a black circle at the top right, with Windows 8.1's "playing" in it.

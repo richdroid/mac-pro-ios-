@@ -32,6 +32,18 @@ enum NowTileRule {
 // lightest seventh of it (a small bright mark is no ground).
 enum TileToneRule {
     static let side = 8
+    // The grid from the cover drawn `side * cell` across: each place as light as all but the lightest seventh of it.
+    static func grid(_ px: [UInt8], cell: Int) -> [UInt8] {
+        let n = side * cell
+        guard px.count == n * n else { return [] }
+        return (0..<side * side).map { k in
+            let y = k / side * cell, x = k % side * cell
+            var c: [UInt8] = []
+            for j in y..<(y + cell) { c += px[(j * n + x)..<(j * n + x + cell)] }
+            c.sort()
+            return c[min(c.count - 1, c.count * 6 / 7)]
+        }
+    }
     static func reads(_ grid: [UInt8], x: ClosedRange<Double>, y: ClosedRange<Double>) -> Bool {
         guard grid.count == side * side else { return false }
         func cells(_ r: ClosedRange<Double>) -> ClosedRange<Int> {

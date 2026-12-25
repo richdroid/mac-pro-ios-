@@ -168,7 +168,8 @@ final class ArtStore: @unchecked Sendable {
         return img
     }
     private static func light(_ img: CGImage) -> [UInt8]? {
-        let n = TileToneRule.side
+        // Each place by its lighter parts, not its middle: white dots on black have a dark middle, and no word reads on them.
+        let cell = 6, n = TileToneRule.side * cell
         var px = [UInt8](repeating: 0, count: n * n * 4)
         let ok: Bool = px.withUnsafeMutableBytes { raw in
             guard let c = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: displaySpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
@@ -177,9 +178,10 @@ final class ArtStore: @unchecked Sendable {
             return true
         }
         guard ok else { return nil }
-        return stride(from: 0, to: px.count, by: 4).map { i in
+        let all = stride(from: 0, to: px.count, by: 4).map { i in
             UInt8(min(255, NowTileRule.light((Double(px[i]) / 255, Double(px[i + 1]) / 255, Double(px[i + 2]) / 255)) * 255))
         }
+        return TileToneRule.grid(all, cell: cell)
     }
 
     func palette(loading ref: ArtRef) async -> Palette? {

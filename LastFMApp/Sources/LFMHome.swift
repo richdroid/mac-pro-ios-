@@ -866,12 +866,17 @@ private struct HomePanorama: View {
         // scrolled up under it reads as scrolled, not as a word jammed under "menu" (Richard's home shot, 11-27).
         // WP7.5's music+videos hub measured (fidelity-audit-1214 F7): the section header ~67-72 px, the equal of the items
         // under it, not 40 pt (the hierarchy read upside down under Zune HD's menu words); ~30 pt to the items.
-        VStack(alignment: .leading, spacing: WP.sectionTop) {
-            Text(name).font(.zuneLower(size: WP.sectionHeader)).tracking(-0.8).foregroundStyle(.white)
-                .lineLimit(1).fixedSize()
-                .padding(.leading, S.margin - 2)
-                .modifier(TurnstileOut(index: Home.order(key), count: Home.count))
-                .accessibilityAddTraits(.isHeader)
+        // Start has no name over it (12-25): neither Windows wrote one over the tiles, and it cost a row of them folded. Its tiles
+        // begin where the tops of the next section's name do, so panning from one to the other nothing steps up or down.
+        let bare = key == "h-start", m = Self.metrics(WP.sectionHeader)
+        return VStack(alignment: .leading, spacing: WP.sectionTop) {
+            if !bare {
+                Text(name).font(.zuneLower(size: WP.sectionHeader)).tracking(-0.8).foregroundStyle(.white)
+                    .lineLimit(1).fixedSize()
+                    .padding(.leading, S.margin - 2)
+                    .modifier(TurnstileOut(index: Home.order(key), count: Home.count))
+                    .accessibilityAddTraits(.isHeader)
+            }
             let body = content()
                 // The cover sections leave whole with their names (run 77: "just played" stayed through the leave).
                 .modifier(TurnstileOut(index: key == "h-played" || key == "h-repeat" ? Home.order(key) : -1, count: Home.count))
@@ -885,9 +890,19 @@ private struct HomePanorama: View {
             .scrollIndicators(.hidden)
             .onScrollPhaseChange { _, p in Store.shared.scrolling = p != .idle }
         }
+        .padding(.top, bare ? max(0, m.ascender - m.glyphTop) : 0)
         .frame(width: w, height: h, alignment: .topLeading)
         .environment(\.pageWidth, w)
+        .modifier(Spoken(name: bare ? name : nil))
         .turnstile(min(i, 2) + 1)
+    }
+}
+
+// A section with no name written keeps it for VoiceOver.
+private struct Spoken: ViewModifier {
+    let name: String?
+    func body(content: Content) -> some View {
+        if let name { content.accessibilityElement(children: .contain).accessibilityLabel(name) } else { content }
     }
 }
 
@@ -1329,13 +1344,16 @@ struct TileBars: View {
     let figure: String
     // What the figure counts, small under it.
     var label = ""
+    @Environment(\.w8Mode) private var w8
     var body: some View {
         GeometryReader { g in
             let k = min(1, max(0.6, g.size.height / 150))
+            // On the line the tile's name begins at (LiveTile: 10 in; open flat 19 of 150).
+            let lead = w8 ? 19 * g.size.height / 150 : 10 * k
             let top = values.max() ?? 0
             let n = max(values.count, 1)
             let gap: CGFloat = n > 10 ? 2 : 4
-            let w = max(1, (g.size.width - 20 * k - gap * CGFloat(n - 1)) / CGFloat(n))
+            let w = max(1, (g.size.width - lead - 10 * k - gap * CGFloat(n - 1)) / CGFloat(n))
             let room = g.size.height * (label.isEmpty ? 0.5 : 0.36)
             ZStack(alignment: .topLeading) {
                 HStack(alignment: .bottom, spacing: gap) {
@@ -1344,14 +1362,14 @@ struct TileBars: View {
                             .frame(width: w, height: max(2, top > 0 ? room * CGFloat(v) / CGFloat(top) : 2))
                     }
                 }
-                .frame(width: g.size.width - 20 * k, height: g.size.height - 30 * k, alignment: .bottomLeading)
-                .padding(.leading, 10 * k)
+                .frame(width: g.size.width - lead - 10 * k, height: g.size.height - 30 * k, alignment: .bottomLeading)
+                .padding(.leading, lead)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(figure).font(.zune(size: 34 * k, .light)).monospacedDigit().lineHeight(.exact(points: 37 * k)).lineLimit(1).minimumScaleFactor(0.5)
                     if !label.isEmpty { Text(label).font(.zune(size: max(14, 15 * k))).lineLimit(1) }
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 10 * k).padding(.top, 6 * k)
+                .padding(.leading, lead).padding(.trailing, 10 * k).padding(.top, 6 * k)
             }
         }
     }

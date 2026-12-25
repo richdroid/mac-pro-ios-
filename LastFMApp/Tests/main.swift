@@ -970,6 +970,9 @@ do {
         check(!TileToneRule.reads(g, x: 0...0.6, y: 0.8...1), "tile: no white name on a white cover")
         for j in 6..<n { for i in 0..<n { g[j * n + i] = 20 } }
         check(TileToneRule.reads(g, x: 0...0.6, y: 0.8...1) && !TileToneRule.reads(g, x: 0...0.6, y: 0.5...1), "tile: a dark foot reads, as far up as it goes")
+        // White dots, a quarter of a black cover: dark on the whole, and nothing reads on them.
+        let dots = (0..<(n * 6) * (n * 6)).map { k -> UInt8 in (k / (n * 6) % 6 < 3 && k % (n * 6) % 6 < 3) ? 240 : 2 }
+        check(!TileToneRule.reads(TileToneRule.grid(dots, cell: 6), x: 0...0.6, y: 0.8...1) && TileToneRule.reads(TileToneRule.grid(dots.map { _ in 9 }, cell: 6), x: 0...0.6, y: 0.8...1), "tile: no name over white dots on black")
         g[7 * n + 2] = 250
         check(TileToneRule.reads(g, x: 0...1, y: 0.76...1) && !TileToneRule.reads([], x: 0...1, y: 0...1), "tile: one bright mark is no ground; nothing known, no")
         check(TileToneRule.placed([0, 1, 2, 3], foot: [2], reads: [1, 7], count: 9) == [0, 2, 1, 3], "mosaic: a dark one already on the tile goes under the name")

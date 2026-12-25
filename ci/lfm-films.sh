@@ -317,7 +317,7 @@ films_open() {
   # seen ("first frame: home as last seen" and "picture kept 951x669" in launch-launch-home-open.txt).
   STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10" film launch-home-open 3 36 -hub home
   # The now playing tile rising to each new song (12-24).
-  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film now-tile-open 3 44 -hub home -mockAdvance 9
+  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film now-tile-open 3 44 -hub home -mockAdvance 9 -nowSize wide
   # The press, the hub's exit and the page's entrance (#33, #34, #37, #38).
   STEPS="aim=row1,0.72,0.62:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-open 3 20 -tab 1 -kind 0
   # The press held long enough to be seen (#37), on a row and on a Start tile, and Back by the bar's button from each (#39).

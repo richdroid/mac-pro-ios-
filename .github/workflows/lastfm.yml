@@ -249,7 +249,7 @@ jobs:
             shot home-idle$x $d 9 -hub home -playing NO
             # Start's now playing tile (12-24): a white cover, a near-black one, a very long name, no picture, nothing ever
             # played; then its medium and large sizes.
-            for c in white black long bare none; do shot home-now-$c$x $d 9 -hub home -mockNow $c; done
+            for c in white black long bare none; do shot home-now-$c$x $d 9 -hub home -mockNow $c -nowSize wide; done
             shot home-now-medium$x $d 9 -hub home -nowSize medium
             shot home-now-large$x $d 9 -hub home -nowSize large
             shot home-now-small$x $d 9 -hub home -nowSize small
