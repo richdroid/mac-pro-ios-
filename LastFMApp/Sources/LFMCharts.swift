@@ -199,6 +199,9 @@ enum Period: Hashable, Sendable {
         if cache[ck] != nil, !again { return }
         computing.insert(ck)
         defer { computing.remove(ck) }
+        // The charts were let go while this one was being counted (midnight, the history grown): it is of the days before,
+        // and is counted again rather than kept as the new day's.
+        let made = generation
         let sync = HistorySync.shared
         let w = window(p)
         // The stretch on screen on the pages' own connection (run 164 review, blocker 9: Charts a bare header ~4 s on the
@@ -260,6 +263,7 @@ enum Period: Hashable, Sendable {
             if list.isEmpty { emptyRemote.insert(ck) }
         }
         // (A chart counted again over its kept copy takes its place as it stands: it came when the copy did.)
+        if made != generation { emptyRemote.remove(ck); await compute(p, k, again: again); return }
         let over = cache[ck] != nil
         cache[ck] = (list, sum)
         // When it came: a chart that comes while its page is already on screen enters as WP7's list does (ArrivesLate),
@@ -274,6 +278,7 @@ enum Period: Hashable, Sendable {
         let k = kind
         if let hit = bumpCache[k] { bump = hit.0; bumpRanks = hit.1; bumpWeeks = hit.2; return }
         guard HistorySync.shared.complete || HistorySync.shared.coveredFrom < Int(Clock.now.timeIntervalSince1970) - 90 * 86400 else { return }
+        let made = generation
         Task {
             // After the stretch on screen (2 s at most): the twelve weeks are far down the three months' page.
             for _ in 0..<10 where cache[key(period, kind)] == nil { try? await Task.sleep(nanoseconds: 200_000_000) }
@@ -288,7 +293,7 @@ enum Period: Hashable, Sendable {
             let db = HistoryDB.reader
             let top = await db.top(k, from: first.0, to: now, limit: 10, median: 215)
             let ranks = await db.weekly(k, weeks: weeks, depth: 20)
-            bumpCache[k] = (top, ranks, weeks)
+            if made == generation { bumpCache[k] = (top, ranks, weeks) }
             if kind == k { bump = top; bumpRanks = ranks; bumpWeeks = weeks }
         }
     }

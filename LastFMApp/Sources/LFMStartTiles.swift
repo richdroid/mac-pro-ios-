@@ -177,6 +177,8 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     // (run 124: open flat the held tile had no check corner).
     @ObservationIgnored var begunAt = Date.distantPast
     @ObservationIgnored var flat = false
+    // When arranging last ended: the tiles are still coming to their places for a moment after (no picture is kept of that).
+    @ObservationIgnored private(set) var endedAt = Date.distantPast
     func begin(_ id: String) {
         pending = nil
         // Edited as it stands: open flat, the order seen there becomes the one he changes.
@@ -189,6 +191,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         // Nothing changed after all: each posture has its own first order again.
         if let t = Self.swapped(tiles, from: Self.flatDefaults, to: Self.defaults) { tiles = t; if UserDefaults.standard.data(forKey: Self.key) != nil { save() } }
         withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; lifted = nil; swallowNextTap = false
+        endedAt = Date()
         #if canImport(UIKit)
         // The next opening's picture, of Start as it now is.
         LaunchPicture.shared.settle()

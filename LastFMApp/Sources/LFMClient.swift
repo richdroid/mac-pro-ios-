@@ -203,6 +203,7 @@ actor LastFM {
     nonisolated let user: String
     nonisolated let mock: Bool
     private var inFlight: [String: Task<J, Error>] = [:]
+    private var inFlightAt: [String: Date] = [:]
 
     // The key and his name are baked in at signing (preset-ipa.sh); a build without them, or -mock YES, is the mock.
     private static func baked(_ k: String) -> String? { (Bundle.main.infoDictionary?[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
@@ -239,10 +240,12 @@ actor LastFM {
         // (-mockDown YES: nothing kept either, so the build can shoot each screen's note for Last.fm gone.)
         if fresh > 0, Self.held != method, !UserDefaults.standard.bool(forKey: "mockDown"), let (d, when) = DiskCache.read(ck), Date().timeIntervalSince(when) < fresh, let o = try? JSONSerialization.jsonObject(with: d) { return J(o) }
         do {
-            if let t = inFlight[ck] { return try await t.value }
+            // (One asked long ago is not joined: it was out when the app was put away, and coming back would wait on it.)
+            if let t = inFlight[ck], Date().timeIntervalSince(inFlightAt[ck] ?? .distantPast) < 8 { return try await t.value }
             let t = Task { try await self.fetch(method, params, keep ? ck : nil, lane: lane) }
-            inFlight[ck] = t
-            defer { inFlight[ck] = nil }
+            let at = Date()
+            inFlight[ck] = t; inFlightAt[ck] = at
+            defer { if inFlightAt[ck] == at { inFlight[ck] = nil; inFlightAt[ck] = nil } }
             return try await t.value
         } catch {
             // Last.fm gone or busy: what it said last time, however old, for a caller that takes a kept answer at all (`fresh`),

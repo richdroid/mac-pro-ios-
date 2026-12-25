@@ -217,6 +217,11 @@ struct FromBefore: View {
     let again: () -> Void
     var busy = false
     var body: some View {
+        // Read within the last two minutes, it is as good as now: nothing is said of one question that failed since
+        // ("Last.fm isn't answering. This was read just now." said both at once).
+        if FromBeforeRule.says(readAt: at, now: Clock.now.timeIntervalSince1970) { note }
+    }
+    private var note: some View {
         VStack(alignment: .leading, spacing: S.head) {
             Text((Net.shared.online ? "Last.fm isn't answering." : "You're offline.") + (at > 0 ? " This was read \(agoWords(at))." : " There's nothing from your friends on the phone yet."))
                 .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)

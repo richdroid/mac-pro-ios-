@@ -126,24 +126,77 @@ enum LibShelf: Int, CaseIterable, Sendable {
     @ObservationIgnored private var sortedCache: [String: [Entry]] = [:]
     func sorted(_ k: Kind) -> [Entry] {
         guard let l = lists[k] else { return sort == .plays ? preview[k] ?? [] : [] }
-        if sort == .plays { return l }
+        if sort == .plays { held[k] = l; return l }
         let key = "\(k.rawValue)|\(sort.rawValue)|\(l.count)|\(stamp[k] ?? 0)"
-        if let hit = sortedCache[key] { return hit }
+        if let hit = sortedCache[key] { held[k] = hit; return hit }
         let out: [Entry]
         switch sort {
-        case .name: out = l.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .name:
+            // A long shelf by name is put in order off the main thread (tens of thousands of songs: a second or more of
+            // comparing names, which froze the press that asked for it); the shelf stays as it stood until it is.
+            if l.count > Self.long {
+                if !sorting.contains(key) {
+                    sorting.insert(key)
+                    Task {
+                        let done = await Task.detached(priority: .userInitiated) { l.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }.value
+                        sorting.remove(key)
+                        // (The list has been read again meanwhile: these are not its names any more.)
+                        guard key == "\(k.rawValue)|\(LibSort.name.rawValue)|\(lists[k]?.count ?? -1)|\(stamp[k] ?? 0)" else { return }
+                        sortedCache[key] = done
+                        ordered += 1
+                    }
+                }
+                _ = ordered
+                return held[k] ?? l
+            }
+            out = l.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .first: out = l.sorted { ($0.first ?? 0) > ($1.first ?? 0) }
         default: out = l.sorted { ($0.last ?? 0) > ($1.last ?? 0) }
         }
         sortedCache[key] = out
+        held[k] = out
         return out
     }
+    static let long = 3000
+    @ObservationIgnored private var sorting: Set<String> = []
+    // What each shelf last showed, in the order it showed it: what stands while a long one is put in order.
+    @ObservationIgnored private var held: [Kind: [Entry]] = [:]
+    // Counts the long shelves put in order behind: the shelf that waited is drawn again.
+    private var ordered = 0
     // Everything whose name (or artist) holds the words typed, most played first.
+    // Looked through once per word and shelf, not at every redraw; a long shelf off the main thread (each letter typed
+    // waited on every song he has ever played), what the letters before found standing until it has been.
     func search(_ k: Kind) -> [Entry] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return [] }
-        return (lists[k] ?? []).filter { $0.title.localizedStandardContains(q) || (k != .artists && $0.artist.localizedStandardContains(q)) }
+        guard !q.isEmpty, let l = lists[k] else { return [] }
+        let key = "\(q)|\(l.count)|\(stamp[k] ?? 0)"
+        if let hit = found[k], hit.key == key { return hit.rows }
+        if l.count <= Self.long {
+            let rows = Self.matching(l, q, k)
+            found[k] = (key, rows)
+            return rows
+        }
+        if looking[k] != key {
+            looking[k] = key
+            Task {
+                let rows = await Task.detached(priority: .userInitiated) { Self.matching(l, q, k) }.value
+                // (Another letter since: its own look is on the way.)
+                guard looking[k] == key else { return }
+                looking[k] = nil
+                found[k] = (key, rows)
+                looked += 1
+            }
+        }
+        _ = looked
+        // What the letters before found, less what the new one rules out (few rows: quick), so nothing wrong stands meanwhile.
+        return Self.matching(found[k]?.rows ?? [], q, k)
     }
+    nonisolated private static func matching(_ l: [Entry], _ q: String, _ k: Kind) -> [Entry] {
+        l.filter { $0.title.localizedStandardContains(q) || (k != .artists && $0.artist.localizedStandardContains(q)) }
+    }
+    @ObservationIgnored private var found: [Kind: (key: String, rows: [Entry])] = [:]
+    @ObservationIgnored private var looking: [Kind: String] = [:]
+    private var looked = 0
 }
 
 extension HistoryDB {

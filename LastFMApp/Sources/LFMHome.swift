@@ -1282,11 +1282,12 @@ struct DiscoverLiveTile: View {
 struct RediscoverLiveTile: View {
     private var model: RediscoverModel { RediscoverModel.shared }
     var body: some View {
-        let list = (model.r.albums.isEmpty ? model.r.songs : model.r.albums).prefix(8)
+        let worked = (model.r.albums.isEmpty ? model.r.songs : model.r.albums).prefix(8)
+        let list = worked.isEmpty ? model.tile.prefix(8) : worked
         CycleTile(id: "rediscover", name: "rediscover", icon: "arrow.counterclockwise", cards: list.map { e in
             let year = e.last.map { Calendar.current.component(.year, from: Date(timeIntervalSince1970: TimeInterval($0))) }
             return TileCard(ref: e.art, title: e.title, line: "\(number(e.plays)) plays", note: year.map { "last played \(String($0))" } ?? "")
-        })
+        }, bare: S.chrome)
     }
 }
 

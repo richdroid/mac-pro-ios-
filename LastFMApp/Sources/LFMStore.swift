@@ -144,6 +144,9 @@ struct Profile: Sendable, Equatable {
     static let nowLasts: TimeInterval = 240
     @ObservationIgnored private var insightTask: Task<Void, Never>?
     @ObservationIgnored private var lastInsight = Date.distantPast
+    // Asked for while one was being worked out: worked out once more after it. (Dropped, the week, streak and today tiles
+    // and the widgets kept the figures from before the history caught up, until the next song.)
+    @ObservationIgnored private var insightTurn = OnceMore()
 
     // What the last launch kept, read and decoded off the main thread while the app starts (#32: 81 samples of the launch in
     // this init, probe 173: the kept replies' JSON, the insights', the hero's cover). Begun by the app's own init; the store
@@ -408,7 +411,7 @@ struct Profile: Sendable, Equatable {
 
     // Worked out again as the history arrives, at most every second and a half, off the main thread.
     func workInsights(now: Bool = false) {
-        guard insightTask == nil else { return }
+        guard insightTurn.ask() else { return }
         let wait = now ? 0 : max(0, 1.5 - Date().timeIntervalSince(lastInsight))
         insightTask = Task {
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
@@ -419,6 +422,7 @@ struct Profile: Sendable, Equatable {
             guard let s = await Insights.work(coveredFrom: sync.coveredFrom, complete: sync.complete),
                   s.coveredFrom <= insights.coveredFrom else {
                 lastInsight = Date(); insightTask = nil
+                if insightTurn.over() { workInsights() }
                 return
             }
             insights = s
@@ -430,6 +434,7 @@ struct Profile: Sendable, Equatable {
             insightTask = nil
             workToday()
             if s.complete { workDeep() }
+            if insightTurn.over() { workInsights() }
         }
     }
 

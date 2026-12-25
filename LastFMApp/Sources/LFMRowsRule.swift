@@ -140,3 +140,36 @@ enum StandInRule {
     // The picture a tile pinned from the row keeps: none of a borrowed one (a pin is kept under the song's own name).
     static func pinImage(_ image: String?, standIn: String?) -> String? { standIn == nil ? image : nil }
 }
+
+// Work that must be done once more when it was asked for while it was being done (Start's figures: a look begun before the
+// history caught up, and the one asked for when it had, which was dropped).
+struct OnceMore {
+    private(set) var running = false
+    private var again = false
+    // True: begin now. False: one is under way, and another follows it.
+    mutating func ask() -> Bool { if running { again = true; return false }; running = true; again = false; return true }
+    // The one under way is over. True: begin another.
+    mutating func over() -> Bool { running = false; let a = again; again = false; return a }
+}
+
+// One look at Apple's store every second and a half, the turn taken when it comes and never booked ahead.
+enum CoverTurnRule {
+    static let gap: TimeInterval = 1.5
+    // Nil: go now (and `next` is moved on). Else how long to wait before asking again.
+    static func wait(now: Date, next: inout Date) -> TimeInterval? {
+        if now >= next { next = now.addingTimeInterval(gap); return nil }
+        return next.timeIntervalSince(now)
+    }
+}
+
+// A kept list under "Last.fm isn't answering": read within two minutes it is as good as now, and nothing is said.
+enum FromBeforeRule {
+    static func says(readAt: Double, now: Double) -> Bool { !(readAt > 0 && now - readAt < 120) }
+}
+
+// True the first time it is asked, from any thread.
+final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func first() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+}

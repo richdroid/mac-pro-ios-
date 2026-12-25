@@ -239,9 +239,13 @@ final class ArtStore: @unchecked Sendable {
         let known = lock.withLock { itunes[ref.key] }
         if let known { return known.isEmpty ? nil : known }
         guard !LastFM.shared.mock else { return nil }
-        let slot = lock.withLock { let s = max(Date(), itunesNext); itunesNext = s.addingTimeInterval(1.5); return s }
-        let wait = slot.timeIntervalSinceNow
-        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        // Its turn is taken when it comes, not booked ahead: rows flung past kept their second and a half each after they
+        // had gone, and the covers of the rows he stopped on waited behind all of them.
+        while true {
+            if Task.isCancelled { return nil }
+            guard let wait = lock.withLock({ CoverTurnRule.wait(now: Date(), next: &itunesNext) }) else { break }
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000) + 10_000_000)
+        }
         var c = URLComponents(string: "https://itunes.apple.com/search")!
         let term = ref.album.isEmpty ? ref.artist : "\(ref.artist) \(ref.album)"
         c.queryItems = [URLQueryItem(name: "term", value: term), URLQueryItem(name: "entity", value: "album"), URLQueryItem(name: "limit", value: "5")]

@@ -1424,5 +1424,28 @@ do {
     check(StandInRule.pinImage("u", standIn: "Winter Letters") == nil && StandInRule.pinImage("u", standIn: nil) == "u", "stand-in: a pin never keeps a borrowed picture")
 }
 
+// The stability pass of 12-25.
+do {
+    // Start's figures asked for while they were being worked out are worked out once more (they were dropped).
+    var t = OnceMore()
+    check(t.ask(), "once more: the first begins")
+    check(!t.ask() && !t.ask(), "once more: asked while under way, it waits")
+    check(t.over(), "once more: and is done again after")
+    check(t.ask() && !t.over(), "once more: not again when nobody asked")
+    // Covers: rows flung past book nothing. Ten ask at once: one goes, nine are told to wait a second and a half, and
+    // the next turn stays a second and a half away (it was fifteen seconds).
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    var next = Date.distantPast
+    var went = 0, longest = 0.0
+    for _ in 0..<10 { if let w = CoverTurnRule.wait(now: t0, next: &next) { longest = max(longest, w) } else { went += 1 } }
+    check(went == 1 && longest == 1.5 && next == t0.addingTimeInterval(1.5), "cover turn: nothing booked ahead", "\(went) \(longest)")
+    check(CoverTurnRule.wait(now: t0.addingTimeInterval(1.5), next: &next) == nil, "cover turn: the next goes when its time comes")
+    // "Last.fm isn't answering. This was read just now." is never said.
+    check(!FromBeforeRule.says(readAt: 1000, now: 1030), "from before: read just now, nothing said")
+    check(FromBeforeRule.says(readAt: 1000, now: 1000 + 600) && FromBeforeRule.says(readAt: 0, now: 5000), "from before: an old copy, or none, is said")
+    let once = OnceFlag()
+    check(once.first() && !once.first(), "once flag: true once")
+}
+
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

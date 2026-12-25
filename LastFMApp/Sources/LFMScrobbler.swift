@@ -237,6 +237,7 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     @ObservationIgnored private var fronted = false
     private(set) var lastCatchUp: Date?
     private(set) var sending = false
+    @ObservationIgnored private var catching = false
     // The song the system player has on, as the scrobbler tracks it.
     private(set) var live: Live?
 
@@ -274,6 +275,9 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     nonisolated static func registerBackground() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshID, using: nil) { task in
             guard let task = task as? BGAppRefreshTask else { task.setTaskCompleted(success: false); return }
+            // iOS is always told it is over, once: a question still out when the time ran out answered too late, and an
+            // app that overruns is ended and given fewer refreshes.
+            let over = OnceFlag()
             let work = Task { @MainActor in
                 // The next one asked for first: iOS ending this one half way must not be the last there ever is.
                 Scrobbler.shared.schedule()
@@ -283,9 +287,9 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
                 Scrobbler.shared.lane.drain(); WidgetLane.drain()
                 // What was just sent shows on the Home Screen now, not at the widgets' next half-hourly reload (12-09).
                 WidgetCenter.shared.reloadAllTimelines()
-                task.setTaskCompleted(success: true)
+                if over.first() { task.setTaskCompleted(success: true) }
             }
-            task.expirationHandler = { work.cancel() }
+            task.expirationHandler = { work.cancel(); if over.first() { task.setTaskCompleted(success: false) } }
         }
     }
     func schedule() {
@@ -472,7 +476,11 @@ struct ScrobbleNote: Codable, Identifiable, Hashable {
     // Songs whose play count rose since the last look: one scrobble per new play, the newest stamped back from when it
     // was last played by its length, earlier ones a length apart before it. Last.fm takes nothing older than 14 days.
     func catchUp() async {
-        guard ready, await Self.permission() == .authorized else { return }
+        // One look at a time: two begun together (coming forward, a lapsed watch, iOS's refresh) read the same counts.
+        guard ready, !catching else { return }
+        catching = true
+        defer { catching = false }
+        guard await Self.permission() == .authorized else { return }
         // Read after everything the lane was given, so a play counted live a moment ago is in it.
         let url = countsFile
         let before = await lane.value { PlayCounts.read(url) }

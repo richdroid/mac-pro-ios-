@@ -62,6 +62,21 @@ extension HistoryDB {
     private(set) var working = false
     // Songs like his favourites of the last month that he's never played (Last.fm's similar tracks), kept a day.
     private(set) var likeFavourites: [Entry] = []
+    // What Start's tile last showed, kept: the tile opens on its covers, where it stood on bare colour with its sign until
+    // the day's were worked out (two and a half seconds and more after Start came).
+    private(set) var tile: [Entry] = []
+    private static var tileFile: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(LastFM.shared.mock ? "rediscover-tile-mock.json" : "rediscover-tile.json") }
+    init() {
+        guard !UserDefaults.standard.bool(forKey: "fresh"), let d = try? Data(contentsOf: Self.tileFile), let t = try? JSONDecoder().decode([Entry].self, from: d) else { return }
+        tile = t
+    }
+    private func keepTile(_ out: Rediscovery) {
+        let t = Array((out.albums.isEmpty ? out.songs : out.albums).prefix(8))
+        guard !t.isEmpty else { return }
+        tile = t
+        let url = Self.tileFile
+        Task.detached(priority: .utility) { if let d = try? JSONEncoder().encode(t) { try? d.write(to: url, options: .atomic) } }
+    }
     func appear() {
         guard HistorySync.shared.complete, !working, day != LocalDay.today || likesDay != LocalDay.today else { return }
         working = true
@@ -81,6 +96,7 @@ extension HistoryDB {
             // What comes where there was nothing fades into its place (WinJS fadeIn, 250 ms linear: A38, B17), here and below;
             // what takes another day's place is a cut (12-23 rule: words are never cross-faded over other words). It was iOS's spring.
             withAnimation(day == 0 ? .linear(duration: W8.fadeIn) : nil) { r = out }
+            keepTile(out)
             day = LocalDay.today
             }
             // Then songs like his month's favourites that he hasn't played.
