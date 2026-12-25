@@ -62,10 +62,15 @@ struct RadioHead: View {
                                 Text(name).lineLimit(1).fixedSize()
                             }
                             VStack(alignment: .leading, spacing: 1) {
+                                Text(n.artist).lineLimit(1).fixedSize()
+                                Text(name).lineLimit(1).fixedSize()
+                            }
+                            .font(.subheadline)
+                            VStack(alignment: .leading, spacing: 1) {
                                 Text(n.artist).lineLimit(2)
                                 Text(name).lineLimit(2)
                             }
-                            .fixedSize(horizontal: false, vertical: true)
+                            .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                         }
                         .foregroundStyle(.secondary).contentTransition(.identity)
                     } else {
@@ -124,8 +129,8 @@ struct RadioRow: View {
                 HStack(spacing: 10) {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(station.name).lineLimit(2).foregroundStyle(.primary)
-                            if found, !station.detail.isEmpty { Text(station.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                            Text(station.name).lineLimit(3).foregroundStyle(.primary)
+                            if found, !station.detail.isEmpty { Text(station.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
                         }
                     } icon: {
                         Image(systemName: playing ? "speaker.wave.2.fill" : "play.fill")
