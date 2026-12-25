@@ -2972,6 +2972,8 @@ struct SoundsTab: View {
             }
             // For the build's stills (never on the phone): the Radio section brought into view.
             .task {
+                // The search opened from here, not from the section: folded, the section is below the fold and not made yet.
+                if ChumbyModel.pose == "radiofind" { try? await Task.sleep(nanoseconds: 2_500_000_000); findStation = true; return }
                 guard ChumbyModel.pose == "radiolist" else { return }
                 try? await Task.sleep(nanoseconds: 3_000_000_000); scroll.scrollTo("radiofindrow", anchor: .bottom)
             }

@@ -53,7 +53,20 @@ struct RadioHead: View {
                 .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(hasSong ? n.title : name).font(.custom("Trebuchet MS", size: 19).weight(.bold)).lineLimit(2).minimumScaleFactor(0.7)
-                    Text(line).foregroundStyle(.secondary).lineLimit(1).contentTransition(.identity)
+                    // One line where it fits whole; folded, the artist and the station each get their own, never "Rotary Co…".
+                    if hasSong && !n.artist.isEmpty && line.contains(" · ") {
+                        ViewThatFits(in: .horizontal) {
+                            Text(line).lineLimit(1).fixedSize()
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(n.artist).lineLimit(2)
+                                Text(name).lineLimit(2)
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .foregroundStyle(.secondary).contentTransition(.identity)
+                    } else {
+                        Text(line).foregroundStyle(.secondary).lineLimit(1).contentTransition(.identity)
+                    }
                 }
             }
             // The song and its cover change as one thing: old out, then new in, never both drawn.
@@ -200,9 +213,8 @@ struct RadioSection: View {
                 .id("radiofindrow")
             } header: { SectionHead(icon: "dot.radiowaves.left.and.right", text: "Radio") }
             .animation(.snappy, value: radio.favs.map(\.id))
-            // For the build's stills and films (never on the phone): the search opened; a favourite played, then paused.
+            // For the build's films (never on the phone): a favourite played, then paused.
             .task {
-                if ChumbyModel.pose == "radiofind" { try? await Task.sleep(nanoseconds: 2_500_000_000); finding = true }
                 guard ChumbyModel.pose == "radioplay" else { return }
                 for _ in 0..<80 where radio.favs.isEmpty { try? await Task.sleep(nanoseconds: 100_000_000) }
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
