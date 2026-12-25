@@ -667,7 +667,8 @@ struct TopArtistLiveTile: View {
                      w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true, backdrop: pic)) {
                 TileCover(ref: pic, px: 600)
             } back: {
-                DropWords(title: a.name, line: "\(number(a.plays)) plays this week" + (w.count > 1 ? " · then \(w[1].name)" : ""))
+                DropWords(title: a.name, line: "\(number(a.plays)) plays this week" + (w.count > 1 ? " · then \(w[1].name)" : ""),
+                          short: ["\(number(a.plays)) plays this week"])
             }
         } else if let r = store.recent.first?.art {
             // The week not worked out yet (the first opening, his history still being read): the record he last played, as

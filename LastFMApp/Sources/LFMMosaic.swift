@@ -372,7 +372,8 @@ struct CardWords: View {
             Text(card.title).font(.zune(size: a)).lineHeight(.exact(points: a * 1.18)).lineLimit(title).fixedSize(horizontal: false, vertical: true)
             Text(card.line).lineLimit(line).fixedSize(horizontal: false, vertical: true)
             if more, !card.more.isEmpty { Text(card.more).lineLimit(1) }
-            if !card.note.isEmpty { Text(card.note).lineLimit(1) }
+            // Whole on its line, a shade smaller where it must be ("47 days in a r…" on the folded profile tile, run 237).
+            if !card.note.isEmpty { Text(card.note).lineLimit(1).minimumScaleFactor(0.8) }
         }
         .font(.zune(size: b)).lineHeight(.exact(points: b * 1.2))
         .foregroundStyle(.white).multilineTextAlignment(.leading)
@@ -390,17 +391,31 @@ struct BackCover: View {
 struct DropWords: View {
     let title: String
     let line: String
+    // What the line says where only one fits (folded, 55 pt of words): the first of these that is whole. The second line
+    // stood there cut through the middle of its letters under the picture (run 237, home-tiles).
+    var short: [String] = []
     var body: some View {
         GeometryReader { g in
             let room = max(0, g.size.height * 94 / 173 - 12)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.zune(size: WP.pt(21))).foregroundStyle(.white).lineLimit(1)
-                Text(line).font(.zune(size: 15)).foregroundStyle(.white.opacity(0.85)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .vertical) {
+                words { Text(line).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+                words {
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(short, id: \.self) { Text($0).lineLimit(1) }
+                        Text(short.last ?? line).lineLimit(1).truncationMode(.tail)
+                    }
+                }
             }
             .padding(.horizontal, 10)
             .frame(width: g.size.width, height: room, alignment: .topLeading)
             .clipped()
             .frame(maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+    private func words(@ViewBuilder _ under: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.zune(size: WP.pt(21))).foregroundStyle(.white).lineLimit(1)
+            under().font(.zune(size: 15)).foregroundStyle(.white.opacity(0.85))
         }
     }
 }
