@@ -129,6 +129,13 @@ enum HomePictureRule {
         if sinceCover < still { return "a cover is still fading in" }
         return nil
     }
+    // The arrangement a picture is of: each tile and its size, in order, as eight letters (FNV-1a, the same at every launch).
+    static func arrangement(_ tiles: [String]) -> String {
+        var h: UInt32 = 2_166_136_261
+        for b in tiles.joined(separator: "\n").utf8 { h = (h ^ UInt32(b)) &* 16_777_619 }
+        let t = String(h, radix: 16)
+        return String(repeating: "0", count: 8 - t.count) + t
+    }
 }
 
 // Whether a tile shows something else than it did (LaunchHandover): two small pictures of the same place, four bytes a point.

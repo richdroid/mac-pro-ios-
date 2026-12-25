@@ -273,6 +273,8 @@ films_folded() {
   STEPS="shot:7 tap=0.55,0.355:1 shot:2 tap=0.55,0.42:2 shot:3" film sort-pick 1 14 -tab 2
   STEPS="shot:6 aimhold=tile-today,0.7,0.8:1 shot:2 aim=badge-size,0.84,0.9:1 shot:2 aim=badge-size,0.84,0.9:1 shot:2 tap=0.02,0.62:2 shot:3" film start-edit 1 26 -hub home -startReset YES
   STEPS="shot:6 aimhold=tile-today,0.7,0.8:1 shot:2 aimmove=tile-today,tile-profile:1 shot:1 shot:2 tap=0.02,0.62:2 shot:3" film start-move 1 24 -hub home -startReset YES
+  # Rearranged, left from a page, and opened again: never on a picture of the old arrangement (run 237: its tiles stood twice).
+  STEPS="shot:8 aimhold=tile-today,0.7,0.8:1 shot:2 aim=badge-size,0.84,0.9:1 shot:1 tap=0.02,0.62:2 aim=tile-now,0.45,0.48:2 shot:2 away:1 relaunch:2 shot:1 shot:1 shot:1 shot:2 shot:3" film start-again 1 34 -hub home
   STEPS="shot:6 slow:1 shot:2 shot:4 slow:1 shot:2 shot:4" film start-down 1 26 -hub home
   Y=0.6 STEPS="shot:5 sideback:2 aimhold=repeat1,0.27,0.47:2 shot:1 aim=menu-pin,0.3,0.2:1 shot:1 shot:2 relaunch:2 shot:6 fling:1 fling:1 fling:1 fling:1 shot:2" film pin-cover 1 36 -hub home
   # A pin made from nothing, folded (run 185 #9; as pin-made-portrait).
@@ -306,6 +308,11 @@ films_folded() {
   STEPS="shot:10 slow:1 shot:1 shot:2 slow:1 shot:1 shot:2" film more 1 20 -tab 0 -pose track -poseAt about
   STEPS="shot:6 aim=run1,0.4,0.3:1 shot:1 shot:2 aim=run1,0.4,0.3:1 shot:1 shot:2" film run-open 1 16 -hub history -panel 1
   STEPS="shot:6 shot:2 away:1 comeback:3 shot:1 shot:2 shot:3 shot:8" film dots-return 1 30 -tab 0 -pose bio -mockHold artist.getinfo
+  # The same open flat with now playing's sizes, one opened after another: the first leaves its picture, the second is not of it.
+  flat
+  shot home-now-wide-open 3 14 -hub home -nowSize wide
+  STEPS="shot:3 shot:1 shot:1 shot:2 shot:3" film start-large-open 3 14 -hub home -nowSize large
+  shot home-now-large-open 3 9 -hub home -nowSize large
 }
 
 # Open flat, Windows 8.1.

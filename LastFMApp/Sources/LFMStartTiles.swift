@@ -128,6 +128,8 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         guard flat, !asIs, !editing else { return tiles }
         return Self.swapped(tiles, from: Self.defaults, to: Self.flatDefaults) ?? tiles
     }
+    // What the launch's picture of Home is a picture of (LaunchPicture).
+    func arrangement(flat: Bool) -> String { HomePictureRule.arrangement(shown(flat: flat).map { "\($0.id) \($0.size.rawValue)" }) }
     // Read tile by tile: one this build doesn't know (a later build's kind) is left out, never the whole Start with his pins.
     private struct Lossy: Decodable { let tile: StartTile?; init(from d: Decoder) throws { tile = try? StartTile(from: d) } }
     private static func kept() -> [StartTile]? {
@@ -187,6 +189,10 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         // Nothing changed after all: each posture has its own first order again.
         if let t = Self.swapped(tiles, from: Self.flatDefaults, to: Self.defaults) { tiles = t; if UserDefaults.standard.data(forKey: Self.key) != nil { save() } }
         withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; lifted = nil; swallowNextTap = false
+        #if canImport(UIKit)
+        // The next opening's picture, of Start as it now is.
+        LaunchPicture.shared.settle()
+        #endif
     }
     func choose(_ id: String) {
         guard Date().timeIntervalSince(begunAt) > 0.4 else { return }

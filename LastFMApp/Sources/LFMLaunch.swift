@@ -20,7 +20,11 @@ import ImageIO
     // One per window size and per build: a picture of another build's Home (its layout as it then was) would be a first frame
     // that jumps as the real one fades in; the first launch of a new build opens with the entrance instead.
     nonisolated private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
-    nonisolated private static func file(_ s: CGSize) -> URL { dir.appendingPathComponent("\(Int(s.width.rounded()))x\(Int(s.height.rounded()))-b\(build)\(whole)") }
+    // And one arrangement of Start: rearranged and then left from a page, or in another posture, the picture still showed the old
+    // one, and at the next opening each tile's place turned from whatever had stood there: tiles twice over, others cut in two
+    // (run 237, home-now-large-open). A Start with no picture of itself opens with the entrance.
+    private static func file(_ s: CGSize) -> URL { dir.appendingPathComponent("\(at(s))\(StartLayout.shared.arrangement(flat: s.width > s.height))-b\(build)\(whole)") }
+    nonisolated private static func at(_ s: CGSize) -> String { "\(Int(s.width.rounded()))x\(Int(s.height.rounded()))-" }
     // Only pictures taken whole (HomePictureRule, 12-23) have this in their names: one an older rule kept, by this build or
     // another, is never shown and is let go with the rest.
     nonisolated private static let whole = "-whole.jpg"
@@ -74,7 +78,7 @@ import ImageIO
     // Leaving itself is heard from the scene (listen), and says so in the log the moment it is heard: on that film the app was
     // left and neither "kept" nor "not taken" was written, which only a picture still being written when the app was closed,
     // or a change of phase that never came, can do. So the writing now goes ahead of other work too.
-    private var tookAt: (size: CGSize, when: CFTimeInterval)?
+    private var tookAt: (file: URL, when: CFTimeInterval)?
     // The sizes this launch has kept a picture for, and the last refusal said (each said once in a row).
     private var done: Set<String> = []
     private var refused = ""
@@ -103,7 +107,7 @@ import ImageIO
         let wins = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).filter { !$0.isHidden && $0.bounds.width > 200 }
         guard let win = wins.first(where: \.isKeyWindow) ?? wins.max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) else { return no("no window") }
         // Just taken at this size (leaving: inactive, then the back): once is enough.
-        if let t = tookAt, t.size == win.bounds.size, CACurrentMediaTime() - t.when < 20 { LaunchLog.mark("picture as just taken (\(why))"); return true }
+        if let t = tookAt, t.file == Self.file(win.bounds.size), CACurrentMediaTime() - t.when < 20 { LaunchLog.mark("picture as just taken (\(why))"); return true }
         guard let nav = TopBar.navigation() else { return no("no navigation") }
         guard nav.viewControllers.count == 1 else { return no("a page is open (\(nav.viewControllers.count) deep)") }
         guard nav.presentedViewController == nil, nav.transitionCoordinator == nil else { return no("a page is on its way") }
@@ -124,19 +128,23 @@ import ImageIO
         let ok = OkBox()
         let img = UIGraphicsImageRenderer(size: size, format: f).image { _ in ok.v = win.drawHierarchy(in: win.bounds, afterScreenUpdates: false) }
         guard ok.v, let cg = img.cgImage else { return no("the system would not draw the window") }
-        tookAt = (size, CACurrentMediaTime())
-        done.insert(Self.file(size).lastPathComponent); refused = ""
+        let file = Self.file(size)
+        tookAt = (file, CACurrentMediaTime())
+        done.insert(file.lastPathComponent); refused = ""
         LaunchLog.mark("picture taken (\(why)), being kept")
         let task = UIApplication.shared.beginBackgroundTask(withName: "launch picture")
         DispatchQueue.global(qos: .userInitiated).async {
             // A picture that came out black is no picture (the system may refuse to draw once the app is in the back).
             if let p = ArtStore.extract(cg), max(p.average.r, p.average.g, p.average.b) > 0.01, let d = UIImage(cgImage: cg).jpegData(compressionQuality: 0.88) {
                 try? FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true)
-                try? d.write(to: Self.file(size), options: .atomic)
+                try? d.write(to: file, options: .atomic)
+                // This size's pictures of other arrangements are let go.
+                for u in (try? FileManager.default.contentsOfDirectory(at: Self.dir, includingPropertiesForKeys: nil)) ?? []
+                where u.lastPathComponent.hasPrefix(Self.at(size)) && u.lastPathComponent != file.lastPathComponent { try? FileManager.default.removeItem(at: u) }
                 LaunchLog.mark("picture kept \(Int(size.width))x\(Int(size.height)) \(d.count / 1024) KB (\(why))")
             } else {
                 LaunchLog.mark("picture not taken (\(why)): it came out black")
-                DispatchQueue.main.async { self.tookAt = nil; self.done.remove(Self.file(size).lastPathComponent) }
+                DispatchQueue.main.async { self.tookAt = nil; self.done.remove(file.lastPathComponent) }
             }
             DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) }
         }

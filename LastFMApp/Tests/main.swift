@@ -1064,6 +1064,9 @@ do {
 // Home's kept picture (run 198, open flat: launch-home-open).
 do {
     typealias H = HomePictureRule
+    let was = ["now wide", "profile medium", "today medium"]
+    check(H.arrangement(was) == H.arrangement(was) && H.arrangement(was).count == 8 && H.arrangement(["a"]) == "e40c292c", "picture: of one arrangement, the same name at every launch")
+    check(Set([was, ["now large", "profile medium", "today medium"], ["profile medium", "now wide", "today medium"], Array(was.dropLast()), was + ["pin|x medium"], []].map(H.arrangement)).count == 6, "picture: a tile resized, moved, unpinned or pinned makes another")
     check(H.refusal(songKnown: false, covers: 0, signs: 0, sinceCover: 9) != nil, "picture: never before anything is known, though nothing is on its way")
     check(H.refusal(songKnown: true, covers: 0, signs: 0, sinceCover: 9) == nil && H.refusal(songKnown: true, covers: 0, signs: 0, sinceCover: .infinity) == nil, "picture: a whole Home")
     check(H.refusal(songKnown: true, covers: 0, signs: 0, sinceCover: 0.2) != nil, "picture: not through a cover's fade")
