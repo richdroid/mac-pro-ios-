@@ -89,7 +89,7 @@ jobs:
           release
           upload dist/prof-env.txt dist/prof-records.txt dist/prof-probe.log prof-probe.txt
   build:
-    if: ${{ !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') && !contains(github.event.head_commit.message, '[ab ') }}
     runs-on: ${{ contains(github.event.head_commit.message, '[reuse ') && 'ubuntu-latest' || 'xcode-27' }}
     timeout-minutes: 45
     outputs:
@@ -206,6 +206,47 @@ jobs:
           echo "$GITHUB_SHA crashes run $GITHUB_RUN_NUMBER: films not finished yet" > crashes.txt
           echo "$GITHUB_SHA films run $GITHUB_RUN_NUMBER: none finished yet" > films.txt
           release; upload crashes.txt films.txt
+  # Two builds against each other on one machine: [ab RUN_A RUN_B] (ci/lfm-ab.sh). Nothing else runs.
+  ab:
+    if: ${{ contains(github.event.head_commit.message, '[ab ') }}
+    runs-on: xcode-27
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The two runs
+        id: two
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -- $(printf '%s' "$MSG" | sed -n 's/.*\[ab \([0-9]*\) \([0-9]*\)\].*/\1 \2/p' | head -1)
+          echo "a=$1" >> "$GITHUB_OUTPUT"; echo "b=$2" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: lastfm-sim
+          path: build-A
+          run-id: ${{ steps.two.outputs.a }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: lastfm-sim
+          path: build-B
+          run-id: ${{ steps.two.outputs.b }}
+          github-token: ${{ github.token }}
+      - name: Measure
+        timeout-minutes: 150
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AB: ${{ steps.two.outputs.a }} ${{ steps.two.outputs.b }}
+        run: |
+          set +e
+          mkdir -p dist
+          exec > >(tee dist/films.log) 2>&1
+          . ci/lfm-sim.sh
+          . ci/lfm-films.sh
+          . ci/lfm-ab.sh
+          ab_run
   shots:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' && !contains(github.event.head_commit.message, '[films only]') }}

@@ -1,0 +1,94 @@
+# Two builds of the app measured against each other on one machine, sourced by the ab job of .github/workflows/lastfm.yml after
+# ci/lfm-sim.sh and ci/lfm-films.sh. A commit tagged [ab RUN_A RUN_B] runs it alone, on the simulator builds those runs kept.
+# (12-25: page openings of two runs differed by half, and four films of the same tap in one run by as much: only the same
+# machine at the same time can tell two builds apart.)
+# Both are installed side by side, each under its own id with its own data. Nothing is filmed while they are measured, and
+# -launchLog is off: with it each named place on a page writes itself to a file, on the main thread in builds before 03a0d70.
+
+ab_app() { APP=local.macpro.LastFM$1; }
+ab_box() { xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null; }
+
+ab_install() {
+  local b
+  for b in A B; do
+    mkdir -p ab-$b
+    ditto -x -k build-$b/LastFM-sim.zip ab-$b
+    # The widgets are left out of both: their ids belong to the app's own.
+    rm -rf ab-$b/LastFM.app/PlugIns
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier local.macpro.LastFM$b" ab-$b/LastFM.app/Info.plist
+    codesign -f -s - --deep ab-$b/LastFM.app
+    xcrun simctl install "$DEVICE" ab-$b/LastFM.app && echo "installed $b"
+  done
+}
+
+# How long the app has run, by its own log (written once a second).
+ab_age() { awk 'NR==1{printf "%d", $3; exit}' "$1/Library/Caches/hitches.txt" 2>/dev/null; }
+ab_until() { local n=0 a; while [ $n -lt 240 ]; do a=$(ab_age "$1"); [ "${a:-0}" -ge $2 ] && return 0; sleep 0.25; n=$((n + 1)); done; echo "never ran $2 s"; return 1; }
+
+ab_args() { case $1 in row) echo "-tab 1 -kind 0";; tile) echo "-hub home";; esac; }
+
+# Where the row and the tile are, in each build (Start's tiles stand higher since a57359d).
+ab_places() {
+  local p=$1 b s an c xy
+  for b in A B; do for s in row tile; do
+    ab_app $b; hitches clear
+    xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES $(ab_args $s) > /dev/null
+    sleep 16
+    an=row1; [ $s = tile ] && an=tile-topArtist
+    xy=$(aim_still "$(ab_box)" $an)
+    echo "$p $b $s $an ${xy:-MISSING}" | tee -a dist/ab/places.txt
+    eval "AT_${b}_$s='$xy'"
+    xcrun simctl terminate "$DEVICE" $APP
+  done; done
+}
+
+# One tap: the app opened anew, 12 s of its own time let pass, the tap, 5 s more.
+ab_tap() {
+  local p=$1 s=$2 i=$3 b=$4 c at age
+  ab_app $b; c=$(ab_box); hitches clear
+  eval "at=\$AT_${b}_$s"
+  [ -n "$at" ] || return 1
+  xcrun simctl launch "$DEVICE" $APP -hitchLog YES $(ab_args $s) > /dev/null
+  ab_until "$c" 12; age=$(ab_age "$c")
+  $D "$DEVICE" touch $at 0.05 || echo "tap failed $p $s $i $b"
+  ab_until "$c" $((age + 6))
+  { echo "# $p $s $i $b load $(sysctl -n vm.loadavg)"; cat "$c/Library/Caches/hitches.txt"; } > dist/ab/$p-$s-$i-$b.txt
+  xcrun simctl terminate "$DEVICE" $APP
+}
+
+ab_round() {
+  local p=$1 i s b
+  ab_places $p
+  for i in $(seq 1 26); do for s in row tile; do
+    [ $s = tile ] && [ $i -gt 16 ] && continue
+    for b in A B; do ab_tap $p $s $i $b; done
+  done; done
+  python3 ci/lfm-ab.py dist/ab | tee ab-results.txt
+  ab_publish
+}
+ab_publish() {
+  { echo "$GITHUB_SHA ab run $GITHUB_RUN_NUMBER $AB"; cat dist/ab/places.txt; cat ab-results.txt 2>/dev/null; } > ab.txt
+  (cd dist && zip -qr ../ab-logs.zip ab films.log lands.txt launch-*.txt hitches-*.txt 2>/dev/null)
+  release; upload ab.txt ab-logs.zip
+}
+
+ab_run() {
+  mkdir -p dist/ab
+  sim_setup ""
+  ab_install
+  ab_app A; folded
+  for b in A B; do ab_app $b; shot ab-ready-$b 1 40 -tab 0; shot ab-ready-discover-$b 1 20 -tab 3; done
+  ab_round folded
+  date
+  ab_app B; upright
+  ab_round upright
+  date
+  # The new build's Start open upright, and Start rearranged, left from a page and opened again.
+  ab_app B
+  STEPS="shot:6 shot:6 shot:6 shot:6 shot:6" film home-tiles-portrait 3 36 -hub home
+  STEPS="shot:8 aimhold=tile-week,0.8,0.72:1 shot:2 aim=badge-size,0.9,0.6:1 shot:1 tap=0.02,0.62:2 aim=tile-now,0.3,0.3:2 shot:2 away:1 relaunch:2 shot:1 shot:1 shot:1 shot:2 shot:3" film start-again-portrait 3 34 -hub home
+  crash_reports
+  ab_publish
+  (cd dist && zip -q0 ../films-ab.zip *.mp4 && zip -qr ../films-ab.zip crash crashed.txt 2>/dev/null)
+  upload films-ab.zip
+}
