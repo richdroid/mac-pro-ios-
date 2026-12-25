@@ -80,6 +80,8 @@ enum RadioAPI {
     // The Mac's address (baked in at signing, as for pins and the Mac's songs); a test gives its own.
     static var address: () -> String = { MacMusic.address }
     static var known: Bool { URL(string: address())?.host != nil }
+    // "Use as an alarm sound" is shown only when switched on (RadioAlarmOn, project.yml): off until proven end to end.
+    static var alarmSoundOn: Bool { Bundle.main.object(forInfoDictionaryKey: "RadioAlarmOn") as? Bool == true }
     static func request(_ path: String, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 15) -> URLRequest? {
         let a = address()
         guard let base = URL(string: a), let host = base.host,

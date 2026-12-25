@@ -162,7 +162,9 @@ struct RadioRowMenu: View {
         let wakes = station.wake.map { w in model.state.streams.contains { $0.url == w } } ?? false
         Menu {
             if radio.isFav(station) {
-                if let w = station.wake {
+                // Off until it is proven on the alarm build that is on the Chumby (12-25: with the Mac away the ring was
+                // silent for 17 to 20 s, then the panel's beep). Switched on with RadioAlarmOn in project.yml.
+                if RadioAPI.alarmSoundOn, let w = station.wake {
                     if wakes { Label("In your alarm sounds", systemImage: "checkmark") }
                     else {
                         Button {
