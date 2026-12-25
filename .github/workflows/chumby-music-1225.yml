@@ -1,0 +1,97 @@
+name: Chumby radio shots (chumby-music-1225)
+# Branch-only (12-25): the alarm rules, the Chumby app built for the simulator, then on the Duo folded, open flat and
+# open upright: Sounds as it was (sounds-*), Sounds with a station playing (soundsradio-*: the Now card), the Radio
+# section in view (radio-*), stopped for an alarm with its note (radiostopped-*), and the station search with a
+# station started from it (radiofind-*). Light; upright in dark too.
+# Published to the chumby-music-1225-shots release. Removed before the branch merges.
+on:
+  push:
+    branches: [chumby-music-1225]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: chumby-music-1225-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Alarm rules
+        run: |
+          mkdir -p dist
+          set -o pipefail
+          bash ci/chumby-tests.sh 2>&1 | tee dist/chumby-tests.txt
+      - name: Draw the Chumby launch sea and wordmark
+        run: swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
+      - name: Shots
+        continue-on-error: true
+        timeout-minutes: 35
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          M=http://127.0.0.1:9000
+          node ci/mock-chumby.js &
+          sleep 2
+          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
+          say() { echo "== $(date -u +%H:%M:%S) $*"; }
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+          T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app || true
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+          shot() {
+            local n=$1; shift
+            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M -tab 3 "$@" || true
+            sleep 20
+            T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$n-$A-$P.png || true
+            T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+          }
+          all() {
+            shot sounds -mac $M/macquiet
+            shot soundsradio -mac $M/macradio
+            shot radio -pose radiolist -mac $M/macradio
+            shot radiostopped -pose radiolist -mac $M/macradiostopped
+            shot radiofind -pose radiofind -mac $M/macradio
+          }
+          for P in openup closed open; do
+            case $P in
+              openup) $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; d=3 ;;
+              closed) $D "$DEVICE" rotate 3 || true; sleep 5; $D "$DEVICE" pose closed || true; d=1 ;;
+              open) $D "$DEVICE" pose open || true; d=3 ;;
+            esac
+            sleep 5
+            A=light; say "$P $A"; xcrun simctl ui "$DEVICE" appearance $A; all
+            if [ $P = openup ]; then A=dark; say "$P $A"; xcrun simctl ui "$DEVICE" appearance $A; all; fi
+          done
+          T 60 xcrun simctl shutdown "$DEVICE" || true
+          ls dist
+      - name: Publish
+        if: always()
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view chumby-music-1225-shots >/dev/null 2>&1 || T 300 gh release create chumby-music-1225-shots --target "$GITHUB_SHA" --prerelease --title "Chumby radio shots (chumby-music-1225)" --notes "Branch chumby-music-1225: Sounds and the radio on the Duo in three postures."
+          for f in shots.zip status.txt; do
+            for i in 1 2 3; do T 600 gh release upload chumby-music-1225-shots "$f" --clobber && break; sleep 15; done
+          done

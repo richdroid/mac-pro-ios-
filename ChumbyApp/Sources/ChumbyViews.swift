@@ -2523,6 +2523,7 @@ struct ChannelsTab: View {
 struct NowPlaying: View {
     @EnvironmentObject var model: ChumbyModel
     @ObservedObject private var art = SongArt.shared
+    @ObservedObject private var radio = RadioStore.shared
     @AppStorage("lastVolume") private var lastVolume = 4
     let tab: Int
     let failID: String
@@ -2563,7 +2564,11 @@ struct NowPlaying: View {
         // What's named, as one thing: cover and words change together in one fade (11-12 gate: a failed start blanked the
         // cover, then printed "Nothing playing" over the song, then the note came, in three beats).
         let identity = song.map(SongArt.key) ?? (playing ? "playing" + (held?.label ?? "") : stopped ? "stopped" : "none")
+        // The radio (12-25) has the card while it plays, starts or waits paused, unless the Chumby's own player, a song
+        // from the Mac or a station just asked for is what's on: then that is, as before.
+        let onRadio = radio.shown.live && mac == nil && station == nil && !model.state.musicPlaying && !stopping
         VStack(alignment: .leading, spacing: 14) {
+            if onRadio { RadioHead() } else {
             HStack(spacing: 14) {
                 ZStack(alignment: .leading) {
                     HStack(spacing: 14) {
@@ -2629,6 +2634,7 @@ struct NowPlaying: View {
             }
             // Asked again whenever the song changes: it's often nil on first appearance, before state and history arrive.
             .task(id: song.map(SongArt.key)) { if let song, station == nil { art.look(song) } }
+            }
             // Mute is volume 0 (the panel's MusicPlayer setMute never reaches the mixer); Unmute goes back to the last level.
             VolumeSlider(level: model.sys.vol, label: "Volume", commit: set) { shown in
                 Button {
@@ -2822,6 +2828,8 @@ struct SoundsTab: View {
     @State private var pickSong = false
     // The value whose list page is open: a page pushed over Sounds in every posture, with the system's Back.
     @State private var choosing: SoundChooser?
+    // The station search, pushed over Sounds (12-25).
+    @State private var findStation = false
     @StateObject private var draft = MacSongDraft()
     // What he typed starts afresh at each opening of the song picker (the system's sheet, in every posture).
     func openPicker() { draft.clear(); pickSong = true }
@@ -2962,6 +2970,11 @@ struct SoundsTab: View {
                 guard f != nil else { return }
                 Task { try? await Task.sleep(nanoseconds: 350_000_000); withAnimation(.snappy) { scroll.scrollTo("pplaynote") } }
             }
+            // For the build's stills (never on the phone): the Radio section brought into view.
+            .task {
+                guard ChumbyModel.pose == "radiolist" else { return }
+                try? await Task.sleep(nanoseconds: 3_000_000_000); scroll.scrollTo("radiofindrow", anchor: .bottom)
+            }
         }
     }
     var content: some View {
@@ -3049,6 +3062,9 @@ struct SoundsTab: View {
             // Straight under Now, above the stations (Richard, 12-02: "woke up to farther up"; the gate on 12-14 found it
             // back under Pandora on main).
             WokeUpTo()
+            // Radio (12-25): his favourite stations, each played with a tap, and the search. The Now card above names
+            // the station and the song, with Pause and Next.
+            RadioSection(finding: $findStation)
             // His Pandora stations, each played now with a tap (11-25); the Now card above shows it starting, playing, and
             // its Stop. The stations themselves are kept under Stations, beside the alarms that play them.
             if !model.state.pandora.isEmpty {
@@ -3180,9 +3196,11 @@ struct SoundsTab: View {
                 } } footer: { if let scanNote { SectionFoot(scanNote) } }
         }
         .seaList()
-        .refreshable { await model.loadSys(); await model.loadState(); await model.loadSongs(force: true) }
+        .refreshable { await model.loadSys(); await model.loadState(); await model.loadSongs(force: true); await RadioStore.shared.load() }
+        .radioWatch(on: model.tab == 3)
         // A value's list is pushed (the system's Back and edge swipe) in every posture.
         .navigationDestination(isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } })) { SoundChooserPushed() }
+        .navigationDestination(isPresented: $findStation) { RadioFindPage() }
         .fillCover(isPresented: $pickSong) { MacSongPicker(draft: draft).environmentObject(model) }
         .alert("Add a Pandora station", isPresented: $addStation) {
             TextField("Pandora link", text: $stationLink).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)

@@ -292,7 +292,9 @@ jobs:
                      "napset 2 nap -pose napset" "napeditor 2 nap -pose napeditor" "napset-home 0 nap" "missed 2 missed" "homecard 0 playing -pose homecard" \
                      "pinned 4 - -mac http://127.0.0.1:9000/macpins" "pinned-empty 4 - -mac http://127.0.0.1:9000/macnopins" \
                      "shifts 2 - -pose shifts -mac http://127.0.0.1:9000/macshifts" "shiftsfail 2 - -pose shifts -mac http://127.0.0.1:9000/macshiftsfail" \
-                     "shiftsopen 0 - -pose shiftsopen -mac http://127.0.0.1:9000/macshifts"; do
+                     "shiftsopen 0 - -pose shiftsopen -mac http://127.0.0.1:9000/macshifts" \
+                     "radio 3 - -mac http://127.0.0.1:9000/macradio" "radiostopped 3 - -mac http://127.0.0.1:9000/macradiostopped" \
+                     "radiofind 3 - -pose radiofind -mac http://127.0.0.1:9000/macradio"; do
               set -- "$1" "$2" $V
               ADDR=http://127.0.0.1:9000; [ "$5" != "-" ] && ADDR=$ADDR/$5
               xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $ADDR -tab $4 "${@:6}"
@@ -428,7 +430,9 @@ jobs:
                      "moved 0 moved" "moved-alarms 2 moved" "calonce 2 - -pose calonce" \
                      "napset 2 nap -pose napset" "napeditor 2 nap -pose napeditor" "editornew 2 - -pose editornew" "napset-home 0 nap" "missed 2 missed" \
                      "failure 2 fail -pose failure" "homecard 0 playing -pose homecard" \
-                     "shifts 2 - -pose shifts -mac http://127.0.0.1:9000/macshifts" "shiftsopen 0 - -pose shiftsopen -mac http://127.0.0.1:9000/macshifts"; do
+                     "shifts 2 - -pose shifts -mac http://127.0.0.1:9000/macshifts" "shiftsopen 0 - -pose shiftsopen -mac http://127.0.0.1:9000/macshifts" \
+                     "radio 3 - -mac http://127.0.0.1:9000/macradio" "radiostopped 3 - -mac http://127.0.0.1:9000/macradiostopped" \
+                     "radiofind 3 - -pose radiofind -mac http://127.0.0.1:9000/macradio"; do
               set -- $V
               ADDR=http://127.0.0.1:9000; [ "$3" != "-" ] && ADDR=$ADDR/$3
               xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $ADDR -tab $2 "${@:4}"

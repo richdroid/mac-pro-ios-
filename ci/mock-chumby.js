@@ -2057,8 +2057,54 @@ function macShifts(q, s) {
   return true;
 }
 const macPinsGone = {};
+// Radio on the Chumby (mac-dash chumby-radio.js, 12-25): /mac<name>/api/chumby/radio. Every stand-in Mac has it. One named
+// "macradio…" has four favourites and KEXP playing a song; "macradiostopped" was stopped for an alarm and says so; any
+// other has no favourites and nothing playing. A play takes 2.5 s (the real one waits for the station's first sound),
+// then "starting" for 3 s, as the Chumby takes to say it plays. "Static FM" never starts and says why.
+const radioStations = [['r1', 'WNYC 93.9 FM', 'news, public radio', 'United States', 'AAC+', 64], ['r2', 'KEXP 90.3 FM Seattle', 'indie, eclectic', 'United States', 'MP3', 128],
+  ['r3', 'SomaFM Groove Salad', 'ambient, chillout', 'United States', 'MP3', 128], ['r4', 'BBC Radio 6 Music', 'alternative', 'United Kingdom', 'AAC', 320],
+  ['r5', 'KEXP: The greatest radio station in the galaxy, Seattle and the world', 'indie', 'United States', 'AAC', 162], ['r6', 'Radio Paradise Main Mix', 'eclectic, rock', 'United States', 'AAC', 320],
+  ['r7', 'Static FM', 'test', 'Nowhere', 'MP3', 128], ['r8', 'Radio Swiss Jazz', 'jazz', 'Switzerland', 'MP3', 128]]
+  .map(([id, name, tags, country, codec, bitrate]) => ({ id, name, url: 'https://radio.invalid/' + id, tags, country, codec, bitrate, hls: 0, logo: '' }));
+const radios = {};
+function macRadio(mac, what, q, s) {
+  const R = radios[mac] || (radios[mac] = { favs: mac.startsWith('macradio') ? radioStations.slice(0, 4) : [], st: mac.startsWith('macradio') ? radioStations[1] : null,
+    state: mac === 'macradio' ? 'playing' : 'stopped', since: 0, note: mac === 'macradiostopped' ? 'Stopped for the 7:00 AM alarm.' : '' });
+  const pub = x => ({ ...x, fav: R.favs.some(f => f.id === x.id), wake: 'http://mac.invalid/c/radio/wake/' + x.id + '.mp3' });
+  const now = () => {
+    if (R.state === 'starting' && Date.now() - R.since > 3000) R.state = 'playing';
+    const live = R.state === 'playing';
+    return { state: R.state, station: R.st ? pub(R.st) : null, title: live ? 'Christmas Love' : '', artist: live ? 'Rotary Connection' : '', art: '', note: R.note, sound: live };
+  };
+  const json = (v, wait = 0) => setTimeout(() => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); }, wait);
+  const whole = (wait, extra = {}) => json({ ok: true, ...extra, now: now(), favs: R.favs.map(pub) }, wait);
+  if (q.headers['x-dash'] !== '1') { s.statusCode = 403; return s.end('{"error":"bad origin"}'); }
+  if (q.method === 'GET' && what === '') return whole(0);
+  if (q.method === 'GET' && what === '/search') {
+    const t = (new URL(q.url, 'http://x').searchParams.get('q') || '').toLowerCase();
+    return json({ ok: true, stations: radioStations.filter(x => x.name.toLowerCase().includes(t)).map(pub) }, 600);
+  }
+  if (q.method === 'GET') { s.statusCode = 404; return s.end('{"error":"no picture"}'); }
+  const parts = []; q.on('data', c => parts.push(c)); q.on('end', () => {
+    let b = {}; try { b = JSON.parse(Buffer.concat(parts).toString() || '{}'); } catch {}
+    const start = st => {
+      if (st.id === 'r7') return json({ ok: false, error: '“Static FM” didn’t start: the station sent nothing in 9 seconds.', now: now(), favs: R.favs.map(pub) }, 9000);
+      setTimeout(() => { R.st = st; R.state = 'starting'; R.since = Date.now(); R.note = ''; whole(0); }, 2500);
+    };
+    if (what === '/play') { const st = b.id ? R.favs.find(x => x.id === b.id) : radioStations.find(x => x.id === (b.station || {}).id); return st ? start(st) : json({ ok: false, error: 'That station isn’t in the list any more.', now: now() }); }
+    if (what === '/resume') return R.st ? start(R.st) : json({ ok: false, error: 'Nothing to play yet: pick a station.', now: now() });
+    if (what === '/next' || what === '/prev') { const i = R.favs.findIndex(x => R.st && x.id === R.st.id), n = R.favs.length; return n ? start(R.favs[(i + (what === '/next' ? 1 : n - 1) + n) % n]) : json({ ok: false, error: 'Add a favourite first: Next and Previous go through your favourites.', now: now() }); }
+    if (what === '/pause') { R.state = 'paused'; return whole(700); }
+    if (what === '/stop') { R.state = 'stopped'; return whole(700); }
+    if (what === '/seen') { R.note = ''; return whole(0); }
+    if (what === '/fav') { const st = radioStations.find(x => x.id === (b.station || {}).id); if (st) { R.favs = R.favs.filter(x => x.id !== st.id); if (b.on !== false) R.favs.push(st); } return whole(300); }
+    s.statusCode = 404; s.end('{"error":"no"}');
+  });
+}
 function macMusic(q, s) {
   if (macShifts(q, s)) return true;
+  const radio = q.url.match(/^\/(mac[\w-]*)\/api\/chumby\/radio(\/[a-z]+)?/);
+  if (radio) { macRadio(radio[1], radio[2] || '', q, s); return true; }
   const pins = q.url.match(/^\/(mac[\w-]*)\/api\/chumby\/pins/);
   // "macpinslate" (12-14): a Mac still waking over Tailscale, its first four asks dropped, then the five pins.
   if (pins && pins[1] === 'macpinslate' && (macPinsLate.n = (macPinsLate.n || 0) + 1) <= 4) { q.socket.destroy(); return true; }
