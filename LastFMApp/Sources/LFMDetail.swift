@@ -86,7 +86,10 @@ struct PageLayout<Head: View, Rest: View>: View {
                 // head and the rest as sections side by side.
                 W8Hub(title: title, sections: [
                     Panel(0, "overview") { head(false) },
-                    Panel(1, "") { VStack(alignment: .leading, spacing: S.section) { rest() } },
+                    // As upright, the head is the page's first frame and the rest is made as it comes in (12-24: open flat both were
+                    // made before anything moved, and there the page he tapped waits whole for it, sunk under his finger: 473 to 888
+                    // ms on the build's machine, against 255 to 400 folded).
+                    Panel(1, "") { WithTurn { VStack(alignment: .leading, spacing: S.section) { rest() } } },
                 ], width: { $0 == 0 ? 440 : 520 })
                 .environment(\.inW8Hub, true)
             } else if pane {
@@ -435,7 +438,7 @@ struct TagPage: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             if items.isEmpty { if loaded { Text(!away.contains(i) ? "Last.fm has nothing under this tag yet." : Net.shared.online ? "Last.fm isn't answering. Pull down to ask again." : "You're offline.").font(.zune(.body)).foregroundStyle(S.soft).clearOfStrip() } else { WPDots() } }
             // His own plays of each, and nothing for one he has never played (every row ended in "0").
-            ForEach(items) { e in EntryRow(e: e, context: "tag", trailing: e.plays > 0 ? nil : " ") }
+            ForEach(items) { e in EntryRow(e: e, context: "tag", trailing: e.plays > 0 ? nil : "") }
         }
         .padding(.horizontal, S.margin)
     }
@@ -1121,7 +1124,7 @@ struct BioPage: View {
         return out
     }
     private func rows(_ es: [Entry]) -> some View {
-        VStack(spacing: 0) { ForEach(es) { e in EntryRow(e: e, showRank: false, context: "bio", trailing: e.plays > 0 ? nil : " ") } }.padding(.horizontal, S.margin)
+        VStack(spacing: 0) { ForEach(es) { e in EntryRow(e: e, showRank: false, context: "bio", trailing: e.plays > 0 ? nil : "") } }.padding(.horizontal, S.margin)
     }
     private func column(_ ps: [String], last: Bool) -> some View {
         VStack(alignment: .leading, spacing: S.head) {
@@ -1201,7 +1204,7 @@ struct BioPage: View {
     private func list(_ head: String, _ es: [Entry]) -> some View {
         VStack(alignment: .leading, spacing: S.head) {
             SectionHead(text: head)
-            VStack(spacing: 0) { ForEach(es) { e in EntryRow(e: e, showRank: false, context: "bio", trailing: e.plays > 0 ? nil : " ") } }
+            VStack(spacing: 0) { ForEach(es) { e in EntryRow(e: e, showRank: false, context: "bio", trailing: e.plays > 0 ? nil : "") } }
         }
         .padding(.horizontal, S.margin)
     }

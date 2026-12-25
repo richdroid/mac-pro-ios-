@@ -344,7 +344,7 @@ private struct MetroHub: View {
     private func startTiles(_ t: CGFloat, _ gap: CGFloat) -> some View {
         // His start (LFMStartTiles.swift) in the hub's three rows of tiles, W8's press; more tiles run on in blocks to the
         // right, as Windows 8's start groups did.
-        StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap, groupGap: 80 * (t / 150), w8: true, go: go)
+        StartGrid(medium: t, gap: gap, maxRows: 6, blockGap: gap, groupGap: 70 * (t / 150), w8: true, go: go)
     }
     // The menu group: his hubs as words, then the live tiles that aren't hubs, as 8.1's All apps listed apps (small tile,
     // name; press and hold one: "Pin to Start").
@@ -640,6 +640,9 @@ private struct PanIndicator: View {
         let t0 = CACurrentMediaTime()
         let a = win.snapshotView(afterScreenUpdates: false)
         let b = win.resizableSnapshotView(from: CGRect(x: 0, y: 0, width: 64, height: 64), afterScreenUpdates: false, withCapInsets: .zero)
+        // And the letters of a name on its way (their two faces, their sizes measured), the first time any are set: put up and
+        // taken down in one breath, so nothing of it is ever drawn.
+        NameFlight(.init(rect: CGRect(x: 0, y: 0, width: 80, height: 30), text: "Rotation", size: ListItem.titleSize, weight: .light), in: win).drop()
         for v in [a, b].compactMap({ $0 }) {
             v.alpha = 0.01; v.isUserInteractionEnabled = false; v.frame = CGRect(x: 0, y: 0, width: 2, height: 2)
             win.insertSubview(v, at: 0)
@@ -1026,14 +1029,47 @@ struct TileIcon: View {
             .padding(.bottom, 14).modifier(OnItsSign())
     }
 }
-// A cover filling the tile (cropped to the tile's shape).
+// Where a tile's name stands at its foot, told to the picture under it: how wide the name is and how tall its line.
+struct TileFoot: Equatable {
+    var width: CGFloat
+    var height: CGFloat
+    // Whether the name reads on this cover as it is, the cover filling a tile (or a mosaic's place) of this size.
+    @MainActor func reads(on ref: ArtRef, _ z: CGSize) -> Bool {
+        guard let t = ArtStore.shared.tone(ref), z.width > 1, z.height > 1 else { return false }
+        let m = max(z.width, z.height), dx = (m - z.width) / 2, dy = (m - z.height) / 2
+        return TileToneRule.reads(t, x: Double(dx / m)...Double((dx + min(width, z.width)) / m), y: Double((dy + max(0, z.height - height)) / m)...Double((dy + z.height) / m))
+    }
+}
+private struct TileFootKey: EnvironmentKey { static let defaultValue: TileFoot? = nil }
+extension EnvironmentValues { var tileFoot: TileFoot? { get { self[TileFootKey.self] } set { self[TileFootKey.self] = newValue } } }
+// The ground of a tile's name where its picture is too light for white words: a solid band in the cover's own dark colour, Windows
+// 8.1's picture and band (TileSquare310x310ImageAndText). No dark ramp on any tile (12-24): no tile of either Windows had one, and
+// a black foot on all of them made the whole of Start smoky.
+struct FootBand: View {
+    let ref: ArtRef
+    let reads: @MainActor () -> Bool
+    @State private var known = 0
+    var body: some View {
+        let clear = known >= 0 && reads()
+        NowFace.ground(ref, playing: true).opacity(clear ? 0 : 1)
+            .task(id: ref.key) {
+                guard ArtStore.shared.tone(ref) == nil || ArtStore.shared.palette(ref) == nil else { return }
+                _ = await ArtStore.shared.tone(loading: ref)
+                withAnimation(.linear(duration: W8.fadeIn)) { known += 1 }
+            }
+            .allowsHitTesting(false)
+    }
+}
+// A cover filling the tile (cropped to the tile's shape); under a tile's name, with the name's band where it needs one.
 struct TileCover: View {
     let ref: ArtRef
     var px = 400
+    @Environment(\.tileFoot) private var foot
     var body: some View {
         GeometryReader { g in
             ArtView(ref, px: px, corner: 0).frame(width: max(g.size.width, g.size.height), height: max(g.size.width, g.size.height))
                 .frame(width: g.size.width, height: g.size.height).clipped()
+                .overlay(alignment: .bottom) { if let foot { FootBand(ref: ref) { foot.reads(on: ref, g.size) }.frame(height: foot.height) } }
         }
     }
 }
@@ -1114,100 +1150,32 @@ private struct MetroHero: View {
     }
 }
 
-struct NowLiveTile: View {
-    private var store: Store { Store.shared }
-    private var stats: NowStats { NowStats.shared }
-    @Environment(\.w8Mode) private var w8
-    var body: some View {
-        if let s = store.shown {
-            // The cover, peeking up now and then to show what it is (WP7's peek).
-            LiveTile(id: "now", name: s.nowPlaying ? "now playing" : "last played", motion: .peek, fill: tileColor(s.art),
-                     w8Face: W8Face(icon: "music.note", header: s.title, body: s.artist, picture: true, backdrop: s.art)) {
-                // Wide and large, the song and artist at the foot over the cover, above the tile's name (fable-audit-1209
-                // fix 8: the tile said "now playing" and never what).
-                GeometryReader { g in
-                    ZStack(alignment: .bottomLeading) {
-                        TileCover(ref: s.art, px: 600)
-                        // Not open flat: W8.1's peek-image face is the picture alone, the words its peek (run 136 gate: the
-                        // song and artist drawn twice as the words rose over the cover's own).
-                        if !w8, g.size.width > g.size.height * 1.5 || g.size.height > 250 {
-                            LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-                                .frame(height: g.size.height * 0.55).frame(maxWidth: .infinity)
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(s.title).font(.zune(size: WP.pt(20))).foregroundStyle(.white).lineLimit(1)
-                                Text(s.artist).font(.zune(size: 15)).foregroundStyle(Z.subtle).lineLimit(1)
-                            }
-                            .padding(.leading, 10).padding(.trailing, 10).padding(.bottom, 28)
-                        }
-                    }
-                    .frame(width: g.size.width, height: g.size.height)
-                }
-            } back: {
-                // The words in the lower half the peek uncovers, above the tile's name, never cut by the rising cover
-                // (Richard's home shot, 12-04: "Equus" sliced at its top by the cover's edge). The larger pair if it fits, else
-                // the smaller, else the title alone.
-                GeometryReader { g in
-                    let room = max(0, g.size.height * 0.5 - 30)
-                    ViewThatFits(in: .vertical) {
-                        NowWords(title: s.title, artist: s.artist, big: 22, small: 17)
-                        NowWords(title: s.title, artist: s.artist, big: 19, small: 14)
-                        NowWords(title: s.title, artist: nil, big: 19, small: 14)
-                    }
-                    .frame(width: g.size.width - 20, height: room, alignment: .bottomLeading)
-                    .clipped()
-                    .position(x: g.size.width / 2, y: g.size.height - 30 - room / 2)
-                }
-            }
-            .accessibilityLabel("\(s.nowPlaying ? "Now playing" : "Last played"): \(s.title) by \(s.artist)")
-        } else {
-            LiveTile(id: "now", name: "now playing", w8Face: W8Face(icon: "music.note")) { TileIcon(name: "music.note") } back: { TileIcon(name: "music.note") }
-        }
-    }
-}
-
-private struct NowWords: View {
-    let title: String
-    let artist: String?
-    let big: CGFloat
-    let small: CGFloat
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.zune(size: big, .light)).foregroundStyle(.white).lineLimit(1)
-            if let artist { Text(artist).font(.zune(size: small)).foregroundStyle(.white.opacity(0.85)).lineLimit(1) }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-// Him: his picture with his name and his count on it (Richard, 11-14: "start should be like my profile image with my stats"),
-// never the picture alone (warden, ten things 10: a blank square until the name at its foot scrolled in); on the back, his streak
-// and his week.
+// Him: his picture and the tile's name; on the back his name, his count and his streak, on a flat dark ground of the picture's own
+// colour (12-24: three lines of words lay on the picture itself).
 struct ProfileLiveTile: View {
     private var store: Store { Store.shared }
-    @Environment(\.w8Mode) private var w8
     var body: some View {
         let p = store.profile
         let me = p.map { ArtRef(artist: $0.name, album: "avatar", url: $0.image) }
-        LiveTile(id: "profile", name: "profile", w8Face: W8Face(icon: "person", header: p.map { compact($0.playcount) }, body: "scrobbles", picture: p != nil, backdrop: me)) {
-            if let me, let p {
-                CardFace(card: TileCard(ref: me, title: ProfileHead.name, line: "\(compact(p.playcount)) scrobbles"), words: !w8)
-            } else { TileIcon(name: "person") }
+        let days = store.insights.streak ?? 0, row = days > 1 ? "\(number(days)) days in a row" : ""
+        LiveTile(id: "profile", name: "profile",
+                 w8Face: W8Face(icon: "person", header: p.map { compact($0.playcount) }, body: "scrobbles" + (row.isEmpty ? "" : "\n" + row), picture: p != nil, backdrop: me), flat: true) {
+            if let me { TileCover(ref: me, px: 400) } else { TileIcon(name: "person") }
         } back: {
-            let days = store.insights.streak ?? 0
-            TileWords(big: days > 1 ? number(days) : p.map { compact($0.playcount) } ?? "–", line: days > 1 ? "days in a row" : "scrobbles", small: ProfileHead.name)
+            if let me, let p { CardWords(card: TileCard(ref: me, title: ProfileHead.name, line: "\(compact(p.playcount)) scrobbles", note: row)) }
         }
     }
 }
 
-// Today: the covers of what he has played today, four at a time, turning through the rest (FlipMosaic); the count is the
-// tile's badge open flat; on the back, the count and the streak. Never a bare number on a colour (Richard, 12-08).
+// Today: the covers of what he has played today, four at a time, turning through the rest (FlipMosaic); no count on its face (it
+// said "99+" every evening: a tile's count is of what waits to be seen, and nothing here does; 12-24); on the back, the count and the streak. Never a bare number on a colour (12-08).
 struct TodayLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let n = store.today.filter { !$0.nowPlaying }.count
         let covers = Quickplay.albums(store.recent.filter { ($0.date ?? .distantPast) >= store.dayBegan }).map(\.art)
         LiveTile(id: "today", name: "today", fill: tileColor(covers.first ?? store.shown?.art),
-                 w8Face: W8Face(icon: "calendar", badge: n, header: n == 1 ? "1 play today" : "\(number(n)) plays today",
+                 w8Face: W8Face(icon: "calendar", header: n == 1 ? "1 play today" : "\(number(n)) plays today",
                                 body: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days") in a row" }, picture: !covers.isEmpty, backdrop: covers.first)) {
             if covers.isEmpty { TileIcon(name: "calendar") } else { FlipMosaic(tile: "today", refs: covers, shape: .four, px: 160) }
         } back: {
@@ -1342,8 +1310,9 @@ struct ScrobbleLiveTile: View {
                  w8Face: W8Face(icon: icon, badge: waiting > 0 ? waiting : nil, header: big, body: line, picture: song != nil, backdrop: song?.art)) {
             if let song {
                 ZStack {
-                    TileCover(ref: song.art, px: 300).grayscale(on ? 0 : 1)
-                    Color.black.opacity(0.45)
+                    TileCover(ref: song.art, px: 300).environment(\.tileFoot, nil).grayscale(on ? 0 : 1)
+                    // (Even, and enough for white words on any cover: 0.55 takes white itself to 4.5:1.)
+                    Color.black.opacity(0.56)
                     TileIcon(name: icon)
                 }
             } else { TileIcon(name: icon) }
@@ -1358,6 +1327,8 @@ struct ScrobbleLiveTile: View {
 struct TileBars: View {
     let values: [Int]
     let figure: String
+    // What the figure counts, small under it.
+    var label = ""
     var body: some View {
         GeometryReader { g in
             let k = min(1, max(0.6, g.size.height / 150))
@@ -1365,7 +1336,7 @@ struct TileBars: View {
             let n = max(values.count, 1)
             let gap: CGFloat = n > 10 ? 2 : 4
             let w = max(1, (g.size.width - 20 * k - gap * CGFloat(n - 1)) / CGFloat(n))
-            let room = g.size.height * 0.5
+            let room = g.size.height * (label.isEmpty ? 0.5 : 0.36)
             ZStack(alignment: .topLeading) {
                 HStack(alignment: .bottom, spacing: gap) {
                     ForEach(Array(values.enumerated()), id: \.offset) { i, v in
@@ -1375,9 +1346,12 @@ struct TileBars: View {
                 }
                 .frame(width: g.size.width - 20 * k, height: g.size.height - 30 * k, alignment: .bottomLeading)
                 .padding(.leading, 10 * k)
-                Text(figure).font(.zune(size: 34 * k, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .padding(.horizontal, 10 * k).padding(.top, 6 * k)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(figure).font(.zune(size: 34 * k, .light)).monospacedDigit().lineHeight(.exact(points: 37 * k)).lineLimit(1).minimumScaleFactor(0.5)
+                    if !label.isEmpty { Text(label).font(.zune(size: max(14, 15 * k))).lineLimit(1) }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10 * k).padding(.top, 6 * k)
             }
         }
     }
@@ -1532,7 +1506,7 @@ struct ArtistTiles: View {
         }
     }
 }
-// A cover as a WP7 tile: square, edge to edge, its name small at the foot-left over a dark foot so it reads on any cover.
+// A cover as a WP7 tile: square, edge to edge, its name small at the foot-left, on a band of the cover's own dark colour where the cover is too light for it.
 struct CoverTile: View {
     let ref: ArtRef
     let name: String
@@ -1548,12 +1522,14 @@ struct CoverTile: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             ArtView(ref, px: 400, corner: 0).frame(width: side, height: side)
-            LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 0) {
                 Text(name).font(.zune(size: WP.pt(17))).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.leading)
-                if !line.isEmpty { Text(line).font(.zune(size: 14)).foregroundStyle(.white.opacity(0.8)).lineLimit(1) }
+                if !line.isEmpty { Text(line).font(.zune(size: 14)).foregroundStyle(.white).lineLimit(1) }
             }
-            .padding(.leading, 10).padding(.bottom, 6).padding(.trailing, 6)
+            .padding(.leading, 10).padding(.bottom, 6).padding(.trailing, 6).padding(.top, 4)
+            .frame(width: side, alignment: .leading)
+            // On the picture where it is dark enough for them, else on a band of its own colour: never a dark ramp (FootBand).
+            .background { GeometryReader { g in FootBand(ref: ref) { TileFoot(width: side, height: g.size.height).reads(on: ref, CGSize(width: side, height: side)) } } }
         }
         .frame(width: side, height: side)
         .clipped()

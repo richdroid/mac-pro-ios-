@@ -105,6 +105,9 @@ films_upright() {
   # The ring, and a minute of Start's tiles turning (#110, #28): a still every 5 s.
   Y=0.6 EXPECT="1 1 1 1 -1 -1" STEPS="side:6 side:2 side:2 shot:1 side:2 shot:2 sideback:2 shot:2 sideback:2 shot:2" film home-wrap-portrait 3 24 -hub home
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles-portrait 3 64 -hub home -startReset YES
+  # The now playing tile turning once to each new song (12-24), then its medium size turning to its words and back.
+  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film now-tile-portrait 3 44 -hub home -mockAdvance 9
+  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film now-tile-medium-portrait 3 38 -hub home -nowSize medium
   STEPS="shot:6 aim=tile-now,0.45,0.5:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-friends,0.5,0.7:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-week,0.8,0.7:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
   STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
@@ -313,6 +316,8 @@ films_open() {
   # first with whatever is kept, then again after it has been in the back, on the picture of the Windows 8 home as last
   # seen ("first frame: home as last seen" and "picture kept 951x669" in launch-launch-home-open.txt).
   STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10" film launch-home-open 3 36 -hub home
+  # The now playing tile rising to each new song (12-24).
+  STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film now-tile-open 3 44 -hub home -mockAdvance 9
   # The press, the hub's exit and the page's entrance (#33, #34, #37, #38).
   STEPS="aim=row1,0.72,0.62:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-open 3 20 -tab 1 -kind 0
   # The press held long enough to be seen (#37), on a row and on a Start tile, and Back by the bar's button from each (#39).

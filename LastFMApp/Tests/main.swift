@@ -962,6 +962,31 @@ do {
     check(R.height(total: 10, made: 3, extent: 180, spacing: 0, nominal: 60, width: 400, seen: was) == 655, "rows: the same list has the room it had")
     check(R.height(total: 10, made: 3, extent: 180, spacing: 0, nominal: 60, width: 300, seen: was) == 600 && R.height(total: 8, made: 3, extent: 180, spacing: 0, nominal: 60, width: 400, seen: was) == 480, "rows: not at another width, nor a shorter list")
     check(R.keeps(nil, was) && !R.keeps(was, R.Seen(rows: 7, made: 4, extent: 240, width: 400)) && R.keeps(was, R.Seen(rows: 8, made: 4, extent: 240, width: 400)) && R.keeps(was, R.Seen(rows: 7, made: 4, extent: 300, width: 300)), "rows: the fullest of the same list is kept")
+    // A tile's name on its picture: white reads on a dark foot, not on a light one, and one bright mark in it is no ground; under
+    // the name a mosaic puts a picture it reads on when it has one, and leaves the rest where they were.
+    do {
+        let n = TileToneRule.side
+        var g = [UInt8](repeating: 230, count: n * n)
+        check(!TileToneRule.reads(g, x: 0...0.6, y: 0.8...1), "tile: no white name on a white cover")
+        for j in 6..<n { for i in 0..<n { g[j * n + i] = 20 } }
+        check(TileToneRule.reads(g, x: 0...0.6, y: 0.8...1) && !TileToneRule.reads(g, x: 0...0.6, y: 0.5...1), "tile: a dark foot reads, as far up as it goes")
+        g[7 * n + 2] = 250
+        check(TileToneRule.reads(g, x: 0...1, y: 0.76...1) && !TileToneRule.reads([], x: 0...1, y: 0...1), "tile: one bright mark is no ground; nothing known, no")
+        check(TileToneRule.placed([0, 1, 2, 3], foot: [2], reads: [1, 7], count: 9) == [0, 2, 1, 3], "mosaic: a dark one already on the tile goes under the name")
+        check(TileToneRule.placed([0, 1, 2, 3], foot: [2], reads: [7], count: 9) == [0, 1, 7, 3] && TileToneRule.placed([0, 1, 2, 3], foot: [2], reads: [0], count: 9, fixed: [0]) == [0, 1, 2, 3], "mosaic: else one from the pool; the chart's first stays")
+    }
+    // The now playing tile's ground: white words on it at 4.5:1 or better whatever the cover, and never the last song's grey.
+    do {
+        var worst = 99.0
+        for r in stride(from: 0.0, through: 1, by: 0.1) { for g in stride(from: 0.0, through: 1, by: 0.1) { for b in stride(from: 0.0, through: 1, by: 0.1) {
+            worst = min(worst, NowTileRule.contrast(NowTileRule.ground((r, g, b))))
+        } } }
+        check(worst >= 4.5 && NowTileRule.contrast(NowTileRule.ground(nil)) >= 4.5, "now tile: white reads on every ground (worst \(worst))")
+        let white = NowTileRule.ground((0.97, 0.97, 0.96)), black = NowTileRule.ground((0.03, 0.03, 0.05)), red = NowTileRule.ground((0.8, 0.1, 0.1))
+        check(white == NowTileRule.neutral && black == NowTileRule.neutral && red.0 > red.1 * 3, "now tile: a white or black cover has the neutral ground, a red one a red")
+    }
+    // A pivot's name running off the right edge: never a stroke of a letter alone (folded, "dec 1 - dec 12" and "artists albums").
+    check(PivotRule.shown(-40) == 0 && PivotRule.shown(5) == 0 && PivotRule.shown(18) == 0 && PivotRule.shown(25) > 0.4 && PivotRule.shown(32) == 1 && PivotRule.shown(200) == 1, "pivot: a sliver of the next name isn't drawn")
     // Every pass at rest ends with the screen and half of one more made, whatever the first row's height said.
     for heights in [[60.0], [20, 90, 60], [140, 40]] {
         var made = 1, passes = 0
@@ -1352,11 +1377,10 @@ do {
     }
 }
 
-// The old page in the new shape until the new one is drawn (LFMSettle.swift, TurnRule.whole).
+// The old page in the new shape until the new one is drawn: its own size, from the top left corner (LFMSettle.swift, TurnRule.stands).
 do {
-    let up = CGSize(width: 669, height: 951), flat = CGSize(width: 951, height: 669), shut = CGSize(width: 466, height: 678)
-    check(abs(TurnRule.whole(up, in: flat) - 669.0 / 951) < 0.001 && abs(TurnRule.whole(shut, in: CGSize(width: 678, height: 466)) - 466.0 / 678) < 0.001, "turn: the old page whole in the new shape")
-    check(TurnRule.whole(shut, in: up) == 1 && TurnRule.whole(up, in: up) == 1 && TurnRule.whole(.zero, in: up) == 1 && TurnRule.whole(up, in: .zero) == 1, "turn: never larger than it was")
+    let up = CGSize(width: 669, height: 951)
+    check(TurnRule.stands(up) == CGPoint(x: 334.5, y: 475.5), "turn: the old page stands from the top left corner at its own size")
 }
 
 // Which tiles an opening turns to new faces (LFMSettle.swift, HandoverRule).

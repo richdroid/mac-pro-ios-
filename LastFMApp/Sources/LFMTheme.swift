@@ -202,6 +202,8 @@ struct Figure: View {
     // In a grid of equal columns, how far a label may run into the gap after its column before it is drawn smaller: "vs the
     // week before" stood about 5 % smaller than the labels beside it in the report's 137 pt columns upright (run 185).
     var labelSpill: CGFloat = 0
+    // The longest figure of its grid at `size`: every column is as wide, so they all take the size the longest can have.
+    var widest: CGFloat = 0
     @Environment(\.entranceIndex) private var entrance
     // A change against the span before, "↑ 12%": the arrow two thirds of the figure's size beside it, as Charts draws it
     // (title3 beside 30 pt), so the report and Charts say and draw it one way.
@@ -212,10 +214,10 @@ struct Figure: View {
         let pending = value == "–"
         VStack(alignment: .leading, spacing: S.pair) {
             // A value that lands later cross-fades in its place (run 107 gate: figures popped in one frame after a push).
-            HStack(spacing: 4) {
-                if let arrow { Text(arrow).font(.zune(size: size * 0.67)).foregroundStyle(.white) }
-                Text(arrow == nil ? value : String(value.dropFirst(2))).font(.zune(size: size, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
-                    .contentTransition(.opacity)
+            Group {
+                if widest > 80 {
+                    ViewThatFits(in: .horizontal) { sized(1); sized(0.93); sized(0.86); sized(0.79); sized(0.72) }
+                } else { said(size) }
             }
                 .opacity(pending ? 0 : 1)
                 // One height whatever the shrink, so labels in a row of figures share a line.
@@ -232,6 +234,15 @@ struct Figure: View {
         .enters(entrance, ready: !pending)
         .accessibilityElement(children: .combine)
     }
+    private func said(_ size: CGFloat) -> some View {
+        HStack(spacing: 4) {
+            if let arrow { Text(arrow).font(.zune(size: size * 0.67)).foregroundStyle(.white) }
+            Text(arrow == nil ? value : String(value.dropFirst(2))).font(.zune(size: size, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                .contentTransition(.opacity)
+        }
+    }
+    // As wide as the grid's longest would be at this size, so every figure of it chooses the same one.
+    private func sized(_ k: CGFloat) -> some View { said(size * k).frame(minWidth: widest * k, alignment: .leading) }
 }
 
 extension View {
@@ -728,9 +739,14 @@ private struct FilmAimProbe: UIViewRepresentable {
         last[name] = c
         let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("aim.txt")
         let line = String(format: "%@ %.4f %.4f\n", name, c.x / w.width, c.y / w.height)
-        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
-        else { try? Data(line.utf8).write(to: url) }
+        // Off the main thread (12-24): every named row of a page wrote its line as the page came into the window, 38 of the 44
+        // samples of a 165 ms stall in run 229's tap-artist-portrait. The rig was timing itself.
+        lane.async {
+            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+            else { try? Data(line.utf8).write(to: url) }
+        }
     }
+    private static let lane = DispatchQueue(label: "rotation.film.aim", qos: .utility)
 }
 
 // For the build's films (-hitchLog YES, never on the phone): the frame times, so a film's smoothness is read in numbers

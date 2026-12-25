@@ -126,6 +126,8 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     }
     private init() {
         tiles = Self.kept() ?? Self.defaults
+        // The build's pictures of now playing's other sizes (-nowSize medium).
+        if let s = UserDefaults.standard.string(forKey: "nowSize").flatMap(TileSize.init), let i = tiles.firstIndex(where: { $0.kind == .now }) { tiles[i].size = s }
         said("start")
     }
     // What Start holds, in the build's films' launch log (one file through a relaunch, where the hitch log is each launch's
@@ -482,7 +484,7 @@ struct StartTileFace: View, Equatable {
     let tile: StartTile
     var body: some View {
         switch tile.kind {
-        case .now: NowLiveTile()
+        case .now: NowLiveTile(size: tile.size)
         case .profile: ProfileLiveTile()
         case .today: TodayLiveTile()
         case .charts: ChartsLiveTile()
@@ -528,7 +530,7 @@ struct StartEditBar: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 10)
                 .frame(width: g.size.width, height: Self.band + max(0, g.safeAreaInsets.bottom), alignment: .top)
-                .background(W8Theme.shared.pair.background.mix(with: .black, by: 0.35).ignoresSafeArea(edges: [.bottom, .horizontal]))
+                .background(W8Theme.shared.pair.bar.ignoresSafeArea(edges: [.bottom, .horizontal]))
                 .frame(maxHeight: .infinity, alignment: .bottom)
             }
             .frame(height: Self.band)
@@ -552,18 +554,16 @@ struct StartEditBar: View {
         .modifier(FilmAim(name: "bar-" + (name.split(separator: " ").first.map(String.init) ?? name)))
         .accessibilityLabel(name)
     }
-    // The four sizes, as W8.1's resize menu listed them; the current one checked.
+    // The four sizes, as W8.1's resize menu listed them, the largest first; the present one on a band of the accent.
     private var sizeFlyout: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(TileSize.allCases, id: \.self) { z in
+            ForEach(TileSize.allCases.reversed(), id: \.self) { z in
                 Button { layout.resize(z); withAnimation(W8.decelerate(0.367)) { sizes = false } } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).opacity(layout.selectedSize == z ? 1 : 0)
-                        Text(z.rawValue).font(.w8UI(15))
-                    }
-                    .foregroundStyle(.black)
+                    Text(z.rawValue).font(.w8UI(15))
+                    .foregroundStyle(layout.selectedSize == z ? .white : .black)
                     .padding(.horizontal, 14)
                     .frame(width: 150, height: 40, alignment: .leading)
+                    .background(layout.selectedSize == z ? W8Theme.shared.pair.bar : .clear)
                     .modifier(FilmAim(name: "size-" + z.rawValue))
                     .contentShape(Rectangle())
                 }
@@ -688,8 +688,8 @@ struct ReportLiveTile: View {
             // The bars over the week's artist, darkened, never a big number on flat colour (Richard 12-04 "knockoff
             // territory"; fidelity-audit-1214 F28, run 144 home-open: "769" on flat magenta).
             ZStack {
-                if let backdrop { BackCover(ref: backdrop).overlay(Color.black.opacity(known ? 0.5 : 0.25)) }
-                if known { TileBars(values: bars, figure: number(s.now)) }
+                if let backdrop { BackCover(ref: backdrop).overlay(Color.black.opacity(0.56)) }
+                if known { TileBars(values: bars, figure: number(s.now), label: s.now == 1 ? "play" : "plays") }
                 // Nothing known and nothing played to picture it by (a new account): its sign, as the other tiles have.
                 else if backdrop == nil { TileIcon(name: days == 7 ? "chart.bar.xaxis" : "calendar") }
             }

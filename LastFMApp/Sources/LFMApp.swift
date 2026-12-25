@@ -100,7 +100,7 @@ struct LastFMApp: App {
                         Front.active = false
                         Store.shared.stop(); Scrobbler.shared.stop()
                         #if canImport(UIKit)
-                        Task { await MotionProbe.shared.flush() }
+                        MotionProbe.shared.flush()
                         #endif
                     }
                 }

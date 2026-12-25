@@ -1,6 +1,61 @@
 import Foundation
 
 // The sums behind a list that is made as it is needed (Rows, LFMParts.swift). Foundation only, so ci/lfm-rules-test.sh tests them.
+// A pivot's name running off the right edge: drawn once about a letter of it shows, whole by a letter and a half.
+enum PivotRule {
+    static func shown(_ points: CGFloat) -> CGFloat { min(1, max(0, (points - 18) / 14)) }
+}
+
+// The ground under Start's now playing words while the song plays: the cover's own colour, darkened until white on it is 4.5:1 or
+// better (Microsoft's own least for a tile's text). A cover with next to no colour, or none light enough to be seen as one, gets
+// a neutral dark, lighter than the grey of a song that is over.
+enum NowTileRule {
+    static let neutral = (0.27, 0.27, 0.29)
+    static func light(_ c: (Double, Double, Double)) -> Double {
+        func l(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * l(c.0) + 0.7152 * l(c.1) + 0.0722 * l(c.2)
+    }
+    // White's contrast on it.
+    static func contrast(_ c: (Double, Double, Double)) -> Double { 1.05 / (light(c) + 0.05) }
+    static func ground(_ c: (Double, Double, Double)?) -> (Double, Double, Double) {
+        guard let c else { return neutral }
+        let most = max(c.0, c.1, c.2), least = min(c.0, c.1, c.2)
+        guard most > 0.22, (most - least) / most > 0.15 else { return neutral }
+        var k = 1.0
+        while contrast((c.0 * k, c.1 * k, c.2 * k)) < 5, k > 0.05 { k -= 0.02 }
+        return (c.0 * k, c.1 * k, c.2 * k)
+    }
+}
+
+// Whether white words read on a stretch of a cover as it is, with nothing under them: the cover as an 8 by 8 grid of its light
+// (0...255 of relative luminance, the top row first), the stretch in shares of its side. White is 4.5:1 or better on all but the
+// lightest seventh of it (a small bright mark is no ground).
+enum TileToneRule {
+    static let side = 8
+    static func reads(_ grid: [UInt8], x: ClosedRange<Double>, y: ClosedRange<Double>) -> Bool {
+        guard grid.count == side * side else { return false }
+        func cells(_ r: ClosedRange<Double>) -> ClosedRange<Int> {
+            let a = min(side - 1, max(0, Int(r.lowerBound * Double(side)))), b = min(side - 1, max(0, Int((r.upperBound * Double(side)).rounded(.up)) - 1))
+            return a...max(a, b)
+        }
+        var seen: [UInt8] = []
+        for j in cells(y) { for i in cells(x) { seen.append(grid[j * side + i]) } }
+        seen.sort()
+        let at = min(seen.count - 1, Int(Double(seen.count) * 0.86))
+        return 1.05 / (Double(seen[at]) / 255 + 0.05) >= 4.5
+    }
+    // Which picture stands in each place of a mosaic: the ones wanted, but under the tile's name only one it reads on, swapped for
+    // the first that does (from elsewhere on the tile, else from the rest of the pool).
+    static func placed(_ want: [Int], foot: Set<Int>, reads: Set<Int>, count: Int, fixed: Set<Int> = []) -> [Int] {
+        var out = want
+        for i in out.indices where foot.contains(i) && !reads.contains(out[i] % max(1, count)) {
+            if let j = out.indices.first(where: { !foot.contains($0) && !fixed.contains($0) && reads.contains(out[$0] % max(1, count)) }) { out.swapAt(i, j) }
+            else if let k = (0..<count).first(where: { reads.contains($0) && !out.contains($0) }) { out[i] = k }
+        }
+        return out
+    }
+}
+
 enum RowsRule {
     // A list as it was laid out: which rows (their identities as one number), how many of them were made, how tall those
     // stood together, spacing included, and at what width.

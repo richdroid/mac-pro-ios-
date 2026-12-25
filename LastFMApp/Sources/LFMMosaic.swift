@@ -93,6 +93,12 @@ struct FlipMosaic: View {
     @State private var me = UUID()
     @Environment(\.offscreen) private var offscreen
     @Environment(\.w8Mode) private var w8
+    // Under the tile's name: only covers the name reads on as they are, picked from the pool; with too few of those, a band.
+    @Environment(\.tileFoot) private var foot
+    // Which places stand under the name, and which of the pictures it reads on there (nil until their light is known).
+    @State private var under: Set<Int> = []
+    @State private var dark: Set<Int>?
+    private var banded: Bool { foot != nil && (dark?.count ?? 0) < max(1, under.count) }
 
     var body: some View {
         GeometryReader { g in
@@ -103,8 +109,13 @@ struct FlipMosaic: View {
                     face(slots) { picture(next.indices.contains($0) ? next[$0] : $0) }.offset(y: g.size.height * (1 - up))
                 }
             }
+            .environment(\.tileFoot, nil)
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
             .clipped()
+            .overlay(alignment: .bottom) {
+                if let foot, let r = refs.first { NowFace.ground(r, playing: true).frame(height: foot.height).opacity(banded ? 1 : 0).allowsHitTesting(false) }
+            }
+            .task(id: Lit(refs: refs, size: g.size)) { await light(slots, g.size) }
             .onAppear { setUp(slots.count) }
             .onChange(of: slots.count) { _, n in setUp(n); join(n) }
             .onChange(of: refs) { old, new in carry(old, new, slots.count); join(slots.count) }
@@ -113,6 +124,30 @@ struct FlipMosaic: View {
         .background(FrameProbe(box: box).allowsHitTesting(false))
         .onDisappear { MosaicClock.shared.leave(me) }
         .accessibilityHidden(true)
+    }
+    private struct Lit: Equatable { let refs: [ArtRef]; let size: CGSize }
+    // Reads how light each picture is where the name would lie on it, and puts one it reads on there. Known from the last time for
+    // nearly all of them; new ones are asked for once Start has settled.
+    private func light(_ slots: [CGRect], _ z: CGSize) async {
+        guard let foot, !slots.isEmpty else { return }
+        let line = CGRect(x: 0, y: z.height - foot.height, width: foot.width, height: foot.height)
+        let at = Set(slots.indices.filter { slots[$0].insetBy(dx: 1, dy: 1).intersects(line) })
+        guard let one = at.first.map({ slots[$0] }) else { return }
+        let here = TileFoot(width: one.width, height: min(one.height, foot.height))
+        if refs.contains(where: { ArtStore.shared.tone($0) == nil }) {
+            if !offscreen { try? await Task.sleep(nanoseconds: 1_500_000_000) }
+            for r in refs { if Task.isCancelled { return }; _ = await ArtStore.shared.tone(loading: r) }
+        }
+        if Task.isCancelled { return }
+        let ok = Set(refs.indices.filter { here.reads(on: refs[$0], one.size) })
+        under = at; dark = ok
+        guard ok.count >= at.count, cells.count == slots.count, !cells.contains(where: { $0.angle != 0 }), up == 0 else { return }
+        let now = cells.map { $0.front % refs.count }, to = placed(now)
+        if to != now { cells = to.map { Cell(front: $0, back: $0) } }
+    }
+    private func placed(_ want: [Int]) -> [Int] {
+        guard foot != nil, let dark, !banded, !refs.isEmpty else { return want }
+        return TileToneRule.placed(want, foot: under, reads: dark, count: refs.count, fixed: shape == .lead ? [0] : [])
     }
     private func face<C: View>(_ slots: [CGRect], @ViewBuilder _ c: @escaping (Int) -> C) -> some View {
         ZStack(alignment: .topLeading) {
@@ -169,7 +204,7 @@ struct FlipMosaic: View {
     }
     private func setUp(_ n: Int) {
         guard cells.count != n else { return }
-        cells = (0..<n).map { Cell(front: $0, back: $0) }
+        cells = placed(Array(0..<n)).map { Cell(front: $0, back: $0) }
         resting = []; next = []; up = 0
     }
     // A new song in the list: every picture on the tile stays where it is, only one no longer in the list gives way.
@@ -187,6 +222,9 @@ struct FlipMosaic: View {
             used.insert(k); out[i] = k
         }
         next = []; up = 0
+        // (What is known of the pictures that stay; the rest is read again at once, `light`.)
+        let was = Set((dark ?? []).filter { $0 < old.count }.map { old[$0].key })
+        if dark != nil { dark = Set(new.indices.filter { was.contains(new[$0].key) }) }
         cells = out.map { Cell(front: $0 ?? 0, back: $0 ?? 0) }
     }
     private func join(_ n: Int) {
@@ -217,14 +255,14 @@ struct FlipMosaic: View {
         let free = (from..<max(from, n)).filter { !resting.contains($0) }
         guard let i = free.randomElement() ?? (from..<max(from, n)).randomElement() else { return }
         let shown = Set(cells.map { $0.front % refs.count })
-        guard let to = refs.indices.filter({ !shown.contains($0) }).randomElement(), await ArtStore.shared.image(refs[to], px: px) != nil else { return }
+        guard let to = refs.indices.filter({ !shown.contains($0) && (banded || dark == nil || !under.contains(i) || dark!.contains($0)) }).randomElement(), await ArtStore.shared.image(refs[to], px: px) != nil else { return }
         guard i < cells.count, cells.count == n, cells[i].angle == 0, !TileClock.still else { return }
         resting.append(i); if resting.count > min(3, max(0, n - from - 1)) { resting.removeFirst() }
         tileNote("tile flip \(tile) cell \(i)")
         TileClock.shared.hold(tile, 0.9)
         cells[i].back = to
-        withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.85)) { cells[i].angle = 180 }
-        try? await Task.sleep(nanoseconds: 185_000_000)
+        withAnimation(TileFlip.move) { cells[i].angle = 180 }
+        try? await Task.sleep(nanoseconds: UInt64(TileFlip.edge * 1_000_000_000))
         guard i < cells.count, cells[i].back == to else { return }
         cells[i].turned = true
         try? await Task.sleep(nanoseconds: 700_000_000)
@@ -240,7 +278,7 @@ struct FlipMosaic: View {
         let last = cells[from..<n].map(\.front).max() ?? 0
         let pool = refs.count - from
         guard pool > 0 else { return }
-        let to = (0..<n).map { $0 < from ? $0 : from + (last - from + 1 + ($0 - from)) % pool }
+        let to = placed((0..<n).map { $0 < from ? $0 : from + (last - from + 1 + ($0 - from)) % pool })
         for i in Set(to) { _ = await ArtStore.shared.image(refs[i % refs.count], px: px) }
         guard cells.count == n, !TileClock.still else { return }
         tileNote("tile flip \(tile) cycle")
@@ -256,8 +294,8 @@ struct FlipMosaic: View {
 
 // MARK: - A tile that goes round its own things: one picture a side, what it is said on it
 
-// A friend and what they are playing; an album he used to love. Folded and upright the tile flips to the next (HubTile's
-// flip, staying on each until the clock picks it again); open flat it peeks to its words and comes back with the next one's
+// A friend and what they are playing; an album he used to love. Folded and upright the tile flips to its words and back to the next
+// one's picture; open flat it peeks to its words and comes back with the next one's
 // picture (W8.1's cycle).
 struct TileCard: Equatable {
     let ref: ArtRef
@@ -277,76 +315,73 @@ struct CycleTile: View {
     let cards: [TileCard]
     // The tile's colour with no card to show (nil: the accent, as an icon tile's is).
     var bare: Color? = nil
-    // The card on each side; open flat the picture's is `a` and the words' `said`.
+    // The card whose picture is on the front, and the one whose words are on the back.
     @State private var a = 0
-    @State private var b = 1
     @State private var said = 0
-    @Environment(\.w8Mode) private var w8
     var body: some View {
         if cards.isEmpty {
             LiveTile(id: id, name: name, fill: bare ?? Z.magenta, w8Face: W8Face(icon: icon)) { TileIcon(name: icon) } back: { TileIcon(name: icon) }
         } else {
-            let front = cards[a % cards.count], back = cards[b % cards.count], words = w8 ? cards[said % cards.count] : front
+            // The picture and the tile's name; turned over, who and what, on a flat ground of the picture's own dark colour. (Up to
+            // four lines and a face lay on the picture itself until 12-24.)
+            let front = cards[a % cards.count], words = cards[said % cards.count]
             LiveTile(id: id, name: name, fill: tileColor(front.ref),
                      w8Face: W8Face(icon: icon, header: words.title, body: words.line + (words.more.isEmpty ? "" : "\n" + words.more) + (words.note.isEmpty ? "" : "\n" + words.note), picture: true, backdrop: words.ref),
-                     twin: true, turned: { side in turned(side) }) {
-                CardFace(card: front, words: !w8)
+                     flat: true, turned: { side in turned(side) }) {
+                TileCover(ref: front.ref, px: 400)
             } back: {
-                CardFace(card: back, words: !w8)
+                CardWords(card: words)
             }
             .task(id: cards.first) { if let c = cards.dropFirst().first { _ = await ArtStore.shared.image(c.ref, px: 400) } }
-            .accessibilityLabel("\(name): \(front.title), \(front.line) \(front.more)")
+            .accessibilityLabel("\(name): \(words.title), \(words.line) \(words.more)")
         }
     }
     private func turned(_ side: Int) {
         let n = max(1, cards.count)
         var t = Transaction(); t.disablesAnimations = true
-        if w8 {
-            // The picture changes while the words are up (it is out of sight); the words once they have gone.
-            withTransaction(t) { if side == 1 { a = (a + 1) % n } else { said = a } }
-        } else if side == 1 { withTransaction(t) { a = (b + 1) % n } } else { withTransaction(t) { b = (a + 1) % n } }
-        let to = cards[(w8 ? a + 1 : side == 1 ? a : b) % n].ref
-        Task { _ = await ArtStore.shared.image(to, px: 400) }
+        // The picture changes while the words are up (it is out of sight); the words once they have gone.
+        withTransaction(t) { if side == 1 { a = (a + 1) % n } else { said = a } }
+        let to = cards[(a + 1) % n].ref
+        Task { _ = await ArtStore.shared.image(to, px: 400); _ = await ArtStore.shared.palette(loading: to) }
     }
 }
-struct CardFace: View {
+// The back of such a tile on the phone: words top left, the first line larger, all full white; a friend's own picture at the foot.
+struct CardWords: View {
     let card: TileCard
-    let words: Bool
     var body: some View {
         GeometryReader { g in
-            let k = min(1.15, max(0.75, g.size.height / 170))
-            ZStack(alignment: .bottomLeading) {
-                TileCover(ref: card.ref, px: 400)
-                if words {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.62), location: 0.6), .init(color: .black.opacity(0.7), location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: g.size.height * 0.68).frame(maxWidth: .infinity)
-                    if card.face != nil || !card.note.isEmpty {
-                        LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
-                            .frame(height: g.size.height * 0.36).frame(maxHeight: .infinity, alignment: .top)
-                        HStack(alignment: .top, spacing: 8) {
-                            if let f = card.face { ArtView(f, px: 120, corner: 0).frame(width: 36 * k, height: 36 * k) }
-                            Text(card.note).font(.zune(size: 14 * k)).foregroundStyle(.white.opacity(0.9)).lineLimit(1).padding(.top, 1)
-                        }
-                        .padding(10)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                    }
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(card.title).font(.zune(size: 21 * k)).foregroundStyle(.white).lineLimit(1)
-                        Text(card.line + (g.size.width > g.size.height * 1.5 && !card.more.isEmpty ? " · " + card.more : "")).font(.zune(size: 15 * k)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
-                    }
-                    .padding(.horizontal, 10).padding(.bottom, 30)
-                }
+            let h = min(g.size.height, g.size.width), a = max(18, min(26, h * 0.133)), b = max(15, min(20, h * 0.095))
+            ViewThatFits(in: .vertical) {
+                said(a, b, 2, 2, more: true)
+                said(a, b, 2, 1, more: true)
+                said(a, b, 1, 1, more: true)
+                said(a, b, 1, 1, more: false)
             }
-            .frame(width: g.size.width, height: g.size.height, alignment: .bottomLeading)
+            .padding(.horizontal, 10).padding(.top, h * 0.045)
+            .frame(width: g.size.width, height: max(1, g.size.height - 27), alignment: .topLeading)
+            .clipped()
+            if let f = card.face {
+                ArtView(f, px: 120, corner: 0).frame(width: 28, height: 28).padding(7)
+                    .frame(width: g.size.width, height: g.size.height, alignment: .bottomTrailing)
+            }
         }
+    }
+    private func said(_ a: CGFloat, _ b: CGFloat, _ title: Int, _ line: Int, more: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(card.title).font(.zune(size: a)).lineHeight(.exact(points: a * 1.18)).lineLimit(title).fixedSize(horizontal: false, vertical: true)
+            Text(card.line).lineLimit(line).fixedSize(horizontal: false, vertical: true)
+            if more, !card.more.isEmpty { Text(card.more).lineLimit(1) }
+            if !card.note.isEmpty { Text(card.note).lineLimit(1) }
+        }
+        .font(.zune(size: b)).lineHeight(.exact(points: b * 1.2))
+        .foregroundStyle(.white).multilineTextAlignment(.leading)
     }
 }
 
 // A cover as the ground of a tile's words: closer in, so its own lettering (at a cover's edges) never reads through them.
 struct BackCover: View {
     let ref: ArtRef
-    var body: some View { GeometryReader { g in TileCover(ref: ref, px: 300).scaleEffect(1.6).frame(width: g.size.width, height: g.size.height).clipped() } }
+    var body: some View { GeometryReader { g in TileCover(ref: ref, px: 300).environment(\.tileFoot, nil).scaleEffect(1.6).frame(width: g.size.width, height: g.size.height).clipped() } }
 }
 
 // The words a dropped picture uncovers (HubTile's Semiexpanded state shows the lower 94 of the tile's 173): low in the tile,

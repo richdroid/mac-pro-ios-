@@ -533,7 +533,9 @@ struct Pager: View {
         // The list is cut a few points under the names (or the row pinned under them), with clear ground between: cut at
         // their very foot, a scrolled row's letters were sliced right against the names' own (12-24, run 222's films:
         // "745" halved under "artists albums songs"). At rest nothing moves: the page's own top margin gives the points back.
-        let gap: CGFloat = 6
+        // Six points still read as sliced by the names (run 229, friends and now-album: "Amber Atlas" halved right under
+        // "album"): most of the margin is kept clear now, so what passes is cut in open ground.
+        let gap: CGFloat = W8.on ? 10 : 15
         return ScrollViewReader { proxy in
             WPScroll(keep: "\(caps ?? hero ?? "pager")|\(p.header)") {
                 Color.clear.frame(height: 0).id("top")
@@ -644,6 +646,14 @@ private struct PivotHeaders: View {
         // gave every place a new word, and all of them were laid out and drawn again at 58 pt in that one frame (his phone,
         // build 85: 55-62 ms stalls in a charts swipe). Now the words keep their drawing and only move.
         let slots = (0..<(n > 1 ? n + 1 : n)).map { j in (j: j, i: ((base + j) % n + n) % n, key: j == n ? -1 : ((base + j) % n + n) % n) }
+        // How much of each name shows before the row's right edge: a name with less than a letter there isn't drawn (a stroke of
+        // it stood alone after "dec 1 - dec 12" and "artists albums" folded, 12-24), coming in as it moves into view.
+        let edge = pw + lead - (beside ? ClearOfStrip.backOverhang : 0)
+        let shows: (Int) -> CGFloat = { j in
+            var x = lead + S.margin - 3 - shift
+            for s in slots where s.j < j { x += widths[s.i] + Self.gap }
+            return PivotRule.shown(edge - x)
+        }
         HStack(alignment: .firstTextBaseline, spacing: Self.gap) {
             ForEach(slots, id: \.key) { slot in
                 let j = slot.j, i = slot.i
@@ -653,7 +663,7 @@ private struct PivotHeaders: View {
                 Button { choose(i) } label: {
                     Text(names[i]).font(.zuneLower(size: size)).tracking(-1).fixedSize()
                         .foregroundStyle(.white)
-                        .opacity((0.4 + 0.6 * near) * again)
+                        .opacity((0.4 + 0.6 * near) * again * (j == 0 ? 1 : shows(j)))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

@@ -599,40 +599,21 @@ struct ChartsTab: View {
         }
     }
     @ViewBuilder private func figuresRow(_ s: ChartSummary, _ p: Period) -> some View {
-            let size: CGFloat = figuresWidth < 440 ? 50 : 64
             VStack(alignment: .leading, spacing: S.inner) {
-                HStack(alignment: .lastTextBaseline, spacing: S.figures) {
-                    VStack(alignment: .leading, spacing: S.pair) {
-                        // A slot of one height whatever the count: a shrunk figure was shorter and everything under it
-                        // rose, about 21 pt between week and 6 months folded (run 33).
-                        Text(number(s.plays)).font(.zune(size: size, .thin)).monospacedDigit().foregroundStyle(.white)
-                            .lineLimit(1).minimumScaleFactor(0.6)
-                            .frame(height: ceil(size * 1.2), alignment: .bottom)
-                        Text("plays").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle)
-                    }
+                // The plays and the change at one size, the report's own for the same two figures (12-24: "740 plays" stood large
+                // and thin beside a small "↑ 30%"). One line and one height whatever they say, so what follows sits at the same
+                // height on every stretch (runs 32 and 33).
+                HStack(alignment: .top, spacing: S.figures * 1.5) {
+                    Figure(value: number(s.plays), label: "plays", size: figureSize).fixedSize()
                     if let c = s.change {
                         // A change that rounds to nothing is "level" over "with the week before", as the report and the tiles
                         // say it (it read "↑ 0%").
                         let level = Int((abs(c) * 100).rounded()) == 0
-                        VStack(alignment: .leading, spacing: S.pair) {
-                            HStack(spacing: 4) {
-                                if level { Text("level").font(.zune(size: WP.pt(30), .light)) } else {
-                                    Text(c >= 0 ? "↑" : "↓").font(.zune(.title3))
-                                    Text("\(Int((abs(c) * 100).rounded()))%").font(.zune(size: WP.pt(30), .light)).monospacedDigit()
-                                }
-                            }
-                            .foregroundStyle(.white)
-                            // One line on every page, so what follows sits at the same height on each ("against the
-                            // 3 months before" wrapped and moved "top albums", run 32).
-                            // (The size of every figure's label, 18.667 px, as the report has this same line; it was 15, which it keeps
-                            // open flat: "vs the 6 months before" has 136 pt there.)
-                            Text((level ? "with " : "vs ") + p.before).font(.zune(size: pane ? 15 : 18)).foregroundStyle(Z.subtle).lineLimit(1).minimumScaleFactor(0.8)
-                        }
-                        .accessibilityElement(children: .combine)
+                        Figure(value: level ? "level" : "\(c >= 0 ? "↑" : "↓") \(Int((abs(c) * 100).rounded()))%", label: (level ? "with " : "vs ") + p.before, size: figureSize)
                     }
                     Spacer(minLength: 0)
                 }
-                // The four small figures in one row in every posture: two rows of them folded filled the first screen
+                // The four other figures in one row in every posture: two rows of them folded filled the first screen
                 // before the list he comes for (run 32). Folded they now follow the list (run 172 review item 6: with
                 // "any time" on its own row the first row of the chart began 72 % down the screen, 2.5 rows showing).
                 if !folded { smallFigures(s) }
@@ -641,6 +622,7 @@ struct ChartsTab: View {
     }
     // Folded, under 440 pt for the figures: the pivot's chart puts the small figures after the list.
     private var folded: Bool { figuresWidth < 440 && !pane }
+    private var figureSize: CGFloat { pane ? 24 : WP.pt(40) }
     @ViewBuilder private func smallFigures(_ s: ChartSummary) -> some View {
                 // Folded a year's "2,187 h" ran into "533" (run 37): a size smaller there, and more air between them.
                 // Open flat and folded a day's "4 h 51 min" was cut to "4 h 51 m…" and drawn smaller than the three beside it
@@ -653,7 +635,7 @@ struct ChartsTab: View {
                         (number(s.albums), "albums"),
                         (number(s.tracks), "songs"),
                     ].compactMap { $0 }.enumerated()), id: \.offset) { _, f in
-                        Figure(value: f.0, label: f.1, size: figuresWidth < 440 ? 21 : 24)
+                        Figure(value: f.0, label: f.1, size: figureSize)
                     }
                 }
     }

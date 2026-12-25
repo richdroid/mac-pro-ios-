@@ -496,6 +496,8 @@ struct DaySection: View {
     private var store: Store { Store.shared }
     @State private var colours = 0          // bumped as covers' colours come in
     @State private var held: Int?
+    @State private var beside = false
+    @Environment(\.stripInset) private var strip
     @State private var landed = DaySection.shown
     @MainActor static var shown = false
     var body: some View {
@@ -545,9 +547,13 @@ struct DaySection: View {
                     }
                 }
                 .frame(height: 132)
-                // Kept inside the content's width, clear of the strip's Back (run 157 early review: lfm-scrub, the time cut).
-                if let held { callout(bySlot[held] ?? [], hour: (start + held) % 24).clearOfStrip().offset(y: -8) }
+                // Clear of the strip's Back wherever the page has been scrolled to: asked by where the section rests (clearOfStrip),
+                // it was drawn wide with the day scrolled up beside Back, and its edge and its hour were cut away (12-24).
+                if let held { callout(bySlot[held] ?? [], hour: (start + held) % 24).padding(.trailing, beside ? strip + 8 : 0).offset(y: -8) }
             }
+            .onGeometryChange(for: Bool.self) { [strip, foot = StripBox.bottom] g in
+                strip > 0 && g.frame(in: .global).minY - 8 < foot
+            } action: { beside = $0 }
             .id(colours)
         }
         .padding(.horizontal, S.margin)

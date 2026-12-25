@@ -247,6 +247,16 @@ final class MockLastFM: @unchecked Sendable {
             "image": image(al.art),
             "url": "https://www.last.fm/music/\(a.name.replacingOccurrences(of: " ", with: "+"))",
         ]
+        // -mockNow white, black, long, bare: what is on has such a cover or name, for the pictures of Start's now playing tile.
+        if now, let c = UserDefaults.standard.string(forKey: "mockNow"), c != "none" {
+            t["album"] = ["#text": c == "bare" ? "" : "Tile Case \(c)"]
+            t["image"] = c == "bare" ? [["#text": "", "size": "extralarge"]] : image(c == "white" ? "case-white" : c == "black" ? "case-black" : al.art)
+            if c == "long" || c == "bare" {
+                let n = c == "long" ? "The International Orchestra of Slow Mornings" : "The Paperweights"
+                t["artist"] = extended ? ["name": n, "url": ""] : ["#text": n]
+                t["name"] = c == "long" ? "The Unbearable Lightness of Being in Love with You (Extended Version)" : "No Picture of This One"
+            }
+        }
         if extended { t["loved"] = loved(p) ? "1" : "0" }
         if now { t["@attr"] = ["nowplaying": "true"] } else { t["date"] = ["uts": "\(p.uts)", "#text": ""] }
         return t

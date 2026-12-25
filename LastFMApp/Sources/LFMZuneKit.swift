@@ -732,6 +732,25 @@ enum UIAccessibilityReduceMotion {
     }
 }
 
+// The flip of a tile, measured on Microsoft's own capture of a Windows Phone 8.1 Start (12-24): about 0.65 s in all, over quickly,
+// past flat by some 25 degrees and back once. (It was the toolkit's HubTile, 0.85 s on one ease: it turned like a door.) As a
+// spring: its middle at 0.118 s, its one rebound's top at 0.33 s.
+enum TileFlip {
+    static let move = Animation.spring(response: 0.566, dampingFraction: 0.517)
+    static let edge = 0.118, time = 0.75
+}
+// Each tile's name as wide as it is drawn, measured once.
+@MainActor enum TileNames {
+    private static var kept: [String: CGFloat] = [:]
+    static func width(_ t: String, _ size: CGFloat) -> CGFloat {
+        let k = "\(size)|\(t)"
+        if let w = kept[k] { return w }
+        let w = textWidth(t, size: size, weight: 0)
+        kept[k] = w
+        return w
+    }
+}
+
 // A live tile [WP7]: square (1×1) or wide (2×1), a picture (a cover, his photo, covers two by two) or a glyph on a colour,
 // its name small at the foot-left (10 from the left, 6 from the foot). It moves as the tile clock says, with WP7's HubTile
 // motion (wp7Body): a flip about its horizontal axis to its back, or a drop of its picture to show the words above it.
@@ -744,9 +763,10 @@ struct LiveTile<Front: View, Back: View>: View {
     // Its Windows 8.1 face (W8 mode): the official templates instead of WP7's words (Richard, 12-04 on the open-flat Start:
     // "these tiles look nothing like windows 8 … the colored text only tiles r literally knockoff territory").
     var w8Face: W8Face? = nil
-    // Both sides are faces (a friend's song on each): turned, it stays until its next turn (HubTile's own Flipped state waits
-    // for the next tick), its name on both, and `turned` hears each side as it comes up, so the hidden one can be made ready.
-    var twin = false
+    // The back's words stand on the picture's own dark colour, flat, with the tile's name at their foot, as Windows Phone's flip
+    // tile had them (jj206971); else on the picture, darkened evenly.
+    var flat = false
+    // Hears each side as it comes up, so the hidden one can be made ready.
     var turned: ((Int) -> Void)? = nil
     @ViewBuilder let front: () -> Front
     @ViewBuilder let back: () -> Back
@@ -825,12 +845,21 @@ struct LiveTile<Front: View, Back: View>: View {
             let ground = (w8 && fill != .clear ? W8Theme.tile(id) : fill)
             ground
             if isFront {
-                front().frame(width: g.size.width, height: g.size.height).clipped()
+                front().environment(\.tileFoot, TileFoot(width: 14 + TileNames.width(name, WP.pt(17)), height: max(28, g.size.height * 0.2)))
+                    .frame(width: g.size.width, height: g.size.height).clipped()
+                // A count only of what waits: Windows Phone's black circle at the top right (59 of its 336 px).
+                if let b = w8Face?.badge, b > 0 {
+                    let d = max(24, g.size.height * 0.176)
+                    Text(b > 99 ? "99" : "\(b)").font(.zune(size: d * 0.58)).monospacedDigit().foregroundStyle(.white).frame(minWidth: d, minHeight: d).background(Circle().fill(.black))
+                        .padding(g.size.height * 0.045).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
             } else {
                 // The back's words on a picture darkened (WP8's flip tile and its BackBackgroundImage), never words on a flat
                 // colour (Richard, 12-08: "the text only tiles look stupid"): the tile's own backdrop (one cover, never its bars or
                 // its mosaic: run 135 gate, the bars and a ghost "769" read through the words). No picture yet: the solid ground.
-                if let b = w8Face?.backdrop, !twin {
+                if flat, let b = w8Face?.backdrop {
+                    NowFace.ground(b, playing: true)
+                } else if let b = w8Face?.backdrop {
                     BackCover(ref: b)
                     // Light enough that it is still seen to be a picture.
                     Color.black.opacity(0.62)
@@ -839,18 +868,12 @@ struct LiveTile<Front: View, Back: View>: View {
                 }
                 back().frame(width: g.size.width, height: g.size.height)
             }
-            // Over a picture, a low shade under the name instead of a shadow (WP7's tiles have none; a text shadow was drawn
-            // off screen in every frame the start screen moved).
-            // Every front gets a foot gradient (black 0 → 0.7 over its lower 40 %), so the name reads on any picture
-            // (fable-audit-1209 fix 8: "friends" on bright stripes with no ground).
-            if isFront || twin {
-                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: g.size.height * 0.4).frame(maxWidth: .infinity).allowsHitTesting(false)
-            }
-            // Only on the picture's side: the back's words say what the tile is (run 135 gate: "this week" under its words).
+            // The name on the picture as it is where white reads there, else on a band (TileFoot, FootBand).
+            // Only on the picture's side and on a flat back: the darkened back's words say what the tile is (run 135 gate: "this
+            // week" under its words).
             Text(name).font(.zune(size: WP.pt(17), .regular)).foregroundStyle(.white).lineLimit(1)
                 .padding(.leading, 10).padding(.bottom, 6)
-                .opacity(named && (isFront || twin) ? 1 : 0)
+                .opacity(named && (isFront || flat) ? 1 : 0)
         }
         .frame(width: g.size.width, height: g.size.height)
     }
@@ -880,7 +903,7 @@ struct LiveTile<Front: View, Back: View>: View {
                             TileCover(ref: b, px: 160).overlay(Color.black.opacity(0.5)).overlay { logo(f.icon, 32 * s) }
                         } else { logo(f.icon, 32 * s) }
                     } else if f.picture {
-                        front()
+                        front().environment(\.tileFoot, TileFoot(width: 24 * s + TileNames.width(name, 14.67 * s), height: 30 * s))
                     } else {
                         logo(f.icon, 60 * s).modifier(OnItsSign())
                     }
@@ -902,10 +925,9 @@ struct LiveTile<Front: View, Back: View>: View {
                         .background {
                             ZStack {
                                 colour
-                                if let b = f.backdrop { BackCover(ref: b) } else if f.picture { front() }
-                                if f.backdrop != nil || f.picture {
-                                    LinearGradient(colors: [.black.opacity(0.78), .black.opacity(0.62)], startPoint: .top, endPoint: .bottom)
-                                }
+                                if flat, let b = f.backdrop { NowFace.ground(b, playing: true) }
+                                else if let b = f.backdrop { BackCover(ref: b) } else if f.picture { front() }
+                                if !flat, f.backdrop != nil || f.picture { Color.black.opacity(0.68) }
                             }
                             .frame(width: size.width, height: size.height).clipped()
                         }
@@ -914,13 +936,6 @@ struct LiveTile<Front: View, Back: View>: View {
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .clipped()
-            if f.picture && !small && !up {
-                // Deep enough that a cover's own lettering at its foot never reads through the tile's name (run 142: the
-                // charts tile's "charts" over "Winter Letters"), as W8's photo tiles shade their branding band.
-                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.45),
-                                       .init(color: .black.opacity(0.78), location: 1)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 52 * s).frame(maxHeight: .infinity, alignment: .bottom).allowsHitTesting(false)
-            }
             // The branding: the name bottom-left, the badge bottom-right; a small tile, the badge alone. A block template
             // carries its own number, so no badge beside it.
             HStack(alignment: .lastTextBaseline, spacing: 0) {
@@ -932,7 +947,8 @@ struct LiveTile<Front: View, Back: View>: View {
                     Text(b > 99 ? "99+" : "\(b)").font(.w8UI(small ? 13 * s : 14.67 * s)).foregroundStyle(.white).monospacedDigit()
                 }
             }
-            .padding(.horizontal, (small ? 6 : 10) * s).padding(.bottom, (small ? 3 : 6) * s)
+            // (19 px in and 7.5 up of a 150 px tile, measured on two real Windows 8.1 screens; it stood 10 in and 6 up.)
+            .padding(.horizontal, (small ? 6 : 19) * s).padding(.bottom, (small ? 3 : 7.5) * s)
             .frame(width: size.width, height: size.height, alignment: .bottomLeading)
         }
         .frame(width: size.width, height: size.height)
@@ -968,16 +984,16 @@ struct LiveTile<Front: View, Back: View>: View {
             let from = angle.truncatingRemainder(dividingBy: 360)
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) { angle = from }
-            withAnimation(Self.hub) { angle = from + 180 }
-            // The face changes at 0.185 s (the toolkit's DiscreteObjectKeyFrame), as the tile passes edge-on.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.185) {
+            withAnimation(TileFlip.move) { angle = from + 180 }
+            // The face changes as the tile passes edge-on.
+            DispatchQueue.main.asyncAfter(deadline: .now() + TileFlip.edge) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { face += 1 }
                 turned?(face % 2)
             }
             // The back shown 2.5 s, then the front again (HubTile waits for the next tick; here never long on the words).
-            if face % 2 == 0, !twin {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.85 + 2.5) { if face % 2 == 1 { turn() } }
+            if face % 2 == 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + TileFlip.time + 2.5) { if face % 2 == 1 { turn() } }
             }
         }
     }
@@ -1490,8 +1506,9 @@ extension Font {
 
 // MARK: - Pickers: WP7's ListPicker folded and upright, Windows 8's drop-down open flat
 
-// WP7's ListPicker (Windows Phone Toolkit), inline: the header in the subtle grey over the field, the field the text box's
-// brushes (#BFFFFFFF behind black words), 3 px border; a tap grows it in place into the whole list, white, the chosen item
+// Windows Phone's ListPicker, inline: the header in the subtle grey over the field, the field an outline with white words, as
+// Windows Phone 8 drew it and as every button here is (it had the text box's light fill of 7.0, and beside the outlined
+// buttons the library's "plays" read as a box to type in, 12-24); a tap grows it in place into the whole list, white, the chosen item
 // in the accent, and a tap on an item shrinks it back round that item (Richard, 12-04: "u never added the options for more
 // collage sizes which was a drop down").
 struct WPListPicker<T: Hashable>: View {
@@ -1516,7 +1533,7 @@ struct WPListPicker<T: Hashable>: View {
                         if open { choose(t) } else { withAnimation(Self.ease) { open = true } }
                     } label: {
                         Text(label(t)).font(.zune(size: WP.pt(25)))
-                            .foregroundStyle((open || chosen != nil) && t == cur ? S.accent : .black)
+                            .foregroundStyle((open || chosen != nil) && t == cur ? S.accent : open ? .black : .white)
                             .frame(maxWidth: .infinity, minHeight: row, maxHeight: row, alignment: .leading)
                             .padding(.horizontal, 10)
                             .contentShape(Rectangle())
@@ -1532,10 +1549,10 @@ struct WPListPicker<T: Hashable>: View {
             .offset(y: open ? 0 : -i * row)
             .frame(height: open ? CGFloat(items.count) * row : row, alignment: .top)
             .clipped()
-            .background(Color.white.opacity(open ? 1 : 0.75))
-            // WP's text-box border: the field's own brush closed, the accent while it is open, so the open list reads as the
+            .background(Color.white.opacity(open ? 1 : 0))
+            // WP's border: white closed, the accent while it is open, so the open list reads as the
             // control it is, never a white block (run 174 review, collage picker).
-            .overlay(Rectangle().strokeBorder(open ? S.accent : Color.white.opacity(0.75), lineWidth: 3))
+            .overlay(Rectangle().strokeBorder(open ? S.accent : Color.white, lineWidth: 2.5))
             .modifier(FilmAim(name: demo ? "picker" : ""))
             // WP7 Toolkit's inline ListPicker grows in place and pushes what is below it down, at the same ease (run 174
             // review: "restore the push-down"); the collage under it keeps its room (HoldsRoom), and the size changes only

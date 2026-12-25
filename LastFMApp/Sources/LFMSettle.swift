@@ -172,11 +172,10 @@ enum TurnRule {
     static func quarter(_ a: CGSize, _ b: CGSize) -> Bool {
         (a.width > a.height) != (b.width > b.height) && abs(a.width - b.height) < 40 && abs(a.height - b.width) < 40
     }
-    // How large the old page stands in the new shape while the new one is made: whole, never cropped, never larger than it was.
-    static func whole(_ old: CGSize, in new: CGSize) -> CGFloat {
-        guard old.width > 1, old.height > 1, new.width > 1, new.height > 1 else { return 1 }
-        return min(1, new.width / old.width, new.height / old.height)
-    }
+    // Where the old page stands (its middle) in the new shape while the new one is made: at its own size, never scaled (12-24: it
+    // came back at 70 % of itself, small in the middle of its ground, then the new page came up large behind it: two sizes in
+    // one change), from the top left corner, where the new page's own title stands, so one fades into the other in place.
+    static func stands(_ old: CGSize) -> CGPoint { CGPoint(x: old.width / 2, y: old.height / 2) }
     // When the app is let go to its new size under the ground, and why; nil: not yet. The turn over is the sign for it, but its word
     // can come late (run 200, folded: up to 4.1 s, behind the new page's own layout), so the turn's own length says it as well.
     // `ran`: since the turn's animation was begun, nil if none was. No source for the margins: own.

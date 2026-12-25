@@ -528,8 +528,10 @@ struct Enters: ViewModifier {
     static let isolate: Int = UserDefaults.standard.integer(forKey: "entersIsolate")
     func body(content: Content) -> some View {
         let t = TurnState.shared
-        // In once the page is coming in (its turn-in, or its growing, has begun) or has landed.
-        let open = t.quiet || t.arriving
+        // In once the page is coming in (its turn-in, or its growing, has begun) or has landed. A part that is in listens no
+        // more: every figure of every page in the stack was asked for its body again at each step of each later turn (four a
+        // turn), in the very moment the next page is being built.
+        let open = shown || t.quiet || t.arriving
         let on = shown || offscreen || (still && ready && open)
         Group {
             if w8 {
@@ -757,8 +759,10 @@ extension EnvironmentValues {
         // The tapped name, over the leaving page: the row's own words, drawn where the row had them, with the ground closed
         // over their place in the picture, so the name exists once from the first frame.
         flight = nil
+        var lettered: CFTimeInterval = 0
         if what == "page", !w8, let name {
             let f = NameFlight(name, in: win)
+            lettered = CACurrentMediaTime()
             f.lift(from: still, in: win)
             flight = f
             TitleHold.shared.hold(name.text)
@@ -865,8 +869,8 @@ extension EnvironmentValues {
         // With the render server now, whatever the main thread does next.
         CATransaction.flush()
         let committed = CACurrentMediaTime()
-        HitchLog.shared.note(String(format: "turn %@ first motion with the render server %.0f ms after the lift (the tap reached us at %.0f, pictures %.0f, set up %.0f)", what,
-                                    (committed - liftedAt) * 1000, (enteredAt - liftedAt) * 1000, (started - enteredAt) * 1000, (committed - started) * 1000))
+        HitchLog.shared.note(String(format: "turn %@ first motion with the render server %.0f ms after the lift (the tap reached us at %.0f, pictures %.0f, set up %.0f, of it the name's letters %.0f)", what,
+                                    (committed - liftedAt) * 1000, (enteredAt - liftedAt) * 1000, (started - enteredAt) * 1000, (committed - started) * 1000, max(0, lettered - started) * 1000))
         // Told only now that a turn is on: the pages that listen (every figure's entrance) are drawn again for it, and that
         // is after the first motion has gone to the render server, not before it.
         TurnState.shared.busy()
@@ -1430,7 +1434,7 @@ extension EnvironmentValues {
         guard MotionProbe.shared.on else { return }
         var line: [String: Any] = [
             "kind": "fresh", "what": what, "ms": (ms * 10).rounded() / 10,
-            "at": ISO8601DateFormatter().string(from: Date()),
+            "at": Date(),
             "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?",
             "posture": MotionProbe.posture(Win.bounds.size),
         ]
@@ -1458,7 +1462,21 @@ final class NoMenuBackItem: UIBarButtonItem {
 // black, white and its magenta.
 @MainActor @Observable final class W8Theme {
     static let shared = W8Theme()
-    struct Pair: Identifiable, Hashable { let id: String; let background: Color; let deep: Color; let accent: Color }
+    struct Pair: Identifiable, Hashable {
+        let id: String; let background: Color; let deep: Color; let accent: Color
+        // The bar Start is changed with, in the accent itself as Windows 8.1's was (12-24), as dark as white words on it need. Not
+        // for the magenta pair: no large pink field (Richard, 12-23).
+        var bar: Color {
+            switch id {
+            case "magenta": return background.mix(with: .black, by: 0.35)
+            case "teal": return Color(hex: 0x007F80)
+            case "blue": return Color(hex: 0x0077B9)
+            case "red": return Color(hex: 0xC93F00)
+            case "green": return Color(hex: 0x3B7A00)
+            default: return accent
+            }
+        }
+    }
     // Background / accent pairs in Windows 8.1's personalisation manner (the colour values alone).
     static let pairs: [Pair] = [
         // The backgrounds are Windows 8.1's own (its colour strip in imageres.dll, Windows Server 2012 R2's evaluation
@@ -2010,25 +2028,51 @@ struct PostureFreeze: ViewModifier {
         snap.layer.add(a, forKey: "pageLeaves")
         HitchLog.shared.note(String(format: "posture page out of the turn at %.0f ms, its ground turns", (CACurrentMediaTime() - began) * 1000))
     }
-    // And back, once the turn has played and before the app is laid out anew: whole in the new shape, upright in the middle of its
-    // own ground, a tenth of a second in. What he then looks at while the new page is made is the page he had. (Run 217: he
+    // And back, once the turn has played and before the app is laid out anew: at its own size, from the top left corner, faded in
+    // over its own ground in a tenth of a second (TurnRule.stands; no scale: until 12-24 it came back shrunk). What he then looks at while the new page is made is the page he had. (Run 217: he
     // looked at the ground alone, 0.8 to 2.8 s of it, most of it the making of the new page, not the turn.) Nothing squeezes it
     // here: the window has its last shape. Sent to the screen at once: the layout that follows holds the main thread.
     private func pageReturns() {
         guard bare, backAt == 0, let snap = still, let w = cover?.window?.bounds.size, snap.bounds.width > 1, snap.bounds.height > 1 else { return }
         backAt = CACurrentMediaTime()
-        let k = TurnRule.whole(snap.bounds.size, in: w)
         let a = CABasicAnimation(keyPath: "opacity")
         a.fromValue = 0; a.toValue = 1; a.duration = 0.1; a.timingFunction = CAMediaTimingFunction(name: .linear)
         UIView.performWithoutAnimation {
             snap.layer.removeAllAnimations()
-            snap.transform = CGAffineTransform(scaleX: k, y: k)
-            snap.center = CGPoint(x: w.width / 2, y: w.height / 2)
+            snap.transform = .identity
+            snap.center = spot(w)
+            soften(w)
             snap.alpha = 1
         }
         snap.layer.add(a, forKey: "pageReturns")
         CATransaction.flush()
-        HitchLog.shared.note(String(format: "posture page back at %.0f ms, %.0f %% of its size, until the new one is drawn", (backAt - began) * 1000, k * 100))
+        HitchLog.shared.note(String(format: "posture page back at %.0f ms, at its own size, until the new one is drawn", (backAt - began) * 1000))
+    }
+    // Where the still's middle belongs in a window of this size: in the middle while the page is out of it and its ground turns;
+    // else from the top left corner, where the page it fades into has its own title.
+    private func spot(_ w: CGSize) -> CGPoint {
+        guard let snap = still, !bare || backAt > 0 else { return CGPoint(x: w.width / 2, y: w.height / 2) }
+        return TurnRule.stands(snap.bounds.size)
+    }
+    // Where the old page ends inside a larger window it runs out into its ground over its last stretch, never at a hard edge.
+    private func soften(_ w: CGSize) {
+        guard let snap = still, !bare || backAt > 0 else { return }
+        let b = snap.bounds.size, wide = w.width > b.width + 2, tall = w.height > b.height + 2
+        guard wide != tall else {
+            // Larger both ways (an unfolding) or not at all: one mask can only run one way; the taller gap is the one seen.
+            if wide { mask(snap, down: true) } else { snap.layer.mask = nil }
+            return
+        }
+        mask(snap, down: tall)
+    }
+    private func mask(_ v: UIView, down: Bool) {
+        let m = CAGradientLayer(), run: CGFloat = 90, length = down ? v.bounds.height : v.bounds.width
+        guard length > run * 2 else { return }
+        m.frame = v.bounds
+        m.startPoint = .zero; m.endPoint = down ? CGPoint(x: 0, y: 1) : CGPoint(x: 1, y: 0)
+        m.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        m.locations = [0, NSNumber(value: Double((length - run) / length)), 1]
+        v.layer.mask = m
     }
     // The still itself, over its ground.
     private var still: UIView? { cover?.subviews.last }
@@ -2057,7 +2101,7 @@ struct PostureFreeze: ViewModifier {
         NotificationCenter.default.post(name: PostureHold.ended, object: nil)
         HitchLog.shared.note(String(format: "posture %@, app let go at %.0f ms", why, (freed - began) * 1000))
     }
-    // The still life size in the middle of the window at its present shape.
+    // The still life size at its place in the window at its present shape (spot).
     private func fit(_ size: CGSize, animated: Bool = false) {
         guard let c = cover, let snap = still else { return }
         // Each change of the window under it logged (the films' check that the still has one size: "drawn" below never changes
@@ -2069,7 +2113,7 @@ struct PostureFreeze: ViewModifier {
         }
         let place = {
             c.frame = CGRect(origin: .zero, size: size)
-            snap.center = CGPoint(x: size.width / 2, y: size.height / 2)
+            snap.center = self.spot(size)
         }
         // Inside the turn's animation block the still's place rides the system's own turn.
         if animated { place(); return }
@@ -2077,6 +2121,7 @@ struct PostureFreeze: ViewModifier {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             c.layer.removeAllAnimations(); if !self.bare || self.backAt > 0 { snap.layer.removeAllAnimations() }
             place()
+            self.soften(size)
             CATransaction.commit()
         }
     }
@@ -2109,10 +2154,10 @@ struct PostureFreeze: ViewModifier {
             let said = String(format: "%.0fx%.0f", r.width, r.height)
             if said != lastDrawn { lastDrawn = said; HitchLog.shared.note(String(format: "posture still drawn %@ at %.0f ms", said, (now - began) * 1000)) }
         }
-        // Centred in the window as it now is (the cover follows the window's size; the scale never changes here).
+        // At its place in the window as it now is (the cover follows the window's size; the scale never changes here).
         if let c = cover, let w = win, let snap = still,
            abs(c.bounds.width - w.bounds.width) > 0.5 || abs(c.bounds.height - w.bounds.height) > 0.5
-            || abs(snap.center.x - c.bounds.midX) > 0.5 || abs(snap.center.y - c.bounds.midY) > 0.5 { fit(w.bounds.size) }
+            || abs(snap.center.x - spot(w.bounds.size).x) > 0.5 || abs(snap.center.y - spot(w.bounds.size).y) > 0.5 { fit(w.bounds.size) }
         // The window at its new size with no turn announced (a change of display brings no animation), or a turn never begun:
         // the app let go now, so it can never be left at its old size.
         // (A turn that was begun is let go by its own completion, or by its length should that be late. Run 200, folded: the limit
@@ -2135,6 +2180,13 @@ struct PostureFreeze: ViewModifier {
             let made = max(madeAt, firstFrame)
             HitchLog.shared.note(String(format: "posture empty ground %.0f ms (the turn), then the old page %.0f ms: the new page made %.0f (our work), then %.0f to its fade", ((backAt > 0 ? backAt : now) - bareAt - Self.leave) * 1000,
                                         (now - (backAt > 0 ? backAt : now)) * 1000, (made - freed) * 1000, (now - made) * 1000) + (endedAt == 0 ? "; the turn's word still not in" : ""))
+        }
+        // And on his own phone, where no film is: how long from the notice to the new page's fade, and what it was made of.
+        if MotionProbe.shared.on {
+            let old = still?.bounds.size ?? .zero
+            MotionProbe.shared.add(["at": Date(), "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?", "kind": "posture", "screen": MotionProbe.screen,
+                                    "from": "\(Int(old.width))x\(Int(old.height))", "to": "\(Int(target.width))x\(Int(target.height))",
+                                    "ms": ((now - began) * 1000).rounded(), "turn_ms": ((freed - began) * 1000).rounded(), "made_ms": ((max(madeAt, firstFrame) - freed) * 1000).rounded()])
         }
         HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the app let go) cpu %.0f ms", (now - began) * 1000, (now - freed) * 1000, ThreadCPU.ms() - beganCPU))
         UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }

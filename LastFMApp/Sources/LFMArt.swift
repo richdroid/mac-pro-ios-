@@ -48,6 +48,8 @@ final class ArtStore: @unchecked Sendable {
     private let images = NSCache<NSString, CGImageBox>()
     private let lock = NSLock()
     private var palettes: [String: Palette] = [:]
+    private var tones: [String: [UInt8]] = [:]
+    private var tonesDue = false
     private var itunes: [String: String] = [:]   // key → artwork URL, or "" when the store has none
     private var links: [String: String] = [:]    // key → the album on Apple Music
     private var itunesNext = Date.distantPast
@@ -70,6 +72,7 @@ final class ArtStore: @unchecked Sendable {
         }
         #endif
         if let d = try? Data(contentsOf: dir.appendingPathComponent("palettes.json")), let p = try? JSONDecoder().decode([String: Palette].self, from: d) { palettes = p }
+        if let d = try? Data(contentsOf: dir.appendingPathComponent("tones.json")), let t = try? JSONDecoder().decode([String: Data].self, from: d) { tones = t.mapValues { [UInt8]($0) } }
         if let d = try? Data(contentsOf: dir.appendingPathComponent("itunes.json")), let p = try? JSONDecoder().decode([String: [String]].self, from: d) {
             for (k, v) in p where v.count == 2 { itunes[k] = v[0]; links[k] = v[1].isEmpty ? nil : v[1] }
         }
@@ -86,6 +89,13 @@ final class ArtStore: @unchecked Sendable {
         return nil
     }
     func palette(_ ref: ArtRef) -> Palette? { lock.withLock { palettes[ref.key] } }
+    // How light the cover is, place by place (TileToneRule): what tells a tile whether its name reads on the picture as it is.
+    func tone(_ ref: ArtRef) -> [UInt8]? { lock.withLock { tones[ref.key] } }
+    func tone(loading ref: ArtRef) async -> [UInt8]? {
+        if let t = tone(ref) { return t }
+        _ = await image(ref, px: 96)
+        return tone(ref)
+    }
     func appleMusic(_ ref: ArtRef) -> URL? { lock.withLock { links[ref.key] }.flatMap(URL.init(string:)) }
 
     func image(_ ref: ArtRef, px: Int) async -> CGImage? {
@@ -145,7 +155,31 @@ final class ArtStore: @unchecked Sendable {
             let all = lock.withLock { palettes[ref.key] = p; return palettes }
             if let d = try? JSONEncoder().encode(all) { try? d.write(to: dir.appendingPathComponent("palettes.json"), options: .atomic) }
         }
+        if tone(ref) == nil, let t = Self.light(img) {
+            // Kept, so a tile knows at its first frame; written once for a run of new covers, not at each.
+            let due = lock.withLock { tones[ref.key] = t; defer { tonesDue = true }; return !tonesDue }
+            if due {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { [self] in
+                    let all = lock.withLock { tonesDue = false; return tones }
+                    if let d = try? JSONEncoder().encode(all.mapValues { Data($0) }) { try? d.write(to: dir.appendingPathComponent("tones.json"), options: .atomic) }
+                }
+            }
+        }
         return img
+    }
+    private static func light(_ img: CGImage) -> [UInt8]? {
+        let n = TileToneRule.side
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        let ok: Bool = px.withUnsafeMutableBytes { raw in
+            guard let c = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: displaySpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            c.interpolationQuality = .medium
+            c.draw(img, in: CGRect(x: 0, y: 0, width: n, height: n))
+            return true
+        }
+        guard ok else { return nil }
+        return stride(from: 0, to: px.count, by: 4).map { i in
+            UInt8(min(255, NowTileRule.light((Double(px[i]) / 255, Double(px[i + 1]) / 255, Double(px[i + 2]) / 255)) * 255))
+        }
     }
 
     func palette(loading ref: ArtRef) async -> Palette? {

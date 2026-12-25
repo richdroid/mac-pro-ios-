@@ -166,24 +166,19 @@ enum ListItem {
     static func art(_ w8: Bool) -> CGFloat { w8 ? S.art : WP.flat() ? 60 : WP.rowArt }
 }
 
-// A name in a list: one line at the list's size, a step smaller (WP's 25.333 px) when it is long, and only then two lines, so
-// rows keep one height and a name is never cut (12-23, #116: "Winter Mirrors" wrapped at 32 px and every such row stood a
-// line taller than the ones round it).
+// A name in a list: always the list's one size, on one line, and a long one on two (12-24: a long name was drawn a step smaller,
+// so "The Long Afternoons" and "Midnight Cartography" stood in another size of type than the names round them).
 struct RowName: View {
     let text: String
     let w8: Bool
     init(_ text: String, w8: Bool) { self.text = text; self.w8 = w8 }
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            Text(text).font(ListItem.title(w8)).lineLimit(1)
-            Text(text).font(small).lineLimit(1)
-            Text(text).font(small).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
-        }
+        // Never squeezed to one line and a sign where a second would hold it.
+        Text(text).font(ListItem.title(w8)).lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(.white)
         // What flies to the page's title when the row is tapped (LFMFlight.swift).
         .fliesName(text, size: w8 ? 22 : ListItem.titleSize)
     }
-    private var small: Font { w8 ? .zune(size: 19, .light) : .zune(size: WP.pt(25.333), .light) }
 }
 
 // A play in a list, the same everywhere one is listed: History's day and all plays, a friend's lately, the scrobble log and
@@ -252,7 +247,7 @@ private struct HighRow: ViewModifier {
 struct EntryRow: View {
     @Environment(\.w8Section) private var w8
     @Environment(\.stripInset) private var strip
-    private var inLine: Bool { strip > 0 && trailing != nil && trailing != "new" }
+    private var inLine: Bool { strip > 0 && !(trailing ?? "").isEmpty && trailing != "new" }
     let e: Entry
     var showRank = true
     var context = "row"
@@ -324,7 +319,8 @@ struct EntryRow: View {
                     }
                 }
                 .layoutPriority(1)
-                Spacer(minLength: 8)
+                // (12 pt of the row's own spacing stands at each side of it: 8 more made "Midnight Cartography" too long for its line.)
+                Spacer(minLength: 0)
                 // His plays, the number alone (the list says what it counts); sorted by a date, the date leads.
                 if !inLine { VStack(alignment: .trailing, spacing: S.pair / 2) {
                     Text(trailing ?? number(e.plays)).font(.zune(.title3, .light)).monospacedDigit().foregroundStyle(.white)
@@ -333,6 +329,9 @@ struct EntryRow: View {
                 .fixedSize()
                 .accessibilityLabel(trailing.map { counted ? $0 : "\($0), \(plays(e.plays))" } ?? plays(e.plays)) }
             }
+            // A list's first rows can stand beside the strip's clock and Back, where the count was hidden (a tag's first artist,
+            // folded, 12-24): there the row ends short of them, as a played row does.
+            .modifier(HighRow(on: strip > 0 && !music && showRank && e.rank <= 3))
             .padding(.vertical, S.row / 2)
         }
         .accessibilityElement(children: .combine)
@@ -551,8 +550,10 @@ struct FigureGrid: View {
         let need: CGFloat = max(84, (CGFloat(longest) * size * 0.46 + 4) * 0.72, CGFloat(label) * 7.4 + 4)
         // The columns chosen from the width offered, in the same layout pass: the grid measured its own width and laid
         // out one frame late, at 360 pt first whatever the room (run 39 review, fault 1).
+        // One size for all of them, the longest's: "5 h 45 min" was drawn smaller than the 13 and 16 beside it (folded, 12-24).
+        let widest = items.map { textWidth($0.0, size: size, weight: -0.4) }.max() ?? 0
         FigureLayout(need: need) {
-            ForEach(Array(items.enumerated()), id: \.offset) { i, f in Figure(value: f.0, label: f.1, size: size, labelSpill: 8).environment(\.entranceIndex, entrance + 1 + i) }
+            ForEach(Array(items.enumerated()), id: \.offset) { i, f in Figure(value: f.0, label: f.1, size: size, labelSpill: 8, widest: widest).environment(\.entranceIndex, entrance + 1 + i) }
         }
     }
     // The most columns that fit and leave no row short, else as many as fit.

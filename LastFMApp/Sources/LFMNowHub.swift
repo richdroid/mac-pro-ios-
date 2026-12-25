@@ -295,10 +295,10 @@ struct SongStats: View {
                 }
                 // His tide with the song, as its own page draws it: on the first page, where that page's other parts now are.
                 if under, let st = stats.trackStory, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil) }
-                if let t = stats.track, t.listeners.map({ $0 > 0 }) == true, let mine, mine > 0, let all = t.plays, all > 0 {
-                    // How much of the world's listening to it is his.
+                if let t = stats.track, t.listeners.map({ $0 > 0 }) == true, mine ?? 0 > 0, let all = t.plays, all > 0 {
+                    // What its listeners average, beside his own plays in the grid above (said again here until 12-24).
                     let per = Double(all) / Double(max(t.listeners ?? 1, 1))
-                    Text("Everyone who plays it averages \(String(format: "%.1f", per)) plays; you've played it \(mine == 1 ? "once" : number(mine) + " times").")
+                    Text("Everyone who plays it averages \(String(format: "%.1f", per)) plays.")
                         .font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).fixedSize(horizontal: false, vertical: true)
                 }
                 TagsBlock(tags: stats.track?.tags ?? [], reach: stats.tagReach)
