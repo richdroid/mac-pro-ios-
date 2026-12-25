@@ -58,6 +58,10 @@ struct RadioHead: View {
                         ViewThatFits(in: .horizontal) {
                             Text(line).lineLimit(1).fixedSize()
                             VStack(alignment: .leading, spacing: 1) {
+                                Text(n.artist).lineLimit(1).fixedSize()
+                                Text(name).lineLimit(1).fixedSize()
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
                                 Text(n.artist).lineLimit(2)
                                 Text(name).lineLimit(2)
                             }
