@@ -234,8 +234,27 @@ struct RadioFindPage: View {
     @EnvironmentObject var model: ChumbyModel
     @ObservedObject private var radio = RadioStore.shared
     @State private var text = ""
+    @FocusState private var fieldOn: Bool
+    // The field is the page's first row, as in the Mac's song picker: folded, the Duo keeps Back on the side and has no
+    // bar across the top for the system's search field to sit in (12-25 stills: no field at all there).
+    var field: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Station name", text: $text)
+                .focused($fieldOn).submitLabel(.search)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            if !text.isEmpty {
+                Button { text = ""; fieldOn = true } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 32, height: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityLabel("Clear")
+            }
+        }
+        .padding(.horizontal, 14).frame(minHeight: 44)
+        .glassEffect(.regular, in: Capsule())
+    }
     var body: some View {
         List {
+            Section { field }
+                .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
             Group {
                 if let t = radio.trouble { FailNote(text: t, dismiss: { withAnimation(.snappy) { radio.putAway() } }) }
                 if let t = radio.searchTrouble { FailNote(text: t) }
@@ -249,8 +268,9 @@ struct RadioFindPage: View {
             }
             .listRowBackground(GlassRow())
         }
-        .searchable(text: $text, prompt: "Station name")
-        .autocorrectionDisabled()
+        .scrollDismissesKeyboard(.immediately)
+        // Opened to type: the keyboard comes up with the page (not for the build's stills, which type by themselves).
+        .task { if ChumbyModel.pose != "radiofind" { try? await Task.sleep(nanoseconds: 450_000_000); fieldOn = true } }
         // Asked a moment after he stops typing, not on every letter.
         .task(id: text) {
             try? await Task.sleep(nanoseconds: 400_000_000)
