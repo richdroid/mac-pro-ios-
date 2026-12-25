@@ -82,7 +82,7 @@ struct FlipMosaic: View {
     let refs: [ArtRef]
     var shape: Shape = .even
     var px = 140
-    struct Cell: Equatable { var front: Int; var back: Int; var angle: Double = 0; var turned = false }
+    struct Cell: Equatable { var front: Int; var back: Int; var angle: Double = 0 }
     @State private var cells: [Cell] = []
     // The cells that turned last (HubTileService's three waiting ticks).
     @State private var resting: [Int] = []
@@ -161,11 +161,15 @@ struct FlipMosaic: View {
         if !refs.isEmpty {
             let c = i < cells.count ? cells[i] : Cell(front: i, back: i)
             ZStack {
-                picture(c.front).opacity(c.turned ? 0 : 1)
-                if c.angle != 0 {
-                    // Drawn turned over already, so it reads the right way up at 180.
-                    picture(c.back).rotation3DEffect(.degrees(180), axis: (x: 1, y: 0, z: 0)).opacity(c.turned ? 1 : 0)
+                picture(c.front).modifier(FlipSide(angle: c.angle, back: false))
+                // (The stack is always there: a side put in as the turn begins would have no angle to turn from.)
+                ZStack {
+                    if c.angle != 0 {
+                        // Drawn turned over already, so it reads the right way up at 180.
+                        picture(c.back).rotation3DEffect(.degrees(180), axis: (x: 1, y: 0, z: 0)).transition(.identity)
+                    }
                 }
+                .modifier(FlipSide(angle: c.angle, back: true))
             }
             .rotation3DEffect(.degrees(c.angle), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
         }
@@ -262,10 +266,7 @@ struct FlipMosaic: View {
         TileClock.shared.hold(tile, 0.9)
         cells[i].back = to
         withAnimation(TileFlip.move) { cells[i].angle = 180 }
-        try? await Task.sleep(nanoseconds: UInt64(TileFlip.edge * 1_000_000_000))
-        guard i < cells.count, cells[i].back == to else { return }
-        cells[i].turned = true
-        try? await Task.sleep(nanoseconds: 700_000_000)
+        try? await Task.sleep(nanoseconds: 820_000_000)
         guard i < cells.count, cells[i].back == to else { return }
         // At rest the turned cell is the new picture at 0 degrees: the same pixels, swapped without motion.
         var t = Transaction(); t.disablesAnimations = true

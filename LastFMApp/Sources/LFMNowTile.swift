@@ -49,7 +49,6 @@ struct NowLiveTile: View {
     @State private var next: Side?
     // A turn under way: how far the tile has turned about its middle (Windows Phone) or risen (Windows 8.1), and which side shows.
     @State private var angle: Double = 0
-    @State private var over = false
     @State private var risen = false
     @State private var turning = false
     @State private var box = FrameBox()
@@ -70,8 +69,8 @@ struct NowLiveTile: View {
                     if let next { side(next, g.size).id(next.id).offset(y: risen ? 0 : g.size.height) }
                 } else {
                     ZStack {
-                        side(front, g.size).id(front?.id).opacity(over ? 0 : 1)
-                        if let next { side(next, g.size).id(next.id).rotation3DEffect(.degrees(180), axis: (x: 1, y: 0, z: 0)).opacity(over ? 1 : 0) }
+                        side(front, g.size).id(front?.id).modifier(FlipSide(angle: angle, back: false))
+                        if let next { side(next, g.size).id(next.id).rotation3DEffect(.degrees(180), axis: (x: 1, y: 0, z: 0)).modifier(FlipSide(angle: angle, back: true)) }
                     }
                     .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
                 }
@@ -118,7 +117,7 @@ struct NowLiveTile: View {
     }
     private func set(_ s: Side?) {
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { up = s; next = nil; angle = 0; over = false; risen = false }
+        withTransaction(t) { up = s; next = nil; angle = 0; risen = false }
     }
     // Every tile's flip (TileFlip); open flat, WinJS's peek (2 s, one tile's height).
     private func turn(to s: Side) async {
@@ -134,9 +133,7 @@ struct NowLiveTile: View {
             try? await Task.sleep(nanoseconds: UInt64((W8.peek + 0.05) * 1_000_000_000))
         } else {
             withAnimation(TileFlip.move) { angle = 180 }
-            try? await Task.sleep(nanoseconds: UInt64(TileFlip.edge * 1_000_000_000))
-            withTransaction(t) { over = true }
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            try? await Task.sleep(nanoseconds: 820_000_000)
         }
         set(s)
         turning = false

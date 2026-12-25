@@ -666,7 +666,10 @@ struct WPPaging: ScrollTargetBehavior {
     func turn(_ id: String) -> TileTurn { if let t = turns[id] { return t }; let t = TileTurn(); turns[id] = t; return t }
     // The live tiles on this Start, each with where it is on screen (a tile listed small under the menu, or scrolled or panned
     // out of sight, never takes a tick from the ones he can see).
-    @ObservationIgnored private var live: [String: Place] = [:]
+    // Every one there is of a tile: Start is also made out of sight (at the launch, before a turn), and when that one came last and
+    // then went, the tile he saw was off the list with it and never turned again until Start was left (12-25, a minute's film:
+    // no live tile but one turned).
+    @ObservationIgnored private var live: [String: [Place]] = [:]
     private struct Place { weak var box: FrameBox?; var stamp: UUID }
     // Until when a tile is turned to its words or a cell of its mosaic is turning: the two never happen at once in one tile.
     @ObservationIgnored private var busy: [String: Date] = [:]
@@ -675,11 +678,15 @@ struct WPPaging: ScrollTargetBehavior {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var holders = 0
     @ObservationIgnored private var quietUntil = Date.distantPast
-    func join(_ id: String, _ box: FrameBox, _ stamp: UUID) { live[id] = Place(box: box, stamp: stamp) }
-    func leave(_ id: String, _ stamp: UUID) { if live[id]?.stamp == stamp { live[id] = nil } }
+    func join(_ id: String, _ box: FrameBox, _ stamp: UUID) { live[id, default: []].removeAll { $0.stamp == stamp || $0.box == nil }; live[id, default: []].append(Place(box: box, stamp: stamp)) }
+    func leave(_ id: String, _ stamp: UUID) {
+        live[id]?.removeAll { $0.stamp == stamp || $0.box == nil }
+        if live[id]?.isEmpty == true { live[id] = nil }
+    }
+    private func seen(_ id: String) -> Bool { live[id]?.contains { $0.box?.turnable == true } == true }
     #if canImport(UIKit)
     // The tiles on this Start and where each stands on the screen.
-    func places() -> [(id: String, rect: CGRect, box: FrameBox)] { live.compactMap { k, v in v.box.map { (k, $0.frame, $0) } } }
+    func places() -> [(id: String, rect: CGRect, box: FrameBox)] { live.compactMap { k, v in (v.last { $0.box?.turnable == true } ?? v.last)?.box.map { (k, $0.frame, $0) } } }
     #endif
     // Nothing on Start moves by itself: with Reduce Motion, in the build's stills, under a scroll or a pan, in the edit state,
     // while a page turns, or under the hold menu.
@@ -704,7 +711,7 @@ struct WPPaging: ScrollTargetBehavior {
                 if still { self.quietUntil = Date().addingTimeInterval(1.0) }
                 let w8 = W8.on
                 if !still, Date() >= self.quietUntil,
-                   let id = self.live.filter({ stalled[$0.key] == nil && !self.isBusy($0.key) && $0.value.box?.turnable == true }).keys.randomElement() {
+                   let id = self.live.keys.filter({ stalled[$0] == nil && !self.isBusy($0) && self.seen($0) }).randomElement() {
                     // Its words are up until it has turned back: 0.85 s there, 2.5 s of them, 0.85 s back; W8.1's peek 2 s each way.
                     self.hold(id, w8 ? W8.peek * 3 : 4.3)
                     self.turn(id).count += 1
@@ -738,6 +745,14 @@ enum UIAccessibilityReduceMotion {
 enum TileFlip {
     static let move = Animation.spring(response: 0.566, dampingFraction: 0.517)
     static let edge = 0.118, time = 0.75
+}
+// Which side of a turning tile is seen, from the angle it is drawn at in each frame, never from a clock beside it: a turn that
+// began a frame or two late showed the new side upside down until it had passed edge-on (12-25, a film of the now playing tile).
+struct FlipSide: ViewModifier, Animatable {
+    var angle: Double
+    let back: Bool
+    var animatableData: Double { get { angle } set { angle = newValue } }
+    func body(content: Content) -> some View { content.opacity((cos(angle * .pi / 180) < 0) == back ? 1 : 0) }
 }
 // Each tile's name as wide as it is drawn, measured once.
 @MainActor enum TileNames {
@@ -806,12 +821,12 @@ struct LiveTile<Front: View, Back: View>: View {
             case .flip:
                 ZStack {
                     side(front: true, g)
-                        .opacity(face % 2 == 0 ? 1 : 0)
+                        .modifier(FlipSide(angle: angle, back: false))
                     // The back's words over the front's own picture, darkened (WP8's flip tile and its back background image),
                     // never words alone on a colour (Richard, 12-08: "the text only tiles look stupid").
                     side(front: false, g)
                         .rotation3DEffect(.degrees(180), axis: (x: 1, y: 0, z: 0))
-                        .opacity(face % 2 == 1 ? 1 : 0)
+                        .modifier(FlipSide(angle: angle, back: true))
                 }
                 .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
             case .peek:
@@ -989,8 +1004,9 @@ struct LiveTile<Front: View, Back: View>: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + TileFlip.edge) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { face += 1 }
-                turned?(face % 2)
             }
+            // Heard once the other side is surely out of sight.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { turned?(face % 2) }
             // The back shown 2.5 s, then the front again (HubTile waits for the next tick; here never long on the words).
             if face % 2 == 0 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + TileFlip.time + 2.5) { if face % 2 == 1 { turn() } }
