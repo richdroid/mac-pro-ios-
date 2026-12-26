@@ -355,6 +355,68 @@ landfilms() {
   PORT=9001 shot land-idle-note$x $d 11 -tab 6 -pose consoleboard
   PORT=9001
 }
+# The stability set ("stab"): only the films its fixes are judged by, about a quarter of an hour a posture.
+# Judged by:
+#   otasent, otaready     stills: the line under an app's name whole, no word cut
+#   tab0, scrolled, scrollfilm   Status at rest and scrolling, taken as macpro.yml takes them, to lay over the main build's
+#   transitions(-live)    the swipe log: no reading lands between "move began" and "move ended"
+#   control-pages         Connections, Fans & heat and Storage pushed, Back, pushed again (their readings kept), Back
+#   control-edge          a page drawn off slowly from the left edge to half way and let go, then taken back
+#   coast-end, coast-top  Status flung, a row touched where it rests while the page still coasts or springs back
+#   card-drag, card-fling the stand-in's link drops at 12 s and is back at 46 s (9101) or 52 s (9103) while Status is
+#                         scrolled: the card at the top never arrives or leaves while the page moves
+# The swipe log and the frame meter's log of the film just made, copied out beside it.
+stablogs() {
+  local c; c=$(caches) || return 0
+  [ -f "$c/swipe-log.txt" ] && mv "$c/swipe-log.txt" dist/macpro-$1-swipe.log
+  [ -f "$c/frame-log.txt" ] && mv "$c/frame-log.txt" dist/macpro-$1-frames.log
+  true
+}
+# coastend X: Status flung to its end, where the macOS row's place at rest is read (-findBack YES); drawn back a little,
+# flung to the end again and the row touched twice where it will rest, while the page coasts and springs back.
+coastend() {
+  local IFS=$' \t\n' p k
+  for k in 1 2 3 4 5; do $D "$DEVICE" drag $1 0.8 $1 0.25 0.12; sleep 1.2; done
+  sleep 1.5; p=$(spot macosrow)
+  [ -n "$p" ] || { echo "no spot macosrow"; return 1; }
+  echo "macosrow rests at $p"
+  $D "$DEVICE" drag $1 0.45 $1 0.7 0.5; sleep 1
+  $D "$DEVICE" drag $1 0.8 $1 0.4 0.12
+  $D "$DEVICE" touch $p 0.08; $D "$DEVICE" touch $p 0.08
+}
+# coasttop X TX TY: Status at its top pulled down and let go, a tile (at TX TY at rest) touched twice as it springs back.
+coasttop() {
+  local IFS=$' \t\n'
+  $D "$DEVICE" drag $1 0.4 $1 0.7 0.15
+  $D "$DEVICE" touch $2 $3 0.08; $D "$DEVICE" touch $2 $3 0.08
+}
+stabfilms() {
+  local d=$1 x=$2 fx=$3 sx=$4 sy=$5 tx=$6 ty=$7 k t
+  date; echo "stab films $x"
+  shot tab0$x $d 7 -tab 0
+  shot scrolled$x $d 9 -tab 0 -pose scrolled
+  PRE=0 film scrollfilm$x $d 30 "" -tab 0 -pose scrollfilm
+  shot otasent$x $d 9 -tab 1 -pose otasent
+  shot otaready$x $d 9 -tab 1 -pose otaready
+  PRE=24 film transitions$x $d 2 "" -tab 0 -pose transitions -swipeLog YES; stablogs transitions$x
+  PORT=9021 PRE=24 film transitions-live$x $d 2 "" -tab 0 -pose transitions -swipeLog YES -fullEvery 1; stablogs transitions-live$x
+  PORT=9021 PRE=10 GAP=3 film control-pages$x $d 3 "!seek 0.3 upkeep.Connections;!tapback;!seek 0.3 upkeep.Connections;!tapback;!seek 0.3 'upkeep.Fans & heat';!tapback;!seek 0.3 'upkeep.Fans & heat';!tapback;!seek 0.3 upkeep.Storage;!tapback;!seek 0.3 upkeep.Storage;!tapback" -tab 5 -findBack YES -swipeLog YES -fullEvery 1; stablogs control-pages$x
+  PORT=9021 PRE=10 GAP=3 film control-edge$x $d 3 "!seek 0.3 upkeep.Connections;drag 0.01 0.5 0.5 0.5 3.5;!seek 0.3 'upkeep.Fans & heat';drag 0.01 0.5 0.5 0.5 3.5;drag 0.01 0.5 0.9 0.5 2.5" -tab 5 -findBack YES -swipeLog YES -fullEvery 1; stablogs control-edge$x
+  PORT=9001 PRE=12 GAP=2.5 film sound$x $d 3 "tap sound.mute;tap sound.mute;drag $sx $sy $(python3 -c "print(round($sx-0.15,3))") $sy 1.2;tap sound.output.hk" -tab 5 -pose sound -swipeLog YES; stablogs sound$x
+  PORT=9001
+  PRE=10 GAP=3 film back-everything$x $d 4 "!tapback" -tab 5 -openLink macproapp://health -findBack YES -swipeLog YES; stablogs back-everything$x
+  PRE=10 GAP=3 film back-macos$x $d 4 "!tapback" -tab 0 -pose macosrow -openLink macproapp://macos -findBack YES -swipeLog YES; stablogs back-macos$x
+  PRE=9 GAP=3 film back-history$x $d 4 "!seek 0.4 procs.all;!tapback" -tab 0 -openHistory cpu -findBack YES -swipeLog YES; stablogs back-history$x
+  PORT=9021 PRE=10 GAP=3 film coast-end$x $d 3 "!coastend $fx;!tapback" -tab 0 -findBack YES -swipeLog YES -fullEvery 1; stablogs coast-end$x
+  PORT=9021 PRE=10 GAP=3 film coast-top$x $d 3 "!coasttop $fx $tx $ty;!tapback;!coasttop $fx $tx $ty;!tapback" -tab 0 -findBack YES -swipeLog YES -fullEvery 1; stablogs coast-top$x
+  # Slow drags, the finger down three seconds at a time, from 13 s to about 40 s, a rest, then again as the link returns.
+  t=""; for k in 1 2 3; do t="$t;drag $fx 0.8 $fx 0.4 3;drag $fx 0.45 $fx 0.75 3"; done
+  PORT=9101 PRE=13 GAP=0.6 film card-drag$x $d 8 "${t#;};!sleep 4;drag $fx 0.8 $fx 0.4 3;drag $fx 0.45 $fx 0.75 3;drag $fx 0.8 $fx 0.4 3;drag $fx 0.45 $fx 0.75 3" -tab 0 -swipeLog YES; stablogs card-drag$x
+  # Flings, the page coasting between them, over the same two stretches.
+  t=""; for k in 1 2 3; do t="$t;drag $fx 0.8 $fx 0.3 0.12;drag $fx 0.8 $fx 0.3 0.12;drag $fx 0.3 $fx 0.8 0.12;drag $fx 0.3 $fx 0.8 0.12"; done
+  PORT=9103 PRE=13 GAP=1.2 film card-fling$x $d 8 "${t#;};!sleep 5${t%;drag*;drag*;drag*;drag*}" -tab 0 -swipeLog YES; stablogs card-fling$x
+  PORT=9001
+}
 # After a rotation: one launch, unfilmed, before the posture's first shot (round 2's first open flat launch was not
 # running when its shot was taken: tab0-open showed the Home Screen).
 warm() { xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null; sleep 15; xcrun simctl terminate "$DEVICE" $MAC || echo "warm launch was not running" | tee -a dist/sim-notes.log; sleep 2; }
@@ -368,21 +430,24 @@ sleep 5; kill -INT $QREC; wait $QREC; xcrun simctl terminate "$DEVICE" $MAC || t
 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 5 > /dev/null; sleep 25; xcrun simctl terminate "$DEVICE" $MAC || true
 case $POSTURE in
 folded)
+  if [ $SET = stab ]; then stabfilms 1 "" 0.45 0.479 0.59 0.23 0.81; else
   [ $SET = link ] && linkfilms 1 "" ||
   { landfilms 1 ""; [ $SET = land ]; } ||
-  posture 1 "" 0.479 0.59 "Lease renewal.pdf" 0.25 0.55 0.33 0.66 0.07 0.2 0.25 ;;
+  posture 1 "" 0.479 0.59 "Lease renewal.pdf" 0.25 0.55 0.33 0.66 0.07 0.2 0.25; fi ;;
 portrait)
   dh_ready open || true; sleep 5
   $D "$DEVICE" rotate 1 || true; sleep 5; warm
+  if [ $SET = stab ]; then stabfilms 3 -portrait 0.5 0.40 0.567 0.25 0.66; else
   [ $SET = land ] || linkfilms 3 -portrait
   [ $SET = link ] || landfilms 3 -portrait
   [ $SET = link ] || [ $SET = land ] ||
-  posture 3 -portrait 0.40 0.567 setlist.txt 0.30 0.42 0.23 0.594 0.05 0.2 0.2 ;;
+  posture 3 -portrait 0.40 0.567 setlist.txt 0.30 0.42 0.23 0.594 0.05 0.2 0.2; fi ;;
 open)
   dh_ready open || true; sleep 5; warm
+  if [ $SET = stab ]; then stabfilms 3 -open 0.7 0.688 0.359 0.62 0.23; else
   [ $SET = link ] && linkfilms 3 -open ||
   { landfilms 3 -open; [ $SET = land ]; } ||
-  posture 3 -open 0.688 0.359 "Lease renewal.pdf" 0.15 0.60 0.16 0.84 0.071 0.6 0.25 ;;
+  posture 3 -open 0.688 0.359 "Lease renewal.pdf" 0.15 0.60 0.16 0.84 0.071 0.6 0.25; fi ;;
 esac
 [ "$MP_SET" = installs ] && { date; exit 0; }
 # Round 5: a posture change with a row open, both displays filmed: open flat with Receipts open in Files (then

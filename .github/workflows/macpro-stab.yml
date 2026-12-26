@@ -1,0 +1,116 @@
+name: Mac Pro stability films (macpro-stab-ci)
+# Temporary, branch-only: the films the stability fixes are judged by (ci/mp-films.sh POSTURE stab), the app built once,
+# then one job per posture side by side. About a quarter of an hour a posture. Published to the macpro-stab prerelease.
+on:
+  push:
+    branches: [macpro-stab-ci]
+permissions:
+  contents: write
+concurrency:
+  group: macpro-stab
+  cancel-in-progress: true
+jobs:
+  build:
+    if: ${{ !contains(github.event.head_commit.message, '[hold]') }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Draw the launch art
+        run: swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+          ditto -c -k --keepParent build-sim/Build/Products/Debug-iphonesimulator/MacPro.app MacPro-sim.zip
+      - name: Build errors as annotations
+        if: failure()
+        run: |
+          grep -E "error:|fatal error|xcodegen|Error:" dist/build.log 2>/dev/null | sort -u | head -25 | sed 's/^/::error::/' || true
+          tail -15 dist/build.log 2>/dev/null | sed 's/^/::warning::/' || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macpro-sim
+          path: MacPro-sim.zip
+          retention-days: 2
+      # Every run's status begun here, so an old run's can never stand for this one's.
+      - name: Publish the build
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_SHA ${{ job.status }} build" > status-build.txt
+          for p in folded portrait open; do echo "$GITHUB_SHA pending $p" > status-$p.txt; done
+          echo "$GITHUB_SHA pending build ${{ job.status }}" > status.txt
+          cp dist/build.log build.log 2>/dev/null || echo "no build log" > build.log
+          gh release view macpro-stab >/dev/null 2>&1 || gh release create macpro-stab --prerelease --title "Mac Pro stability films" --notes "Temporary films for the macpro-stab-ci branch."
+          for f in status-build.txt status-folded.txt status-portrait.txt status-open.txt status.txt build.log; do
+            for i in 1 2 3; do gh release upload macpro-stab "$f" --clobber && break; sleep 15; done
+          done
+  films:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        posture: [portrait, folded, open]
+    name: films (${{ matrix.posture }})
+    runs-on: xcode-27
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macpro-sim
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 38
+        run: |
+          mkdir -p sim-app dist
+          ditto -x -k MacPro-sim.zip sim-app
+          APP=sim-app/MacPro.app bash ci/mp-films.sh ${{ matrix.posture }} stab
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POSTURE: ${{ matrix.posture }}
+        run: |
+          (cd dist && zip -qr ../shots-$POSTURE.zip . -i '*.png' || zip -q ../shots-$POSTURE.zip /dev/null)
+          (cd dist && zip -qr0 ../films-$POSTURE.zip . -i '*.mp4' || zip -q ../films-$POSTURE.zip /dev/null)
+          cp dist/PROBLEMS.txt dist/PROBLEMS.log 2>/dev/null
+          (cd dist && zip -qr ../logs-$POSTURE.zip . -i '*.log' || zip -q ../logs-$POSTURE.zip /dev/null)
+          # Any touch that failed fails the posture, with what was on screen instead under each one.
+          state=${{ job.status }}; [ -s dist/PROBLEMS.txt ] && state=failure
+          n=$(ls dist/*.png 2>/dev/null | wc -l | tr -d ' '); [ "$n" -lt 4 ] && state=failure
+          { echo "$GITHUB_SHA $state $POSTURE ($n shots, $(ls dist/*.mp4 2>/dev/null | wc -l | tr -d ' ') films)"; cat dist/PROBLEMS.txt 2>/dev/null; } > status-$POSTURE.txt
+          for f in shots-$POSTURE.zip films-$POSTURE.zip logs-$POSTURE.zip status-$POSTURE.txt; do
+            for i in 1 2 3; do gh release upload macpro-stab "$f" --clobber && break; sleep 15; done
+          done
+  status:
+    needs: [build, films]
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: One status for the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set +e
+          for p in build folded portrait open; do gh release download macpro-stab -p status-$p.txt --clobber; done
+          state=success
+          for p in build folded portrait open; do grep -q "^$GITHUB_SHA success" status-$p.txt || state=failure; done
+          { echo "$GITHUB_SHA $state done"; cat status-build.txt status-folded.txt status-portrait.txt status-open.txt; } > status.txt
+          for i in 1 2 3; do gh release upload macpro-stab status.txt --clobber && break; sleep 15; done
