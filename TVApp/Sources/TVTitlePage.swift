@@ -47,6 +47,9 @@ struct TitleRoute: Hashable { let id: UUID }
     var showsAllStreams = false
     // The token this page last sent, so its start's failure is this page's to answer.
     @ObservationIgnored var sentToken: String? { didSet { if sentToken != nil { picked = true } } }
+    // Counted up when a start is called off: the token above is not watched, and the card's chip must be drawn again in
+    // the step it is let go.
+    var letGo = 0
     @ObservationIgnored var sentAt = Date.distantPast
     // When the TV said this page's last start plays (the chip's "Loading…" holds from then until the TV names it).
     @ObservationIgnored var playedAt: Date?
@@ -349,7 +352,16 @@ struct TitlePage: View {
             guard now == nil, let w = was, !w.played, !w.failed, let tok = st.sentToken, w.token == tok, w.title == st.cardItem.title,
                   model.landedToken != tok else { return }
             st.sentToken = nil
-            carry.dropBack()
+            // The card is in its place by now (it came back as the throw landed) and stays there: it was put at the lip and
+            // dropped from it, a cut of a whole card's height in one frame (stab films: calloff folded 33.685-33.773 s,
+            // flat 34.795-34.808 s). Still gone, it comes back where it rests, the way it does after any throw.
+            carry.calledOff()
+            // What the chip says now, said in this step: its words are read from the token, which nothing watches, so
+            // "Loading…" stood until the next reading redrew the page, 0.6 to 0.9 s on (the same films). If the TV had
+            // already been told to play it, the stop is still on its way and the film may come up: "Stopping…" until it
+            // is known, and "Playing on the TV" if the TV's reading then names it.
+            if CallOff.mayHaveStarted(phase: w.phase) { st.failWord = CallOff.word; st.failedAt = Date() }
+            st.letGo += 1
         }
         .onChange(of: st.chosen) { _, _ in readyTick() }
         .onChange(of: model.starting?.failed) { _, f in
@@ -528,6 +540,7 @@ struct TitlePage: View {
     // changed as it fades in: its words, a clock and the light's lap were made in the flight's first turns, behind the thrown
     // card, where nobody sees them (r37's stall stacks: 30 to 187 ms at the take-off in every posture, worst sideways).
     @ViewBuilder func chip(_ away: Bool) -> some View {
+        let _ = st.letGo
         let onTV = away ? wore.onTV : playsHere
         // Held from the throw until the TV shows it or it fails: not dropped back to the stream's chip in the moment between
         // the player answering and the TV's own word (gate on b97a5e7).
@@ -620,7 +633,7 @@ struct TitlePage: View {
                  later: starting && !onTV ? s.map { ($0.phaseAt, 8, "Still loading…") } : failedNow && !failing ? (failedSince, 1.5, card?.word ?? "") : nil,
                  live: (starting && !onTV) || failedNow,
                  follows: starting && !onTV ? token.map { ("lip \($0) \(st.cardItem.title)", st.sentAt) } : nil) { w in
-            StartChip(word: w.isEmpty ? nil : w, icon: onTV ? "play.tv.fill" : starting ? "tv" : w == failWord ? "exclamationmark.circle" : card?.icon, lit: lit,
+            StartChip(word: w.isEmpty ? nil : w, icon: onTV ? "play.tv.fill" : starting ? "tv" : w == CallOff.word ? "stop.circle" : w == failWord ? "exclamationmark.circle" : card?.icon, lit: lit,
                       still: Date().timeIntervalSince(carry.backAt) < 0.1)
                 .accessibilityElement(children: .ignore).accessibilityLabel(w).accessibilityHidden(w.isEmpty)
         }

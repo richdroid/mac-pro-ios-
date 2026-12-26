@@ -307,5 +307,13 @@ do {
     check(LostWords.words(.unknown, mint: true) == "That may not have reached Mint" && LostWords.words(.unknown, mint: false) == "That may not have reached the TV", "unknown is said as unknown")
     check(![true, false].contains { LostWords.words(.unknown, mint: $0).contains("didn’t") }, "never \"didn’t\" over something that may have got there")
 }
+// A start called off: the card is not moved to be moved back, and the chip does not go early.
+do {
+    check(CallOff.card(resting: true, gone: false) == .stays && CallOff.card(resting: false, gone: false) == .stays, "called off with the card resting or still in the hand: it stays where it is")
+    check(CallOff.card(resting: false, gone: true) == .comesBack && CallOff.card(resting: true, gone: true) == .stays, "only a card that is gone comes back")
+    check(![nil, "", "sent", "resolving", "opening"].contains { CallOff.mayHaveStarted(phase: $0) }, "before the player the TV has not started")
+    check(["player", "playing", "passed"].allSatisfy { CallOff.mayHaveStarted(phase: $0) }, "from the player on it may have, and the chip says so")
+    check(CallOff.word != "Flick up to play" && !CallOff.word.isEmpty, "then the chip does not say nothing has left")
+}
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

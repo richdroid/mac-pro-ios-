@@ -583,6 +583,13 @@ import CoreHaptics
         if over { over = false; Hand.shared.committed = false }
         HandLog.note("dropped: no longer in the hand")
     }
+    // A start called off (the lip pulled down, Stop held): the card stays where it is. In its place it does not move; in
+    // the air its flight ends as any does and it comes back in its place; gone and nothing bringing it back, it comes back
+    // there now. Never put somewhere else first.
+    func calledOff() {
+        HandLog.note("called off: the card \(CallOff.card(resting: phase == .rest, gone: phase == .gone) == .comesBack ? "comes back in its place" : "stays where it is")")
+        if CallOff.card(resting: phase == .rest, gone: phase == .gone) == .comesBack { reappear(after: 0) }
+    }
     // A throw the TV refused: the card drops back out of the lip to its place.
     func dropBack() {
         var t = Transaction(); t.disablesAnimations = true

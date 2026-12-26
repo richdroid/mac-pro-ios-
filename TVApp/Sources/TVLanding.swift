@@ -168,3 +168,16 @@ enum LostWords {
         }
     }
 }
+
+// A start called off by him (the lip pulled down, Stop held). The card is not moved to be moved back: where it rests it
+// stays, and only one that is gone, with nothing bringing it back, comes back in its place. What the chip says is said in
+// the step it is called off. Once the TV has been told to play it, the stop is behind that and the film may still come
+// up, so the chip says the stop is going rather than "Flick up to play" as if nothing had left; the TV's reading has the
+// last word either way.
+enum CallOff {
+    enum Card: Equatable { case stays, comesBack }
+    static func card(resting: Bool, gone: Bool) -> Card { !resting && gone ? .comesBack : .stays }
+    static let word = "Stopping…"
+    // `phase`: the start's step as the Mac names it. From the player on the TV has it.
+    static func mayHaveStarted(phase: String?) -> Bool { phase == "player" || phase == "playing" || phase == "passed" }
+}
