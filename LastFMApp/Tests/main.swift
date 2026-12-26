@@ -1454,6 +1454,26 @@ do {
     check(!StaleRule.showsAsOf(waited: 7.9, answered: false) && StaleRule.showsAsOf(waited: 8, answered: false) && !StaleRule.showsAsOf(waited: 30, answered: true), "stale: as of, from eight seconds, gone with an answer")
 }
 
+// ---- A tile while its picture is on its way (TileStandRule) ----
+do {
+    typealias R = TileStandRule
+    check(R.ground(pictured: true, cover: true, address: true) == .picture && R.ground(pictured: true, cover: false, address: false) == .picture, "tile stand: the picture it has")
+    check(R.ground(pictured: false, cover: true, address: true) == .cover, "tile stand: no picture yet, the record's cover when that is in hand")
+    check(R.ground(pictured: false, cover: false, address: true) == .sign, "tile stand: a picture on its way, the tile's colour and its sign")
+    check(R.ground(pictured: false, cover: false, address: false) == .name, "tile stand: no address for a picture, the record's name on its colour")
+    check(!R.band(.sign, named: true, reads: false), "tile stand: no band on the tile's own colour")
+    check(R.band(.picture, named: true, reads: false) && !R.band(.picture, named: true, reads: true), "tile stand: a band under the name only where the picture is too light")
+    check(!R.band(.picture, named: false, reads: false) && !R.band(.cover, named: false, reads: false), "tile stand: never a band without its name")
+    check(R.band(.cover, named: true, reads: false) && R.band(.name, named: true, reads: false), "tile stand: the band on the cover and on the name's colour as on a picture")
+    check(R.peeks(header: true, picture: true, backdrop: false) && R.peeks(header: true, picture: false, backdrop: true), "tile stand: words behind a picture are peeked to")
+    check(!R.peeks(header: false, picture: true, backdrop: true) && !R.peeks(header: true, picture: false, backdrop: false), "tile stand: no words, or no picture, no peek")
+    check(R.named(peeks: false, up: false, leaving: true) && R.named(peeks: false, up: true, leaving: true), "tile stand: a tile with no words keeps its name through its turn")
+    check(!R.named(peeks: true, up: true, leaving: false) && !R.named(peeks: true, up: false, leaving: true) && R.named(peeks: true, up: false, leaving: false), "tile stand: the name is down only while the words are up or leaving")
+    check(R.picture("https://example.com/i/u/300x300/\(R.star).png") == nil && R.picture("") == nil && R.picture(nil) == nil, "tile stand: the star stand-in and an empty address are no picture")
+    check(R.picture("https://example.com/i/u/300x300/abc.png") == "https://example.com/i/u/300x300/abc.png", "tile stand: a real address is kept")
+}
+// ---- end of TileStandRule ----
+
 // What is on never waits on one bad line: the first try hangs, the second is asked beside it and wins.
 func hedgeCases() async {
     func took(_ t: Date) -> Double { Date().timeIntervalSince(t) }
@@ -1485,6 +1505,26 @@ func hedgeCases() async {
     check(won?.value == 2 && late.n == 0, "hedge: the first try, answering after the second has won, is never used", "\(late.n)")
 }
 final class Counter: @unchecked Sendable { private let l = NSLock(); private var v = 0; func add() { l.lock(); v += 1; l.unlock() }; var n: Int { l.lock(); defer { l.unlock() }; return v } }
+// The hero's picture is the shown song's.
+do {
+    let before = HeroRule.Held(song: "a|one", photo: true)
+    check(HeroRule.picture(song: "b|two", held: before, photoReady: false) == HeroRule.Held(song: "b|two", photo: false), "hero: a new song by another artist never keeps the picture before it")
+    check(HeroRule.picture(song: "b|two", held: HeroRule.Held(song: "b|two", photo: false), photoReady: true).photo == false, "hero: a photo arriving while the song stands waits for the next song")
+    check(HeroRule.picture(song: "b|two", held: HeroRule.Held(song: "b|two", photo: false), photoReady: true, age: 0.4).photo, "hero: a photo read back within the song's first second is taken")
+    check(HeroRule.picture(song: "b|two", held: HeroRule.Held(song: "b|two", photo: true), photoReady: false, age: 0.4).photo, "hero: a photo once shown stays for its song")
+    check(HeroRule.picture(song: "c|three", held: HeroRule.Held(song: "b|two", photo: false), photoReady: true).photo, "hero: the next song has the photo that is ready")
+    check(HeroRule.picture(song: "a|one", held: nil, photoReady: true).photo, "hero: the first opening has the photo that is ready")
+    let white = [UInt8](repeating: 255, count: 64), black = [UInt8](repeating: 4, count: 64)
+    let dw = HeroRule.dim(white, x: 0.2...0.8, y: 0...0.3)
+    check(dw > 0.5 && dw < 0.58, "hero: a white photo is darkened by a little over half under the title", "\(dw)")
+    check(HeroRule.dim(black, x: 0.2...0.8, y: 0...0.3) == 0, "hero: a dark photo is not darkened at all")
+    var half = black; half[2] = 255
+    check(HeroRule.dim(half, x: 0.2...0.8, y: 0...0.3) > 0.5 && HeroRule.dim(half, x: 0.5...0.8, y: 0.5...0.9) == 0, "hero: only the stretch under the title counts")
+    check(HeroRule.dim(nil, x: 0...1, y: 0...1) > 0.5, "hero: a photo not yet measured is taken for a light one")
+    let lit = pow(1 - dw, 2.2)
+    check(1.05 / (lit + 0.05) >= 4.4, "hero: white on the darkened white reads at 4.5:1", "\(1.05 / (lit + 0.05))")
+    check(HeroRule.band(tile: 148, u: 0.87) == 148 && HeroRule.band(tile: 90, u: 0.8) > 131, "hero: the band is a tile high, and never short of its words")
+}
 do {
     // (Run beside the main thread, which waits: a wait at the top level would make every Task above the main thread's own.)
     let over = DispatchSemaphore(value: 0)

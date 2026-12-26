@@ -294,6 +294,9 @@ jobs:
             shot home-now-medium$x $d 9 -hub home -nowSize medium
             shot home-now-large$x $d 9 -hub home -nowSize large
             shot home-now-small$x $d 9 -hub home -nowSize small
+            # Start while its pictures are on their way (four seconds late) and when none ever comes: no tile black or nameless.
+            shot home-art-slow$x $d 6 -hub home -mockSlowArt YES
+            shot home-art-none$x $d 9 -hub home -mockNoArt YES
             shot now-song$x $d 13 -hub nowPlaying -panel 1
             shot now-artist$x $d 14 -hub nowPlaying -panel 2
             shot now-album$x $d 13 -hub nowPlaying -panel 3

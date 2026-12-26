@@ -157,7 +157,7 @@ struct NowLiveTile: View {
         case .face(let f):
             if small {
                 ZStack(alignment: .topTrailing) {
-                    if f.pictured { TileCover(ref: f.art, px: 300) } else {
+                    if f.pictured { cover(f, px: 300, sign: 24, lift: 0) } else {
                         f.ground
                         Image(systemName: "headphones").font(.system(size: 24, weight: .light)).foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -166,7 +166,9 @@ struct NowLiveTile: View {
             } else if !f.pictured { words(f, z) }
             else if size == .medium {
                 ZStack(alignment: .topTrailing) {
-                    TileCover(ref: f.art, px: 600)
+                    // Its cover on its way: the song, the artist and the tile's name stand there, and the cover fades in over them.
+                    words(f, z)
+                    cover(f, px: 600, sign: nil)
                     if f.playing { mark(max(24, z.height * 0.176)).padding(z.height * 0.045) }
                 }
             }
@@ -174,12 +176,19 @@ struct NowLiveTile: View {
             else { wide(f, z) }
         }
     }
+    // The cover in its place. On its way (a slow line), the words' own ground and Windows Phone's headphones stand there, as on the
+    // tile with nothing played, never the stand-in's colours or an empty square; the cover fades in over them (TileCover,
+    // TileStandRule). `sign` nil: nothing of its own under it (the medium tile's words are).
+    private func cover(_ f: NowFace, px: Int, sign: CGFloat? = 38, lift: CGFloat = 14) -> some View {
+        TileCover(ref: f.art, px: px).environment(\.tileFoot, TileFoot(width: 0, height: 0))
+            .environment(\.tileSign, TileSign(icon: sign == nil ? nil : "headphones", colour: sign == nil ? .clear : f.ground, point: sign ?? 0, lift: lift))
+    }
     // The cover whole at the left, touching the tile's edges; the song and its artist beside it, the name on the line every tile's
     // name stands on.
     private func wide(_ f: NowFace, _ z: CGSize) -> some View {
         let h = z.height, u = h / 150
         return HStack(spacing: 0) {
-            TileCover(ref: f.art, px: 600).frame(width: h, height: h)
+            cover(f, px: 600).frame(width: h, height: h)
             ZStack(alignment: .topLeading) {
                 f.ground
                 Group {
@@ -214,7 +223,7 @@ struct NowLiveTile: View {
     private func large(_ f: NowFace, _ z: CGSize) -> some View {
         let u = z.width / 310, band = w8 ? 50 * u : max(56, 50 * u), side = w8 ? 20 * u : 12
         return VStack(spacing: 0) {
-            ArtView(f.art, px: 1000, corner: 0).frame(width: z.width, height: z.width).frame(width: z.width, height: max(1, z.height - band), alignment: .top).clipped()
+            cover(f, px: 1000).frame(width: z.width, height: z.width).frame(width: z.width, height: max(1, z.height - band), alignment: .top).clipped()
             HStack(spacing: S.gap) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(f.title).font(w8 ? .w8UI(14.67 * u) : .zune(size: 18)).lineLimit(1)

@@ -224,3 +224,65 @@ enum StaleRule {
 enum TurnQuiet {
     static func speaks(for turn: Int, now: Int) -> Bool { turn == now }
 }
+
+// A tile's face while its picture is on its way, and when none ever comes: never black, never empty, never without its name. In
+// order: the picture it has (the one before stays until the next is here); else the record's cover, when that is in hand; else
+// the tile's own colour with its sign, as a tile with no picture stands. A record with no address for a picture has its name on
+// its own colour, as before. The picture fades in (250 ms, linear) over whichever of these stood there.
+enum TileStandRule {
+    enum Ground: Equatable { case picture, cover, sign, name }
+    static func ground(pictured: Bool, cover: Bool, address: Bool) -> Ground {
+        pictured ? .picture : cover ? .cover : address ? .sign : .name
+    }
+    // The band a tile's name stands on where its picture is too light for white words: only on something that needs one (the
+    // tile's own colour carries white as it is), and only with the name. A band whose name is down says nothing.
+    static func band(_ ground: Ground, named: Bool, reads: Bool) -> Bool { named && ground != .sign && !reads }
+    // Whether a Windows 8.1 tile has words to peek to: a header, behind a picture.
+    static func peeks(header: Bool, picture: Bool, backdrop: Bool) -> Bool { header && (picture || backdrop) }
+    // Its name is down only while those words are up or leaving. A tile with no words to show keeps its name through its turn
+    // (it lost it for some six seconds of every turn, its picture standing there unnamed).
+    static func named(peeks: Bool, up: Bool, leaving: Bool) -> Bool { !(peeks && (up || leaving)) }
+    // Last.fm's stand-in picture (a white star on pale grey, sent for a song with no cover) is no picture; nor is an empty address.
+    static let star = "2a96cbd8b46e442fc41c2b86b821562f"
+    static func picture(_ url: String?) -> String? {
+        guard let u = url, !u.isEmpty, !u.contains(star) else { return nil }
+        return u
+    }
+}
+
+// Open flat, the first section of Start: the song that is on or was last, as Windows 8.1's picture-over-words tile
+// (ImageAndText: the picture above, the words on a solid band below). The picture is always the shown song's own: its artist's
+// photo when that is ready as the song comes up, else its cover. It is chosen once a song, so a photo that arrives while the
+// song stands there waits for the next song or the next opening, and the panel never changes under the eye. (A photo kept
+// on the phone takes a moment to be read back: one that is ready within the song's first second is still taken.)
+enum HeroRule {
+    struct Held: Equatable { let song: String; let photo: Bool }
+    static let settles = 1.0
+    // `age`: how long the held song has stood, in seconds.
+    static func picture(song: String, held: Held?, photoReady: Bool, age: Double = .infinity) -> Held {
+        if let held, held.song == song { return !held.photo && photoReady && age < settles ? Held(song: song, photo: true) : held }
+        return Held(song: song, photo: photoReady)
+    }
+    // How much even black the photo needs under the white title (4.5:1): none when the stretch the title stands on is dark
+    // enough already. `grid`: the picture's light, place by place (TileToneRule); not known yet: as for a white picture.
+    static func dim(_ grid: [UInt8]?, x: ClosedRange<Double>, y: ClosedRange<Double>) -> Double {
+        let most = 1.05 / 4.5 - 0.05
+        var light = 1.0
+        if let grid, grid.count == TileToneRule.side * TileToneRule.side {
+            let n = TileToneRule.side
+            func cells(_ r: ClosedRange<Double>) -> ClosedRange<Int> {
+                let a = min(n - 1, max(0, Int(r.lowerBound * Double(n)))), b = min(n - 1, max(0, Int((r.upperBound * Double(n)).rounded(.up)) - 1))
+                return a...max(a, b)
+            }
+            var seen: [UInt8] = []
+            for j in cells(y) { for i in cells(x) { seen.append(grid[j * n + i]) } }
+            light = Double(seen.max() ?? 255) / 255
+        }
+        guard light > most else { return 0 }
+        // Black laid over at `a` scales the picture's values by 1 - a, and its light by about that to the power 2.2.
+        return min(0.6, 1 - pow(most / light, 1 / 2.2))
+    }
+    // The band's height: the third row of tiles', so its top lies on a tile's edge; never less than its longest words need
+    // (the state, a song on three lines, the artist, the album: 164 u).
+    static func band(tile: Double, u: Double) -> Double { max(tile, 164 * u) }
+}

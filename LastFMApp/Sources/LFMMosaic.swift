@@ -113,7 +113,11 @@ struct FlipMosaic: View {
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
             .clipped()
             .overlay(alignment: .bottom) {
-                if let foot, let r = refs.first { NowFace.ground(r, playing: true).frame(height: foot.height).opacity(banded ? 1 : 0).allowsHitTesting(false) }
+                // (With the name: gone at once when it goes for the tile's words, back with it. TileStandRule.band.)
+                if let foot, let r = refs.first {
+                    NowFace.ground(r, playing: true).frame(height: foot.height).opacity(banded && foot.named ? 1 : 0)
+                        .animation(foot.named ? .linear(duration: W8.fadeIn) : nil, value: foot.named).allowsHitTesting(false)
+                }
             }
             .task(id: Lit(refs: refs, size: g.size)) { await light(slots, g.size) }
             .onAppear { setUp(slots.count) }

@@ -677,7 +677,8 @@ struct TopArtistLiveTile: View {
                 ?? store.recent.first { Names.now($0.artist) == a.name && !$0.album.isEmpty && $0.art.key != store.shown?.art.key && $0.art.key != cover.key }?.art ?? cover
             LiveTile(id: "topArtist", name: "top artist", motion: .peek, fill: tileColor(cover),
                      w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true, backdrop: pic)) {
-                TileCover(ref: pic, px: 600)
+                // Another record's picture on its way: their cover meanwhile, if it is in hand.
+                TileCover(ref: pic, px: 600, then: cover)
             } back: {
                 DropWords(title: a.name, line: "\(number(a.plays)) plays this week" + (w.count > 1 ? " · then \(w[1].name)" : ""),
                           short: ["\(number(a.plays)) plays this week"])
@@ -866,7 +867,8 @@ extension LovedLiveTile {
         for (i, n) in names.enumerated() {
             guard let r = try? await LastFM.shared.call("user.getrecenttracks", ["user": n, "limit": "1"], fresh: 600, lane: .background),
                   let t = r["recenttracks"]["track"].array.first else { continue }
-            let img = t["image"].array.last?["#text"].string
+            // (Last.fm's star for a song with no cover is no picture: it stood on the tile as one, a white star on pale grey.)
+            let img = TileStandRule.picture(t["image"].array.last?["#text"].string)
             let now = t["@attr"]["nowplaying"].string == "true"
             out.append(Heard(name: n, track: t["name"].string ?? "", artist: t["artist"]["#text"].string ?? t["artist"]["name"].string ?? "",
                              image: (img?.isEmpty ?? true) ? nil : img, now: now, when: now ? Int.max : (t["date"]["uts"].int ?? 0), avatar: faces[n]))
@@ -888,7 +890,8 @@ struct FriendsLiveTile: View {
         // Last.fm hands everyone without a picture the same one: shown only when they differ.
         let own = heard.compactMap(\.avatar)
         let faces = Set(own).count >= max(2, own.count / 2)
-        return heard.filter { !$0.track.isEmpty && $0.image != nil }.prefix(12).map { f in
+        // (The star may still be in what was kept from before.)
+        return heard.filter { !$0.track.isEmpty && TileStandRule.picture($0.image) != nil }.prefix(12).map { f in
             TileCard(ref: f.cover, title: f.name.lowercased(), line: f.track, more: f.artist,
                      note: f.now ? "listening now" : ago(f.when),
                      face: faces ? f.avatar.map { ArtRef(artist: "friend " + f.name, album: "", url: $0) } : nil)

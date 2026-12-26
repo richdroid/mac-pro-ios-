@@ -768,6 +768,33 @@ struct FlipSide: ViewModifier, Animatable {
     }
 }
 
+// A tile's own colour and sign, told to the picture on its face (TileCover): what stands there while that picture is on its way
+// and when it never comes, as a tile with no picture stands (TileStandRule). `box`: Windows 8.1's logo box; without one,
+// Windows Phone's glyph, `point` tall and `lift` above the middle. No `icon`: the colour alone (the sign is drawn over it).
+struct TileSign: Equatable {
+    var icon: String? = nil
+    var colour: Color
+    var box: CGFloat? = nil
+    var point: CGFloat = 38
+    var lift: CGFloat = 14
+}
+private struct TileSignKey: EnvironmentKey { static let defaultValue: TileSign? = nil }
+extension EnvironmentValues { var tileSign: TileSign? { get { self[TileSignKey.self] } set { self[TileSignKey.self] = newValue } } }
+struct TileSignFace: View {
+    let sign: TileSign
+    var body: some View {
+        if let icon = sign.icon {
+            if let b = sign.box {
+                Image(systemName: icon).resizable().scaledToFit().fontWeight(.light).foregroundStyle(.white)
+                    .frame(width: b * 0.8, height: b * 0.8).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Image(systemName: icon).font(.system(size: sign.point, weight: .light)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, sign.lift)
+            }
+        }
+    }
+}
+
 // A live tile [WP7]: square (1×1) or wide (2×1), a picture (a cover, his photo, covers two by two) or a glyph on a colour,
 // its name small at the foot-left (10 from the left, 6 from the foot). It moves as the tile clock says, with WP7's HubTile
 // motion (wp7Body): a flip about its horizontal axis to its back, or a drop of its picture to show the words above it.
@@ -863,6 +890,8 @@ struct LiveTile<Front: View, Back: View>: View {
             ground
             if isFront {
                 front().environment(\.tileFoot, TileFoot(width: 14 + TileNames.width(name, WP.pt(17)), height: max(28, g.size.height * 0.2)))
+                    // Its picture on its way: the tile's colour and sign (TileSign).
+                    .environment(\.tileSign, w8Face.map { TileSign(icon: $0.icon, colour: ground == .clear ? Z.magenta : ground) })
                     .frame(width: g.size.width, height: g.size.height).clipped()
                 // A count only of what waits: Windows Phone's black circle at the top right (59 of its 336 px).
                 if let b = w8Face?.badge, b > 0 {
@@ -906,8 +935,9 @@ struct LiveTile<Front: View, Back: View>: View {
         // A back to peek to: the live content behind a picture, a logo or a block (a text template is its own content).
         // Every tile with live words peeks to them; its static face is its picture or its logo, never words (12-04, 12-08:
         // "the colored text only tiles r literally knockoff territory", "the text only tiles look stupid").
-        let peeks = !small && f.header != nil && (f.picture || f.backdrop != nil)
+        let peeks = !small && TileStandRule.peeks(header: f.header != nil, picture: f.picture, backdrop: f.backdrop != nil)
         let up = peeks && face % 2 == 1
+        let named = TileStandRule.named(peeks: peeks, up: up, leaving: peeking)
         let colour = w8 ? W8Theme.tile(id) : (fill == .clear ? Z.magenta : fill)
         ZStack(alignment: .topLeading) {
             colour
@@ -917,10 +947,15 @@ struct LiveTile<Front: View, Back: View>: View {
                         // WP8's small tile shows its picture (SmallBackgroundImage), W8.1's its logo: here both, the logo over the
                         // tile's own cover darkened, so two bare icons on flat pink and green never stand in his Start again (#63).
                         if let b = f.backdrop {
-                            TileCover(ref: b, px: 160).overlay(Color.black.opacity(0.5)).overlay { logo(f.icon, 32 * s) }
+                            // (The cover on its way: the tile's colour under the same shade, never the stand-in's own colours.)
+                            TileCover(ref: b, px: 160).environment(\.tileFoot, TileFoot(width: 0, height: 0)).environment(\.tileSign, TileSign(colour: colour))
+                                .overlay(Color.black.opacity(0.5)).overlay { logo(f.icon, 32 * s) }
                         } else { logo(f.icon, 32 * s) }
                     } else if f.picture {
-                        front().environment(\.tileFoot, TileFoot(width: 24 * s + TileNames.width(name, 14.67 * s), height: 30 * s))
+                        // The name's band goes and comes with the name (never a band standing without it); the picture on its
+                        // way, the tile's colour and logo as on a tile without one (TileSign).
+                        front().environment(\.tileFoot, TileFoot(width: 24 * s + TileNames.width(name, 14.67 * s), height: 30 * s, named: named))
+                            .environment(\.tileSign, TileSign(icon: f.icon, colour: colour, box: 60 * s))
                     } else {
                         logo(f.icon, 60 * s).modifier(OnItsSign())
                     }
@@ -958,7 +993,7 @@ struct LiveTile<Front: View, Back: View>: View {
             HStack(alignment: .lastTextBaseline, spacing: 0) {
                 // The name stands down while the live words are up (run 134 gate: the peek over the name).
                 // Down for the whole peek, out and back (run 135 gate: open flat "charts" over "Nadia Sorel" as the words left).
-                if !small { Text(name).font(.w8UI(14.67 * s)).foregroundStyle(.white).lineLimit(1).opacity(up || peeking ? 0 : 1) }
+                if !small { Text(name).font(.w8UI(14.67 * s)).foregroundStyle(.white).lineLimit(1).opacity(named ? 1 : 0) }
                 Spacer(minLength: 4 * s)
                 if let b = f.badge, b > 0 {
                     Text(b > 99 ? "99+" : "\(b)").font(.w8UI(small ? 13 * s : 14.67 * s)).foregroundStyle(.white).monospacedDigit()
@@ -980,7 +1015,8 @@ struct LiveTile<Front: View, Back: View>: View {
         if w8, w8Face != nil {
             // Up to the words, and back to the picture 2 s after (run 130 gate: open flat the tiles sat on their words 30 s).
             guard face % 2 == 0 else { return }
-            peeking = true
+            // Only a tile with words to show: one without kept its picture and lost its name for the length of a peek.
+            peeking = w8Face.map { TileStandRule.peeks(header: $0.header != nil, picture: $0.picture, backdrop: $0.backdrop != nil) } ?? false
             withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
             // Heard once the picture has left the tile: the next one takes its place there, unseen (W8.1's cycle tile).
             DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek) { turned?(1) }

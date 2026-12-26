@@ -113,6 +113,7 @@ final class ArtStore: @unchecked Sendable {
     // Every size the first frame draws of it (the hero's 1000 px and the strip's 156 px; a mosaic tile's own): run 39
     // warmed only the hero's, and the strip, his picture and the mosaic faded in a second after opening.
     func warm(_ ref: ArtRef, px sizes: [Int] = [1000, 156], backdrop: Bool = true) {
+        if Self.mockHeld { return }
         let missing = sizes.filter { cached(ref, px: $0) == nil }
         if !missing.isEmpty {
             var data = try? Data(contentsOf: file("album:" + ref.key))
@@ -190,10 +191,19 @@ final class ArtStore: @unchecked Sendable {
         return palette(ref)
     }
 
+    // The build's mock alone: its pictures late, or never there (and so none decoded ahead of the first frame, `warm`).
+    static let mockSlowArt = LastFM.shared.mock && UserDefaults.standard.bool(forKey: "mockSlowArt")
+    static let mockNoArt = LastFM.shared.mock && UserDefaults.standard.bool(forKey: "mockNoArt")
+    static var mockHeld: Bool { mockSlowArt || mockNoArt }
+
     // The bytes of a cover at about the size it's drawn (Last.fm's original runs to megabytes; a row needs 300 px): from
     // disk if fetched before, else Last.fm, else Apple's store.
     private func bytes(_ ref: ArtRef, px: Int) async -> Data? {
         if let u = ref.url, u.hasPrefix("mock://") {
+            // -mockNoArt YES: no picture ever comes; -mockSlowArt YES: each comes after four seconds (a slow line), for the
+            // build's films of Start with its pictures on their way.
+            if Self.mockNoArt { return nil }
+            if Self.mockSlowArt { try? await Task.sleep(nanoseconds: 4_000_000_000) }
             let name = String(u.dropFirst(7))
             return Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "Mock/art").flatMap { try? Data(contentsOf: $0) }
         }
@@ -509,8 +519,12 @@ struct ArtView: View {
     // (run 39: the grey disc showed through as the hero's cover changed).
     @State private var under: CGImage?
     @State private var turn = 0
-    init(_ ref: ArtRef, px: Int = 300, corner: CGFloat = 8) {
-        self.ref = ref; self.px = px; self.corner = corner
+    // On a tile's face no stand-in is drawn: the tile's own colour and sign stand under it until the picture is here
+    // (TileCover, TileStandRule), which is told when it comes and when it goes.
+    var stand = true
+    var shown: ((Bool) -> Void)? = nil
+    init(_ ref: ArtRef, px: Int = 300, corner: CGFloat = 8, stand: Bool = true, shown: ((Bool) -> Void)? = nil) {
+        self.ref = ref; self.px = px; self.corner = corner; self.stand = stand; self.shown = shown
         // Its first frame from any size of this picture already decoded (a row's small cover), never the stand-in: an
         // artist page opened on a pink disc that the real cover replaced a moment later (gate on build 83). The full size
         // fades in over it once it's here.
@@ -518,7 +532,7 @@ struct ArtView: View {
     }
     var body: some View {
         ZStack {
-            if under == nil { Stand(ref: ref) }
+            if under == nil, stand { Stand(ref: ref) }
             if let under { Image(decorative: under, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill) }
             if let image {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
@@ -549,12 +563,13 @@ struct ArtView: View {
             // (The wait outlived the view, or its picture is another by now: that one's own task sets it.)
             if Task.isCancelled { return }
             if let i = got { swap(to: i, from: had) }
-            else if had != nil { withAnimation(.linear(duration: W8.fadeOut)) { image = nil } }
+            else if had != nil { shown?(false); withAnimation(.linear(duration: W8.fadeOut)) { image = nil } }
         }
     }
     // A first picture fades in over the stand-in (a late value: 250 ms, linear; animation-sources A38, B17); a later one
     // fades in over the one before, which is let go after (half a second, the app's own, as the ground turns).
     private func swap(to new: CGImage, from old: CGImage?) {
+        shown?(true)
         // In the first moments after opening a picture is simply there: nothing fades in while the app appears.
         if old == nil, Date().timeIntervalSince(ArtStore.born) < 0.6 { image = new; return }
         // The first: one change and nothing after it (the four below, for a picture there never was, were each a pass over all

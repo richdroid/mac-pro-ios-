@@ -176,15 +176,17 @@ private struct MetroHub: View {
                 // §3); the song on now or last played, his cover.
                 // At most 0.42 of the width, and narrow enough that two whole wide columns of Start show beside it at rest
                 // (fable-audit-1209 fix 5: the hero took 63 % and Start began at 84 % of the width).
-                let heroW = max(200, min(g.size.width * 0.42, g.size.width - 80 * u - (2 * (2 * t + gap) + gap) - 40 * u))
+                // And no wider than the cover it shows whole, which stands between the first row's top and the third's.
+                let heroW = max(200, min(g.size.width * 0.42, g.size.width - 80 * u - (2 * (2 * t + gap) + gap) - 40 * u, 2 * (t + gap)))
+                // The hero's words and the hub's title stand on one left edge.
+                let heroEdge = insets.leading + 40 * u
                 ZStack(alignment: .topLeading) {
                     ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 80 * u) {
-                            // In the edit state the hero's words rise clear of the bar (run 125: the bar sliced "Echo Park").
+                            // In the edit state the rows are shorter, and the hero's words, which end on the third row's foot, rise with them clear of the bar.
                             tile("now", .nowPlaying, nil, w: heroW, h: H) {
-                                MetroHero(top: contentTop, u: u, left: left)
-                                    .padding(.bottom, StartLayout.shared.editing ? StartEditBar.band : 0)
+                                MetroHero(u: u, edge: heroEdge, rowTop: contentTop + sub, tile: t, gap: gap)
                             }
                                 .modifier(EnterPage(index: 0, u: u))
                                 .id("z-hero")
@@ -265,7 +267,7 @@ private struct MetroHub: View {
                                 // group is now one band of the hub, scaled as one, so they line up top and foot at full height.
                                 SemanticZoom.Face(id: "z-hero", name: store.shown?.nowPlaying == true ? "now playing" : "last played",
                                       size: CGSize(width: heroW, height: 3 * t + 2 * gap), top: contentTop + sub,
-                                      view: AnyView(MetroHero(top: contentTop, u: u, left: left).frame(width: heroW, height: H, alignment: .topLeading)
+                                      view: AnyView(MetroHero(u: u, edge: heroEdge, rowTop: contentTop + sub, tile: t, gap: gap).frame(width: heroW, height: H, alignment: .topLeading)
                                         .offset(y: -(contentTop + sub)).frame(width: heroW, height: 3 * t + 2 * gap, alignment: .topLeading).clipped())),
                                 SemanticZoom.Face(id: "z-start", name: "start", size: spots.size["z-start"] ?? CGSize(width: 4 * t + 3 * gap, height: 3 * t + 2 * gap),
                                       top: contentTop + sub, view: AnyView(startTiles(t, gap))),
@@ -302,7 +304,7 @@ private struct MetroHub: View {
                     // The hub's title stays where it is while the sections pan under it (study §3, the 8.1 Hub).
                     Text(Home.title).font(.zuneLower(size: headSize)).tracking(-0.5)
                         .foregroundStyle(.white).lineLimit(1).fixedSize()
-                        .padding(.leading, left - 2).offset(y: headTop)
+                        .padding(.leading, heroEdge - 2).offset(y: headTop)
                         .allowsHitTesting(false)
                         .accessibilityAddTraits(.isHeader)
                         .modifier(TurnstileOut(index: Home.order("title"), count: Home.count))
@@ -1048,6 +1050,8 @@ struct TileIcon: View {
 struct TileFoot: Equatable {
     var width: CGFloat
     var height: CGFloat
+    // Whether the name is up: its band goes and comes with it (a band standing without its name says nothing).
+    var named = true
     // Whether the name reads on this cover as it is, the cover filling a tile (or a mosaic's place) of this size.
     @MainActor func reads(on ref: ArtRef, _ z: CGSize) -> Bool {
         guard let t = ArtStore.shared.tone(ref), z.width > 1, z.height > 1 else { return false }
@@ -1062,11 +1066,18 @@ extension EnvironmentValues { var tileFoot: TileFoot? { get { self[TileFootKey.s
 // a black foot on all of them made the whole of Start smoky.
 struct FootBand: View {
     let ref: ArtRef
+    // What the name stands on there, and whether the name is up (TileStandRule.band): no band on the tile's own colour, none
+    // without the name.
+    var on: TileStandRule.Ground = .picture
+    var named = true
     let reads: @MainActor () -> Bool
     @State private var known = 0
     var body: some View {
-        let clear = known >= 0 && reads()
-        NowFace.ground(ref, playing: true).opacity(clear ? 0 : 1)
+        let show = TileStandRule.band(on, named: named, reads: known >= 0 && reads())
+        NowFace.ground(ref, playing: true).opacity(show ? 1 : 0)
+            // Gone at once with the name (the tile's words come up over its place); back with it, and in with a picture, as
+            // they come: 250 ms, linear.
+            .animation(named ? .linear(duration: W8.fadeIn) : nil, value: show)
             .task(id: ref.key) {
                 guard ArtStore.shared.tone(ref) == nil || ArtStore.shared.palette(ref) == nil else { return }
                 _ = await ArtStore.shared.tone(loading: ref)
@@ -1076,90 +1087,116 @@ struct FootBand: View {
     }
 }
 // A cover filling the tile (cropped to the tile's shape); under a tile's name, with the name's band where it needs one.
+// As a tile's face (its tile tells it its colour and sign, TileSign) it is never the stand-in's colours, never black and never
+// empty while the picture is on its way or when none comes (TileStandRule): the picture it had stays until the next is here;
+// else the record's cover (`then`), if that is in hand; else the tile's own colour and sign, as a tile with no picture stands,
+// with the tile's name on it and no band. The picture fades in over that (ArtView: 250 ms, linear).
 struct TileCover: View {
     let ref: ArtRef
     var px = 400
+    // The record's cover, for the time another picture of it (the artist's photo, another of their records) is on its way.
+    var then: ArtRef? = nil
     @Environment(\.tileFoot) private var foot
+    @Environment(\.tileSign) private var sign
+    // Whether the picture is there to be seen, and the cover under it.
+    @State private var has: Bool
+    @State private var hasThen: Bool
+    init(ref: ArtRef, px: Int = 400, then: ArtRef? = nil) {
+        self.ref = ref; self.px = px; self.then = then == ref ? nil : then
+        func inHand(_ r: ArtRef) -> Bool { ArtStore.shared.cached(r, px: px) != nil || ArtStore.shared.cachedNear(r, px: px) != nil }
+        _has = State(initialValue: inHand(ref))
+        _hasThen = State(initialValue: self.then.map(inHand) ?? false)
+    }
     var body: some View {
         GeometryReader { g in
-            ArtView(ref, px: px, corner: 0).frame(width: max(g.size.width, g.size.height), height: max(g.size.width, g.size.height))
-                .frame(width: g.size.width, height: g.size.height).clipped()
-                .overlay(alignment: .bottom) { if let foot { FootBand(ref: ref) { foot.reads(on: ref, g.size) }.frame(height: foot.height) } }
+            let side = max(g.size.width, g.size.height)
+            // A face under a tile's name; anywhere else (a mosaic's place, the ground of a tile's words) the cover as it ever was.
+            let face = foot != nil ? sign : nil
+            let on = face == nil ? TileStandRule.Ground.picture : TileStandRule.ground(pictured: has, cover: hasThen, address: ref.url != nil)
+            ZStack {
+                if let face {
+                    face.colour
+                    if let then { ArtView(then, px: px, corner: 0, stand: false) { hasThen = $0 }.frame(width: side, height: side) }
+                    TileSignFace(sign: face).opacity(on == .sign ? 1 : 0).animation(.linear(duration: W8.fadeIn), value: on == .sign)
+                }
+                ArtView(ref, px: px, corner: 0, stand: face == nil || on == .name, shown: face == nil ? nil : { has = $0 }).frame(width: side, height: side)
+            }
+            .frame(width: g.size.width, height: g.size.height).clipped()
+            .overlay(alignment: .bottom) {
+                if let foot, foot.height > 0 {
+                    let lit = on == .cover ? then ?? ref : ref
+                    FootBand(ref: lit, on: on, named: foot.named) { foot.reads(on: lit, g.size) }.frame(height: foot.height)
+                }
+            }
         }
     }
 }
 
-// Open flat, the hub's hero (Windows 8.1's first section, Xbox Music's: a picture the screen's full height, the words over
-// its foot). The cover whole, never a slab of colour over it (gate on build 83: the folded tile's peek laid the song on a
-// flat blue panel across the lower half): the song in a band over a gradient at the foot, and a gradient under the white
-// title at the top, so it reads over any cover however bright. A new song's cover fades in slowly over the old one.
+// Open flat, the hub's hero: Windows 8.1's first section, the screen's full height from its very left edge, drawn as one
+// picture-over-words tile (HeroPanel). The picture is the shown song's own and no other: its artist's photo when that is
+// ready as the song comes up, else its cover whole (HeroRule); the words stand on a solid ground that says whether it is
+// playing, as the now playing tile's does (NowFace.ground).
+@MainActor final class HeroPick {
+    static let shared = HeroPick()
+    private var held: HeroRule.Held?
+    private var since = Date.distantPast
+    private var ref: ArtRef?
+    // How far the photo is darkened under the title: measured once with the choice, so it never changes under the eye either.
+    private var dim = 0.0
+    func photo(for s: Scrobble, dim measure: (ArtRef) -> Double) -> (ref: ArtRef?, dim: Double) {
+        let ready = ArtistPhotos.shared.plain(s.artist)
+        let key = Store.key(s.artist, s.title)
+        let next = HeroRule.picture(song: key, held: held, photoReady: ready != nil, age: Date().timeIntervalSince(since))
+        if next != held {
+            if next.song != held?.song { since = Date() }
+            held = next; ref = next.photo ? ready : nil
+            dim = ref.map(measure) ?? 0
+        }
+        return (ref, dim)
+    }
+}
+// A photo filling its box, sharp, cut at the sides.
+private struct HeroFill: View {
+    let ref: ArtRef
+    var body: some View {
+        GeometryReader { g in
+            let side = max(g.size.width, g.size.height)
+            ArtView(ref, px: 1000, corner: 0).frame(width: side, height: side)
+                .frame(width: g.size.width, height: g.size.height).clipped()
+        }
+    }
+}
 private struct MetroHero: View {
-    let top: CGFloat
     let u: CGFloat
-    let left: CGFloat
+    // The left edge of its words, the top of the first row of tiles, a tile's side and the gap between two.
+    let edge: CGFloat
+    let rowTop: CGFloat
+    let tile: CGFloat
+    let gap: CGFloat
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { g in
-            ZStack(alignment: .bottomLeading) {
-                Color.black
-                if let s = store.shown {
-                    // Xbox Music's hero: the artist's picture (the calm ground's, one per visit, faded slowly to a new
-                    // artist's), drifting; the cover itself rides in the song's band.
-                    let pic = Ground.hubs.pick?.ref ?? s.art
-                    Drifting(key: pic.key) { if pic.isPhoto { TileCover(ref: pic, px: 1000) } else { TreatedArt(pic, .muted) } }
-                        .frame(width: g.size.width, height: g.size.height)
-                        .clipped()
-                        .id(pic.key)
-                        .transition(.opacity)
-                    // Under the title: dark enough at the very top for white Light type over a white cover.
-                    LinearGradient(stops: [.init(color: .black.opacity(0.72), location: 0), .init(color: .black.opacity(0.45), location: 0.6),
-                                           .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: top * 1.35)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                    // Deepest at the very foot, under the album line: the picture's own lettering there, grown to the hero's
-                    // height, read as ghost words under the song (run 142 lfm-home-open: "…lass Mornin…" under "Wild Satellites").
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.4),
-                                           .init(color: .black.opacity(0.86), location: 0.7),
-                                           .init(color: .black.opacity(0.95), location: 1)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: g.size.height * 0.42)
-                    // The cover over the words, so the words have the hero's whole width: the song on up to two lines,
-                    // never cut (run 136 gate: "Little Vict…", "Nadia Sor…" beside the cover; F-ALL-05 "the cut off text").
-                    VStack(alignment: .leading, spacing: 14 * u) {
-                        TileCover(ref: s.art, px: 300).frame(width: 96 * u, height: 96 * u)
-                            .overlay { Rectangle().strokeBorder(.black.opacity(0.35), lineWidth: 1) }
-                            // The now-playing band carries the accent (Xbox Music's), a bar under the cover.
-                            .overlay(alignment: .bottom) { Rectangle().fill(W8Theme.shared.pair.accent).frame(height: 4 * u).offset(y: 8 * u) }
-                            .id(s.art.key).transition(.opacity)
-                            .padding(.bottom, 8 * u)
-                        VStack(alignment: .leading, spacing: 2 * u) {
-                            Text(store.nowWord(s.nowPlaying)).font(.zuneLower(size: 22 * u)).foregroundStyle(.white.opacity(0.75))
-                                .lineLimit(1)
-                            Text(s.title).font(.zuneLower(size: 42 * u)).tracking(-0.6).foregroundStyle(.white)
-                                .lineLimit(2).minimumScaleFactor(0.75).fixedSize(horizontal: false, vertical: true)
-                            Text(s.artist).font(.zune(size: 22 * u)).foregroundStyle(.white.opacity(0.85))
-                                .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
-                            if !s.album.isEmpty {
-                                Text(s.album).font(.zune(size: 19 * u)).foregroundStyle(.white.opacity(0.65))
-                                    .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        // A new song's words take the old one's place at once: the pictures fade, words never dissolve through
-                        // each other (run 185, home-open-tiles 20.0-20.6: "Faultlines" and "Halogen" on top of one another).
-                        .transaction { $0.animation = nil }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // The hero is narrower since 12-09 (at most 0.42 W): its words start 40 u in, not at the page's 120 u.
-                    .padding(.leading, g.size.width < 600 ? 40 * u : left)
-                    .padding(.trailing, 24 * u)
-                    .padding(.bottom, 56 * u)
-                } else {
-                    TileIcon(name: "music.note")
+            let place = HeroPlace(u: u, size: g.size, edge: edge, rowTop: rowTop, tile: tile, gap: gap)
+            if let s = store.shown {
+                // The title stands on the photo's top, in the middle of its width (the photo is cut at the sides).
+                let share = Double(min(1, g.size.width / max(1, place.bandTop))) / 2
+                let pick = HeroPick.shared.photo(for: s) {
+                    HeroRule.dim(ArtStore.shared.tone($0), x: (0.5 - share)...(0.5 + share), y: 0...Double(min(1, rowTop / max(1, place.bandTop))))
                 }
+                let photo = pick.ref
+                HeroPanel(place: place,
+                          words: HeroWords(state: store.nowWord(s.nowPlaying), song: s.title, artist: s.artist, album: s.album),
+                          ground: NowFace(s).ground, dim: pick.dim,
+                          light: { .w8Light($0) }, regular: { .w8UI($0) },
+                          photo: photo.map { p in Drifting(key: p.key) { HeroFill(ref: p) }.id(p.key) },
+                          cover: photo == nil ? ArtView(s.art, px: 600, corner: 0).id(s.art.key) : nil)
+                    // A new song's picture, ground and words come together, at once: nothing dissolves through the song before.
+                    .transaction { $0.animation = nil }
+                    .task(id: s.artist) { await ArtistPhotos.shared.prepare(s.artist, looks: []) }
+            } else {
+                HeroPanel<EmptyView, EmptyView>(place: place, words: nil, ground: NowFace.grey, light: { .w8Light($0) }, regular: { .w8UI($0) })
+                    .overlay { TileIcon(name: "music.note") }
             }
-            .frame(width: g.size.width, height: g.size.height)
-            .clipped()
-            .animation(.easeInOut(duration: Ground.fade), value: store.shown?.art.key)
-            .animation(.easeInOut(duration: Ground.fade), value: Ground.hubs.pick?.ref.key)
         }
         .accessibilityElement(children: .combine)
     }
