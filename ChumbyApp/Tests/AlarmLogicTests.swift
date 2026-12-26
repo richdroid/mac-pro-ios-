@@ -2379,5 +2379,24 @@ do {
     expect(BackupPlan.pushed(["rings": []]) == nil && BackupPlan.pushed(nil) == nil, "a push with no time to it plans nothing")
 }
 
+section("a skip on its way, as shown")
+do {
+    let usual = alarm("Usual", "daily", "660")
+    let pin = SkippedAlarm(name: "Usual", at: at(2026, 11, 11, 11).timeIntervalSince1970, when: "daily")
+    // Undo sent, and a slow panel still reports the skip pinned.
+    var late = state([usual]); late.skipped = pin
+    expect(late.nextRing(after: now)?.at == at(2026, 11, 12, 11), "the reading alone names the ring after the skip")
+    let asked: (skipped: SkippedAlarm?, until: Date) = (nil, now.addingTimeInterval(25))
+    expect(late.withSkip(asked: asked, kept: nil, now: now).nextRing(after: now)?.at == at(2026, 11, 11, 11), "with the undo as asked, the card names the ring he just got back")
+    expect(late.withSkip(asked: asked, kept: nil, now: now.addingTimeInterval(26)).skipped == pin, "once the wait is over the reading stands")
+    var plain = state([usual])
+    expect(plain.withSkip(asked: (pin, now.addingTimeInterval(10)), kept: nil, now: now).skipped == pin, "a skip as asked shows before the panel has it")
+    // A skip held on screen while its one-off is removed goes with the one-off.
+    let one = once(JustOnce.name(for: usual), at(2026, 11, 11, 11, 20))
+    expect(state([usual, one]).withSkip(asked: nil, kept: pin, now: now).skipped == pin, "kept while the one-off is in the list")
+    expect(plain.withSkip(asked: nil, kept: pin, now: now).skipped == nil, "and not a frame longer: the usual ring shows, not a skip")
+    plain.skipped = nil
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

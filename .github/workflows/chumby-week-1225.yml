@@ -16,7 +16,7 @@ concurrency:
 jobs:
   shots:
     runs-on: xcode-27
-    timeout-minutes: 100
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +43,7 @@ jobs:
         run: grep -E "error:" dist/build.log | sort -u | head -40 | tee dist/build-notes.txt || true
       - name: Shots
         continue-on-error: true
-        timeout-minutes: 62
+        timeout-minutes: 75
         run: |
           set +e
           exec > >(tee dist/sim.log) 2>&1
@@ -70,7 +70,7 @@ jobs:
             local n=$1 tab=$2 sc=$3 secs=$4; shift 4
             xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$n-$P.mp4 > /dev/null 2>&1 & REC=$!
             sleep 4
-            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/$sc -tab $tab "$@" || true
+            T 60 xcrun simctl launch --terminate-running-process "$DEVICE" local.macpro.Chumby -address $M/$sc -tab $tab "$@" || true
             sleep $secs
             kill -INT $REC; wait $REC; say "film $n-$P exit $?"
             T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
@@ -103,7 +103,7 @@ jobs:
             film skiplate 0 livepin$P 68 -pose skiplate
             film skipnap 0 live 26 -pose skipnapdemo
             film backusual 0 live 22 -pose backusualdemo
-            film editsave 2 live 16 -pose editsavedemo
+            film editsave 2 live 32 -pose editsavedemo
             film skipdemo 0 live 16 -pose skipdemo
             rfilm ringend liveended ringpageend 18
             rfilm noway livenoway ringpagestop 26
@@ -116,8 +116,9 @@ jobs:
               open) $D "$DEVICE" pose open || true; d=3 ;;
             esac
             sleep 5
-            A=light; say "$P $A"; xcrun simctl ui "$DEVICE" appearance $A; stills; films
-            if [ $P = openup ]; then A=dark; say "$P $A"; xcrun simctl ui "$DEVICE" appearance $A; stills; fi
+            # Films first, in every posture; the stills only open flat (the first run has the other two).
+            A=light; say "$P $A"; xcrun simctl ui "$DEVICE" appearance $A; films
+            if [ $P = open ]; then stills; fi
           done
           T 60 xcrun simctl shutdown "$DEVICE" || true
           cp /tmp/chumby-ring-cmds.log dist/ring-cmds.log 2>/dev/null; cp /tmp/chumby-ring-asks.log dist/ring-asks.log 2>/dev/null

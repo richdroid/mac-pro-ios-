@@ -656,7 +656,9 @@ final class ChumbyModel: ObservableObject {
         // A channel just chosen stays shown until the Chumby reports it, or 20 s pass: a switch takes the panel longer than
         // the 5 s hold, and the old channel came back in between, so the switcher looked like it hadn't worked (Richard,
         // 2026-11-07: "channel switcher in home screen is buggy or doesnt work").
-        if let k = skipKept { shown.skipped = k }
+        // (kept only while the one-off it belongs to is in the list: once that is gone the same redraw shows the usual
+        // ring, not "Skipped · Undo" for a frame or more)
+        shown = shown.withSkip(asked: nil, kept: skipKept)
         if let c = chosenChannel, Date().timeIntervalSince(c.at) < 20, shown.channel != c.name { shown.channel = c.name }
         state = shown
     }
@@ -1679,7 +1681,11 @@ final class ChumbyModel: ObservableObject {
         fail("pandora", "Pandora didn’t answer in time. Try again.")
     }
     // What will really ring: always from the Chumby's own list, never from a change that hasn't landed.
-    func nextRing() -> (alarm: Alarm, at: Date)? { deviceState.nextRing() }
+    // With the skip as asked while its answer is awaited: after Undo on a slow panel the card read the Chumby's list with
+    // the skip still pinned and named the ring after it ("Next alarm · Tuesday") for the seconds until the pin went.
+    func nextRing() -> (alarm: Alarm, at: Date)? {
+        deviceState.withSkip(asked: skipWanted, kept: skipKept).nextRing()
+    }
 }
 
 actor OneAtATime {

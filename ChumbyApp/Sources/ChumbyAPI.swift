@@ -1581,6 +1581,14 @@ extension ChumbyState {
         let pinned = best.map { b in skip.map { $0.name == b.0.name && abs($0.date.timeIntervalSince(b.1)) < 60 } ?? false } ?? false
         return JustOnceNow(alarm: one, at: at, original: best?.0, usual: best?.1, pinned: pinned, skip: skip)
     }
+    // A reading as the screen shows it while a skip or its undo is on its way. `asked` is the skip as asked, until its
+    // answer is in; `kept` is a skip held on screen while its one-off is being removed, and it goes with the one-off.
+    func withSkip(asked: (skipped: SkippedAlarm?, until: Date)?, kept: SkippedAlarm?, now: Date = Date()) -> ChumbyState {
+        var s = self
+        if let w = asked, now <= w.until { s.skipped = w.skipped }
+        if let k = kept, s.justOnce(now: now) != nil { s.skipped = k }
+        return s
+    }
 }
 
 // The address the app reaches the Mac (or the Chumby) through, kept in the Keychain as well as the app's settings. A new
