@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import Network
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -25,7 +26,6 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     static let unsetID = "chumby-unset", offlineID = "chumby-offline", noAlarmID = "chumby-noalarm", skipID = "chumby-skip"
     private static let tokenKey = "pushToken", askedKey = "notifyAsked", toldKey = "unsetTold", knownKey = "wakesOnChumby"
     private let center = UNUserNotificationCenter.current()
-    private var sent: String?
 
     var enabled: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
     // The build's simulator shots launch with -address or a pose: no prompt over them, and no Mac to tell.
@@ -46,6 +46,11 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         let stop = UNNotificationAction(identifier: Self.ringStop, title: "Stop", options: [], icon: UNNotificationActionIcon(systemImageName: "stop.fill"))
         center.setNotificationCategories([UNNotificationCategory(identifier: Self.ringCategory, actions: [snooze, stop], intentIdentifiers: [], options: [])])
         guard !staged else { return }
+        // A press from the Lock Screen with no way to the Chumby, and no card up to say so on (12-25): said here, at once.
+        NotificationCenter.default.addObserver(forName: RingDesk.cannotNote, object: nil, queue: .main) { n in
+            let stop = n.object as? String != RingDesk.Kind.snooze.rawValue
+            Task { @MainActor in await ChumbyNotify.shared.cannotReach(stop: stop) }
+        }
         if enabled, !UserDefaults.standard.bool(forKey: Self.askedKey) { Task { await ask() } }
         Task { await reportSettings() }
     }
@@ -73,17 +78,18 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     func got(_ token: String) { UserDefaults.standard.set(token, forKey: Self.tokenKey); share() }
     func share() {
         guard !staged, let token = UserDefaults.standard.string(forKey: Self.tokenKey), !token.isEmpty else { return }
-        let on = enabled, stamp = "\(token)|\(on)"
-        guard stamp != sent else { return }
-        Task { if await tellMac(["token": token, "off": !on, "sound": Self.ringSound]) { await MainActor.run { self.sent = stamp } } }
+        let on = enabled
+        // Owed until the Mac has it (RingPost). `ends`: this build puts a ring's notices and card away itself when it is
+        // told the ring is over, so the Mac wakes it for that (push.js, `ends`).
+        Task { @MainActor in RingPost.shared.owe("alert", ["token": token, "off": !on, "sound": Self.ringSound, "ends": 1]) }
     }
     // One note to the Mac's notification desk (the alert token above, and the ringing card's tokens): true if it took it.
-    @discardableResult func tellMac(_ fields: [String: Any]) async -> Bool {
+    @discardableResult func tellMac(_ fields: [String: Any], within: TimeInterval = 15) async -> Bool {
         guard !staged, let bundle = Bundle.main.bundleIdentifier,
               let mac = Bundle.main.object(forInfoDictionaryKey: "MacAddress") as? String,
               let base = URL(string: mac), let host = base.host,
               let url = URL(string: mac.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/push/token") else { return false }
-        var r = URLRequest(url: url); r.httpMethod = "POST"; r.timeoutInterval = 15
+        var r = URLRequest(url: url); r.httpMethod = "POST"; r.timeoutInterval = within
         // The Mac turns away requests from other sites, so this says which site it is, as its own app does.
         r.setValue("\(base.scheme ?? "https")://\(host)\(base.port.map { ":\($0)" } ?? "")", forHTTPHeaderField: "Origin")
         r.setValue("1", forHTTPHeaderField: "x-dash")
@@ -156,7 +162,15 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         // A ring's notice still sounds and buzzes with the app open (12-19: "did not vibrate phone with notif"); the open app
         // shows the ring itself, so no banner over it. Everything else stays as it was.
         let c = n.request.content
-        if c.interruptionLevel == .timeSensitive, c.sound != nil { done([.sound, .list]); return }
+        if c.interruptionLevel == .timeSensitive, c.sound != nil {
+            // 12-25: with the ringing page up, the sound alone: nothing is left behind in Notification Center by a ring he is
+            // looking at. And nothing at all in the seconds after a Stop the Chumby has confirmed: it was sent before that.
+            // (the word that a coming ring has no backup is no ring's sound: it is shown as ever)
+            let ring = n.request.identifier == "chumby-backup" ? nil : RingTidy.notice(id: n.request.identifier, info: c.userInfo, ringID: ChumbyRingActions.noticeID)
+            if ring != nil, let t = RingDesk.confirmed(RingDesk.stoppedKey), Date().timeIntervalSince(t) < 10 { done([]); return }
+            DispatchQueue.main.async { done(ring != nil && Self.ringPageUp ? [.sound] : [.sound, .list]) }
+            return
+        }
         // A new pin (12-20: "alert me when an article is pinned like a notif on the phone"): shown with the app open too,
         // and the list asked for at once.
         if Self.isPin(c.userInfo, id: n.request.identifier) {
@@ -175,8 +189,17 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
             switch response.actionIdentifier {
             // Pressed on a locked phone, the app runs only as long as iOS allows a notification's action; the press asks for
             // the time a Chumby answer can take (up to ~15 s for its confirmation), so it isn't cut off half way.
-            case Self.ringStop: Task { let t = await Self.keepAwake(); await self.ringAnswered(ChumbyRingActions.stop(from: "notification"), stop: true); done(); await Self.letSleep(t) }
-            case Self.ringSnooze: Task { let t = await Self.keepAwake(); await self.ringAnswered(ChumbyRingActions.snooze(from: "notification"), stop: false); done(); await Self.letSleep(t) }
+            // (iOS is answered within 25 s; a press with no way through is tried for as long as the phone lets the app run)
+            case Self.ringStop, Self.ringSnooze:
+                let stop = response.actionIdentifier == Self.ringStop
+                Task {
+                    let t = await Self.keepAwake()
+                    let work = Task { await self.ringAnswered(stop ? ChumbyRingActions.stop(from: "notification") : ChumbyRingActions.snooze(from: "notification"), stop: stop) }
+                    _ = await chumbyWithin(25) { await work.value }
+                    done()
+                    await work.value
+                    await Self.letSleep(t)
+                }
             case UNNotificationDismissActionIdentifier: done()
             default:
                 // Kept until the page's host is there to take it: a tap that launched the app arrives before any view listens.
@@ -208,6 +231,8 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     static func keepAwake() -> Int { 0 }
     static func letSleep(_ t: Int) {}
     #endif
+    // The ringing page is on screen (ChumbyModel.ringScreen).
+    @MainActor static var ringPageUp = false
     static let opened = Notification.Name("chumbyOpenedNotification")
     static let openedPin = Notification.Name("chumbyOpenedPin")
     // The Mac's pin notice (chumby-pins.js): alert id "chumby-pin-<id>", with `pin: <id>`.
@@ -222,10 +247,21 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     // Stop or Snooze pressed on the notification, and the Chumby didn't take it: said in its place, with the same two
     // keys to try again, since nothing else on a locked phone would say so and the alarm is still going.
     func ringAnswered(_ why: String?, stop: Bool) async {
-        guard let why else { return }
+        // (no way to the Chumby: said the moment it was known, on the card or by cannotReach, and not again minutes later)
+        guard let why, why != RingSend.cant(stop: stop) else { return }
+        await say(stop ? "The alarm didn’t stop" : "The alarm didn’t snooze", why)
+    }
+    // Pressed with no way to the Chumby: said at once with the keys still there, only where no card or open app says it.
+    @MainActor func cannotReach(stop: Bool) async {
+        #if canImport(UIKit)
+        guard UIApplication.shared.applicationState != .active, ChumbyRingCard.name == nil else { return }
+        #endif
+        await say("Can’t reach the Chumby", stop ? "Stop it there. This iPhone keeps trying for a few minutes." : "Snooze it there. This iPhone keeps trying for a minute.")
+    }
+    private func say(_ title: String, _ body: String) async {
         let content = UNMutableNotificationContent()
-        content.title = stop ? "The alarm didn’t stop" : "The alarm didn’t snooze"
-        content.body = why
+        content.title = title
+        content.body = body
         content.sound = .default
         content.interruptionLevel = .timeSensitive
         content.categoryIdentifier = Self.ringCategory
@@ -234,16 +270,76 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
-// True when `work` finished within `seconds`; false when the time ran out first (the work is left to run on).
-func chumbyWithin(_ seconds: Double, _ work: @escaping @Sendable () async -> Void) async -> Bool {
-    final class Once: @unchecked Sendable {
-        private var done = false; private let lock = NSLock()
-        func take() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+// MARK: - What this phone owes the Mac (12-25)
+// Its address for notifications, the one that starts a card, and each card's own (RingOutbox, ChumbyAPI.swift). Each was
+// sent once, and all three could be lost while the phone had no way to the Mac: with no card address the
+// Mac could neither change nor end the card. Now each is owed until the Mac has said it has it. It is tried again after a
+// second, two, three and so on, and at once when the way may be back: the app coming forward, any push waking it, the
+// network changing. While something is owed the phone is asked to let the app run on behind the Lock Screen (iOS gives
+// about half a minute).
+@MainActor final class RingPost {
+    static let shared = RingPost()
+    private var box = RingOutbox()
+    private var notes: [String: (fields: [String: Any], then: (@MainActor () async -> Void)?)] = [:]
+    private var going = Set<String>()
+    private var timer: Task<Void, Never>?
+    private let path = NWPathMonitor()
+    private var watching = false
+    #if canImport(UIKit)
+    private var awake = UIBackgroundTaskIdentifier.invalid
+    #endif
+    // `then`: done once the Mac has it.
+    func owe(_ key: String, _ fields: [String: Any], then: (@MainActor () async -> Void)? = nil) {
+        guard !ChumbyNotify.shared.staged else { return }
+        watch()
+        guard box.owe(key, Self.stamp(fields), now: Date()) else { return }
+        notes[key] = (fields, then)
+        pump()
     }
-    let once = Once()
-    return await withCheckedContinuation { (k: CheckedContinuation<Bool, Never>) in
-        Task { await work(); if once.take() { k.resume(returning: true) } }
-        Task { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)); if once.take() { k.resume(returning: false) } }
+    func drop(_ key: String) { box.drop(key); notes[key] = nil; pump() }
+    func kick() { guard box.next != nil else { return }; box.kick(now: Date()); pump() }
+    // All that was owed has gone, or `seconds` have (a push's wake waits for this before the app is suspended again).
+    func settle(_ seconds: TimeInterval) async {
+        let end = Date().addingTimeInterval(seconds)
+        while box.next != nil, Date() < end { try? await Task.sleep(nanoseconds: 200_000_000) }
+    }
+    static func stamp(_ f: [String: Any]) -> String { f.keys.sorted().map { "\($0)=\(f[$0] ?? "")" }.joined(separator: "&") }
+    private func watch() {
+        guard !watching else { return }
+        watching = true
+        path.pathUpdateHandler = { p in guard p.status == .satisfied else { return }; Task { @MainActor in RingPost.shared.kick() } }
+        path.start(queue: DispatchQueue(label: "chumby.post"))
+    }
+    private func pump() {
+        timer?.cancel(); timer = nil
+        for key in box.due(Date()) where !going.contains(key) {
+            guard let note = notes[key] else { box.drop(key); continue }
+            going.insert(key)
+            let stamp = Self.stamp(note.fields)
+            Task {
+                let took = await ChumbyNotify.shared.tellMac(note.fields, within: 5)
+                going.remove(key)
+                box.sent(key, stamp, took: took, now: Date())
+                if took { await note.then?() }
+                pump()
+            }
+        }
+        stayAwake(box.next != nil)
+        // (one on its way sets the timer itself when it is answered)
+        guard let next = box.next, going.isEmpty else { return }
+        timer = Task {
+            try? await Task.sleep(nanoseconds: UInt64(max(0.05, next.timeIntervalSinceNow) * 1_000_000_000))
+            if !Task.isCancelled { pump() }
+        }
+    }
+    private func stayAwake(_ on: Bool) {
+        #if canImport(UIKit)
+        if on, awake == .invalid {
+            awake = UIApplication.shared.beginBackgroundTask(withName: "Chumby card address") { MainActor.assumeIsolated { RingPost.shared.stayAwake(false) } }
+        } else if !on, awake != .invalid {
+            UIApplication.shared.endBackgroundTask(awake); awake = .invalid
+        }
+        #endif
     }
 }
 
@@ -265,6 +361,15 @@ func chumbyWithin(_ seconds: Double, _ work: @escaping @Sendable () async -> Voi
         readAt = s.now ?? 0
         replan()
     }
+    // From the Mac's push, when the Chumby itself can't be read from here (BackupPlan.pushed): the notices for the rings in
+    // it. No card: iOS lets the app ask for one only while it is open, and the Mac starts that at the ring.
+    static func sync(rings r: [BackupPlan.Ring], readAt t: Double) {
+        guard !ChumbyNotify.shared.staged else { return }
+        rings = r
+        readAt = t
+        replan()
+    }
+    static func settle() async { await tail?.value }
     // The Mac saw the Chumby's own list drop a planned ring (skipped or switched off on its panel, a calendar change made
     // away from the phone) and woke the app to say so: its notice and card go now, and stay gone until a reading of the
     // Chumby newer than that says it rings after all (an undo). A skipped alarm must never say "Alarm ringing".
@@ -302,7 +407,17 @@ func chumbyWithin(_ seconds: Double, _ work: @escaping @Sendable () async -> Voi
         #endif
     }
     private static func apply(_ rings: [BackupPlan.Ring]) async {
-        let c = UNUserNotificationCenter.current(), now = Date()
+        let c = UNUserNotificationCenter.current()
+        // Not in a ring's first seconds, while what was planned for it is still to come up.
+        // (Its own second as it was planned, not as it would be planned now: a better reading of the Chumby's clock since
+        // then had the card taken away in the seconds before it came up; 12-25, the replay.)
+        let pending = await c.pendingNotificationRequests().compactMap { r in RingSchedule.at(r.identifier).map { (at: $0, fire: (r.trigger as? UNCalendarNotificationTrigger).flatMap { Calendar.current.date(from: $0.dateComponents) }) } }
+        let waiting = pending.map(\.at) + [RingLink.waitingAt].compactMap { $0 }
+        let lateBy = pending.compactMap { p in p.fire.map { $0.timeIntervalSince(p.at) } }.reduce(RingSchedule.lateBy(skew: ChumbyClock.skew), max)
+        if let until = RingSchedule.beginning(waiting, lateBy: lateBy, now: Date()) {
+            try? await Task.sleep(nanoseconds: UInt64(max(0, until.timeIntervalSinceNow) * 1_000_000_000))
+        }
+        let now = Date()
         let auth = await c.notificationSettings().authorizationStatus
         let on = ChumbyNotify.shared.enabled && (auth == .authorized || auth == .provisional)
         let front = inFront, waitingAt = RingLink.waitingAt
@@ -331,7 +446,7 @@ func chumbyWithin(_ seconds: Double, _ work: @escaping @Sendable () async -> Voi
         // The Mac, whenever the plan changes, and twice a day besides (a restarted bridge keeps it, but costs nothing).
         let note = sig + "|" + (cardID ?? "")
         if note != told || now.timeIntervalSince(toldAt) > 12 * 3600 {
-            if await ChumbyNotify.shared.tellMac(RingSchedule.note(plan, cardID: cardID)) { told = note; toldAt = now }
+            if await ChumbyNotify.shared.tellMac(RingSchedule.note(plan, cardID: cardID), within: 8) { told = note; toldAt = now }
         }
     }
     private static func request(_ slot: RingSchedule.Slot, quiet: Bool = false) -> UNNotificationRequest {
@@ -542,6 +657,15 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         // the Mac's wake at a ring (and any other) arms the backup again from the rings kept
         ChumbyBackupAlarm.shared.rearm()
+        // 12-25: a push got here, so the Mac may be reachable again: whatever it is still owed goes now (RingPost), first of
+        // all the address of a card already up.
+        RingLink.reconcile()
+        RingPost.shared.kick()
+        // the Mac sees a ring coming that this phone has no plan or no backup for (push.js planWake)
+        if let plan = userInfo["plan"] {
+            _ = await chumbyWithin(24) { await Self.makePlan(plan) }
+            if userInfo["ring"] == nil && userInfo["ringPlan"] == nil && userInfo["calendar"] == nil { return .newData }
+        }
         // A new pin (content-available): the list and its card fetched now, so they're there when he opens the app.
         if ChumbyNotify.isPin(userInfo, id: "") {
             _ = await chumbyWithin(20) { await PinStore.shared.pinArrived() }
@@ -567,10 +691,27 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
         guard userInfo["ring"] != nil else { await ChumbyBackupAlarm.shared.settle(); return .noData }
         // a snooze moves the phone's backup alarm; an end cancels it only after a Stop pressed here (ChumbyBackupAlarm.push),
         // done before iOS suspends the app again
-        ChumbyBackupAlarm.shared.push(userInfo)
+        ChumbyBackupAlarm.shared.push(RingTidy.truth(userInfo))
+        // (the card first, at once: iOS may end this wake at any time)
+        async let shown: Void = RingLink.fromMac(userInfo["ring"])
         await ChumbyBackupAlarm.shared.settle()
-        await RingLink.fromMac(userInfo["ring"])
+        await shown
+        await RingPost.shared.settle(6)
         return .newData
+    }
+    // 12-25: a phone last open while the Chumby was off the network had no plan for the next
+    // ring, and made none until it was opened again. The Mac's push now has it make one, behind the Lock Screen: its
+    // notices at the ring's second and its backup alarms. From the Chumby's own list when it answers from here, else from
+    // the rings in the push itself. (The card needs the app open; the Mac starts that one by push.)
+    static func makePlan(_ any: Any) async {
+        if let s = await RingWays.shared.state() {
+            ChumbyBackupAlarm.shared.sync(state: s)
+            RingPlanner.sync(state: s)
+        } else if let p = BackupPlan.pushed(any) {
+            RingPlanner.sync(rings: ChumbyBackupAlarm.shared.sync(pushed: p), readAt: p.at)
+        }
+        await ChumbyBackupAlarm.shared.settle()
+        await RingPlanner.settle()
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         ChumbyNotify.shared.got(deviceToken.map { String(format: "%02x", $0) }.joined())

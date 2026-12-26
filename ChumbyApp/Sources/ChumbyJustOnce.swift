@@ -99,13 +99,19 @@ extension ChumbyModel {
         if old?.alarm.key == one.key { return "That’s already set just this once." }
         // In one request where the Chumby can (a=once): the one-off added and the usual ring skipped in a few seconds,
         // rather than three saves and a skip over 20 to 70. An older Chumby goes the long way below.
+        let skipBefore = deviceState.skipped.flatMap { $0.date > Date() ? $0 : nil }
         switch await onceInOne(original, due: due, one: one) {
         case .done:
             if let old, old.alarm.key != one.key, old.alarm.name != one.name {
                 if let why = await save(.delete(old.alarm)) { return "Set. But the earlier \(old.at.formatted(date: .omitted, time: .shortened)) ring couldn’t be removed, so it rings too: \(why)" }
             }
             return nil
-        case .failed(let why): return why
+        case .failed(let why):
+            // 12-25: "Nothing was changed" was said after "Replace and set" had taken his earlier skip away with it.
+            if replacing, let was = skipBefore, deviceState.skipped.map({ $0.name == was.name && abs($0.at - was.at) < 60 }) != true {
+                return why.replacingOccurrences(of: " Nothing was changed.", with: "") + " The earlier skip is gone too, so the \(was.date.formatted(date: .omitted, time: .shortened)) alarm rings."
+            }
+            return why
         case .older: break
         }
         // 1. Kept switched off, so it's not a new alarm when it's switched on.
@@ -191,7 +197,7 @@ extension ChumbyModel {
     // After a save the panel re-reads its list (a=state says "pending" until the hook has it in, apply.sh), and its
     // hook answers no skip request until then. A skip asked for straight after the one-off's two saves went
     // unconfirmed within the few seconds allowed, was taken back, and the one-off with it (11-08).
-    private func waitForPanel() async {
+    func waitForPanel() async {
         guard let api else { return }
         for _ in 0..<20 {
             if let s = try? JSONDecoder().decode(ChumbyState.self, from: await api.fresh("state")), !s.pending { return }
@@ -228,11 +234,14 @@ extension ChumbyModel {
         if j.pinned {
             letGo("skip")
             let asked = deviceState.chumbyNow
-            await unskip(settle: false)
+            // The screen keeps "just this once" until the whole undo is done, then shows what the Chumby holds.
+            defer { skipShownAsIs() }
+            await unskip(settle: false, shown: false)
             if let f = failed("skip") { return f }
             // Only once the Chumby itself says the skip is off does the one-off go: with the skip still on and the one-off
             // removed, nothing would ring. Unconfirmed, the one-off stays, so both ring.
             guard let api, await chumbyUnskipConfirmed(api, since: asked) else { return chumbyUnskipDoubt }
+            return await save(.delete(j.alarm))
         }
         return await save(.delete(j.alarm))
     }

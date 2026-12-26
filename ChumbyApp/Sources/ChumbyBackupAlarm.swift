@@ -226,6 +226,13 @@ final class ChumbyBackupAlarm: ObservableObject {
         sync(rings: BackupPlan.rings(in: s, now: Date()), escalation: BackupPlan.Escalation(s.escalate), ends: s.ends,
              length: { n in lengths[n].map { $0 > 0 ? $0 : 30 } ?? 30 })
     }
+    // From the Mac's push alone (BackupPlan.pushed): the rings kept, with its own in place of those it speaks for. Answers
+    // the whole list, for the phone's own notices (RingPlanner).
+    func sync(pushed p: BackupPlan.Pushed) -> [BackupPlan.Ring] {
+        let rings = BackupPlan.merged(kept: wanted ?? [], p)
+        sync(rings: rings, escalation: p.escalation)
+        return rings
+    }
     // The setting changed: start or stop at once, from the rings last read.
     func settingsChanged() { queue { [self] in await apply() } }
     // Every wake of the app (launch, foreground, background refresh, the Mac's push at the ring): arm again from the rings

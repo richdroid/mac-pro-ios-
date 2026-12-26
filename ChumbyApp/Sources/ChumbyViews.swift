@@ -32,7 +32,9 @@ struct ChumbyApp: App {
                 .font(.custom("Trebuchet MS", size: 16))
                 .toggleStyle(SwitchToggleStyle(tint: ChumbyPalette.on))
                 .onChange(of: phase) { _, p in
-                    if p == .active { ChumbyBackupAlarm.shared.rearm(); model.start(); RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() }; Task { await PinStore.shared.refresh() } } else { model.stop() }
+                    // (12-25: Control Center pulled down, a system alert or the app switcher is not leaving: the readings go on
+                    // through it. Each used to stop them, and coming back began everything again, the ring's sweep with it.)
+                    if p == .active { ChumbyBackupAlarm.shared.rearm(); if !model.running { model.start() }; RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); RingLink.reconcile(); RingPost.shared.kick(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() }; Task { await PinStore.shared.refresh() } } else if p == .background { model.stop() }
                     #if os(iOS)
                     if p == .background { CalendarWake.shared.scheduleRefresh() }
                     if p != .active { model.widgetsOnLeaving() }
@@ -716,7 +718,7 @@ struct RootView: View {
         }
         .onAppear {
             BackFinder.start()
-            if ["ringscreen", "ringfail", "ringpagedemo", "ringpagestop"].contains(ChumbyModel.pose) { model.ringScreen = true }
+            if ["ringscreen", "ringfail", "ringpagedemo", "ringpagestop", "ringpageend"].contains(ChumbyModel.pose) { model.ringScreen = true }
             if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }
         }
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.confirmedNote).receive(on: DispatchQueue.main)) { n in
@@ -724,6 +726,7 @@ struct RootView: View {
         }
         // The Chumby says it holds a press for its panel (slow, or restarting): the page says so in place of "Stopping…".
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.waitingNote).receive(on: DispatchQueue.main)) { _ in model.ringWaiting() }
+        .onReceive(NotificationCenter.default.publisher(for: RingDesk.cannotNote).receive(on: DispatchQueue.main)) { n in model.ringCannotReach(stop: n.object as? String != RingDesk.Kind.snooze.rawValue) }
         .fillCover(isPresented: $model.needsAddress) { ConnectionView().environmentObject(model).interactiveDismissDisabled(model.api == nil) }
         // The Chumby's backup birdsong, looked for while the app is up (ChumbyBirdsong.swift).
         .task { await model.watchBirdsong() }
@@ -2523,6 +2526,7 @@ struct ChannelsTab: View {
 struct NowPlaying: View {
     @EnvironmentObject var model: ChumbyModel
     @ObservedObject private var art = SongArt.shared
+    @ObservedObject private var radio = RadioStore.shared
     @AppStorage("lastVolume") private var lastVolume = 4
     let tab: Int
     let failID: String
@@ -2563,7 +2567,11 @@ struct NowPlaying: View {
         // What's named, as one thing: cover and words change together in one fade (11-12 gate: a failed start blanked the
         // cover, then printed "Nothing playing" over the song, then the note came, in three beats).
         let identity = song.map(SongArt.key) ?? (playing ? "playing" + (held?.label ?? "") : stopped ? "stopped" : "none")
+        // The radio (12-25) has the card while it plays, starts or waits paused, unless the Chumby's own player, a song
+        // from the Mac or a station just asked for is what's on: then that is, as before.
+        let onRadio = radio.shown.live && mac == nil && station == nil && !model.state.musicPlaying && !stopping
         VStack(alignment: .leading, spacing: 14) {
+            if onRadio { RadioHead() } else {
             HStack(spacing: 14) {
                 ZStack(alignment: .leading) {
                     HStack(spacing: 14) {
@@ -2629,6 +2637,7 @@ struct NowPlaying: View {
             }
             // Asked again whenever the song changes: it's often nil on first appearance, before state and history arrive.
             .task(id: song.map(SongArt.key)) { if let song, station == nil { art.look(song) } }
+            }
             // Mute is volume 0 (the panel's MusicPlayer setMute never reaches the mixer); Unmute goes back to the last level.
             VolumeSlider(level: model.sys.vol, label: "Volume", commit: set) { shown in
                 Button {
@@ -2822,6 +2831,8 @@ struct SoundsTab: View {
     @State private var pickSong = false
     // The value whose list page is open: a page pushed over Sounds in every posture, with the system's Back.
     @State private var choosing: SoundChooser?
+    // The station search, pushed over Sounds (12-25).
+    @State private var findStation = false
     @StateObject private var draft = MacSongDraft()
     // What he typed starts afresh at each opening of the song picker (the system's sheet, in every posture).
     func openPicker() { draft.clear(); pickSong = true }
@@ -2849,7 +2860,7 @@ struct SoundsTab: View {
     // How calendar alarms ring: the saved set, else how the first one rings now.
     var calendarSound: Alarm? {
         guard wake.rules.enabled || model.state.alarms.contains(where: \.isCalendar) else { return nil }
-        return model.state.calTpl ?? wake.storedSettings ?? model.state.alarms.first(where: \.isCalendar)
+        return wake.sharedSettings(model.state) ?? model.state.alarms.first(where: \.isCalendar)
     }
 
     // One alarm and what it plays, chosen from the same sources the editor offers, sent the careful way.
@@ -2962,6 +2973,13 @@ struct SoundsTab: View {
                 guard f != nil else { return }
                 Task { try? await Task.sleep(nanoseconds: 350_000_000); withAnimation(.snappy) { scroll.scrollTo("pplaynote") } }
             }
+            // For the build's stills (never on the phone): the Radio section brought into view.
+            .task {
+                // The search opened from here, not from the section: folded, the section is below the fold and not made yet.
+                if ChumbyModel.pose == "radiofind" { try? await Task.sleep(nanoseconds: 2_500_000_000); findStation = true; return }
+                guard ChumbyModel.pose == "radiolist" else { return }
+                try? await Task.sleep(nanoseconds: 3_000_000_000); scroll.scrollTo("radiofindrow", anchor: .bottom)
+            }
         }
     }
     var content: some View {
@@ -3049,6 +3067,9 @@ struct SoundsTab: View {
             // Straight under Now, above the stations (Richard, 12-02: "woke up to farther up"; the gate on 12-14 found it
             // back under Pandora on main).
             WokeUpTo()
+            // Radio (12-25): his favourite stations, each played with a tap, and the search. The Now card above names
+            // the station and the song, with Pause and Next.
+            RadioSection(finding: $findStation)
             // His Pandora stations, each played now with a tap (11-25); the Now card above shows it starting, playing, and
             // its Stop. The stations themselves are kept under Stations, beside the alarms that play them.
             if !model.state.pandora.isEmpty {
@@ -3180,9 +3201,11 @@ struct SoundsTab: View {
                 } } footer: { if let scanNote { SectionFoot(scanNote) } }
         }
         .seaList()
-        .refreshable { await model.loadSys(); await model.loadState(); await model.loadSongs(force: true) }
+        .refreshable { await model.loadSys(); await model.loadState(); await model.loadSongs(force: true); await RadioStore.shared.load() }
+        .radioWatch(on: model.tab == 3)
         // A value's list is pushed (the system's Back and edge swipe) in every posture.
         .navigationDestination(isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } })) { SoundChooserPushed() }
+        .navigationDestination(isPresented: $findStation) { RadioFindPage() }
         .fillCover(isPresented: $pickSong) { MacSongPicker(draft: draft).environmentObject(model) }
         .alert("Add a Pandora station", isPresented: $addStation) {
             TextField("Pandora link", text: $stationLink).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -3839,10 +3862,22 @@ struct SkipCard: View {
         Calendar.current.isDateInToday(d) ? "Today" : Calendar.current.isDateInTomorrow(d) ? "Tomorrow" : d.formatted(.dateTime.weekday(.wide))
     }
     // A skip whose time has gone is over, even before the Chumby's next answer says so (a kept copy on opening, say).
-    private var skipped: SkippedAlarm? { model.state.skipped.flatMap { $0.date > Date() ? $0 : nil } }
+    // 12-25: and one on a later ring gives way to whatever rings before it (a nap set after the skip, an earlier one-off):
+    // the card is for what rings next, and showed only "Skipped 11:00" with the nap in 20 minutes nowhere on Home.
+    private var skipped: SkippedAlarm? { laterSkip == nil ? standingSkip : nil }
+    private var standingSkip: SkippedAlarm? { model.state.skipped.flatMap { $0.date > Date() ? $0 : nil } }
+    // The skip standing on a ring after the next one. The Chumby keeps one skip, so the next ring has no Skip key then
+    // (it would quietly take the other skip away); a nap keeps its Cancel.
+    private var laterSkip: SkippedAlarm? {
+        guard let k = standingSkip, let n = model.nextRing(), n.at < k.date.addingTimeInterval(-30) else { return nil }
+        return k
+    }
     // What the card shows, moved in one explicit transaction so the colour, the heading and the strike change together
     // (left to the model's change, the slab and strike cut in a single frame).
     @State private var shown: Bool?
+    // Skipped, and not a ring moved for once (which stands on a skip of its own): followed as one value, so a moved ring
+    // put back goes straight to the usual one. Followed as the skip alone, the card was "Skipped" for a moment between.
+    private var resting: Bool { skipped != nil && moved == nil }
     // Between a tap and the Chumby's answer: the card shows what was asked for at once (the model does), and a small
     // mark beside the heading says the Chumby is still being told; the controls themselves never turn into a spinner.
     // Undo is there the moment it's skipped, so he never waits to take it back. Taps are sent in the order he made
@@ -3975,7 +4010,7 @@ struct SkipCard: View {
         if model.stateKnown && model.state.skipKnown && !model.dead,
            let next = movedOne.flatMap({ j in j.original.map { (j.at, $0.name) } }) ?? skipped.map({ ($0.date, $0.name) }) ?? model.nextRing().map({ ($0.at, $0.alarm.name) }) {
             // Moved for one ring, the card stays awake: it isn't a skip.
-            let asleep = (shown ?? (skipped != nil)) && moved == nil
+            let asleep = (shown ?? resting) && moved == nil
             let editable = asleep ? nil : changeable
             VStack(alignment: .leading, spacing: 8) {
                 // One slab that only changes colour, night laid over day, so it never thins to the sea between states;
@@ -4011,7 +4046,7 @@ struct SkipCard: View {
                                 if asleep {
                                     key("Undo", label: "Undo the skip, so the \(time(next.0)) alarm rings") { send(false) }
                                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                                } else if moved == nil {
+                                } else if moved == nil, napNext || laterSkip == nil {
                                     key(napNext ? "Cancel" : "Skip", napNext ? "xmark" : "forward.end.fill",
                                         label: napNext ? "Cancel the nap" : "Skip the \(time(next.0)) alarm, \(day(next.0))") { if !pending { send(true) } }
                                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
@@ -4029,8 +4064,8 @@ struct SkipCard: View {
                 JustOnceMenu().padding(.leading, 18).transition(.opacity)
             }
             .animation(.easeOut(duration: 0.12), value: pending)
-            .onChange(of: skipped != nil) { _, now in withAnimation(.easeInOut(duration: 0.35)) { shown = now } }
-            .onAppear { shown = skipped != nil }
+            .onChange(of: resting) { _, now in withAnimation(.easeInOut(duration: 0.35)) { shown = now } }
+            .onAppear { shown = resting }
             // For the shot: the ring's sheet open from Home, once the Chumby's list is in (on appearing there's nothing
             // to change yet). "justoncemoved": the same, opened on a ring already moved.
             .task(id: (changeable?.id ?? "") + (model.stateConfirmed ? "!" : "")) {
@@ -4046,6 +4081,30 @@ struct SkipCard: View {
                 Self.demoed = true
                 try? await Task.sleep(nanoseconds: 3_000_000_000); send(true)
                 try? await Task.sleep(nanoseconds: 4_000_000_000); send(false)
+            }
+            // For the build's films (12-25). "skiplate": Skip, then Undo, on a Chumby whose panel takes 12 s to pin (the
+            // mock's livepin scenes): the card must hold each without flipping back. "skipnapdemo": Skip, a 20-minute nap
+            // set while the skip sits on the later ring (the card shows the nap, with Cancel), the nap called off, Undo.
+            .task {
+                guard ["skiplate", "skipnapdemo", "backusualdemo"].contains(ChumbyModel.pose), !Self.demoed else { return }
+                Self.demoed = true
+                // "backusualdemo": the next ring moved ten minutes later for once, then "Back to" pressed: the card goes
+                // from the moved ring to the usual one with no "Both will ring" between.
+                if ChumbyModel.pose == "backusualdemo" {
+                    for _ in 0..<50 where !model.stateConfirmed { try? await Task.sleep(nanoseconds: 100_000_000) }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if case .ok(let a, let due, _) = model.justOnceOffer() { _ = await model.justOnce(a, due: due, at: due.addingTimeInterval(600), settings: a) }
+                    try? await Task.sleep(nanoseconds: 5_000_000_000); send(false)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 3_000_000_000); send(true)
+                if ChumbyModel.pose == "skiplate" {
+                    try? await Task.sleep(nanoseconds: 30_000_000_000); send(false)
+                } else {
+                    try? await Task.sleep(nanoseconds: 4_000_000_000); await model.nap(20)
+                    try? await Task.sleep(nanoseconds: 6_000_000_000); await model.cancelNap()
+                    try? await Task.sleep(nanoseconds: 4_000_000_000); send(false)
+                }
             }
             // It shares its slot with the ringing card, which hides it by opacity alone (HomeView.controls).
             .transition(.opacity)

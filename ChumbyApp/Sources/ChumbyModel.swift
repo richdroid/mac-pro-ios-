@@ -72,7 +72,7 @@ final class ChumbyModel: ObservableObject {
     // The full-screen ringing page (ChumbyRing.swift): up when the ring's notification or its Lock Screen card is tapped,
     // and by itself when the app is in front as an alarm starts to sound. `ringHint` is what the tap itself said, shown
     // until the Chumby's own reading arrives.
-    @Published var ringScreen = false { didSet { if ringScreen != oldValue { RingPresenter.sync(self) } } }
+    @Published var ringScreen = false { didSet { if ringScreen != oldValue { ChumbyNotify.ringPageUp = ringScreen; RingPresenter.sync(self) } } }
     // The ringing page is over the tabs: from the moment it is put up until it is off the display again. Under it
     // nothing on a tab moves (RootView): a ring that ended there left Home's ringing card fading as the page went, the
     // device still where a ring puts it and the next alarm's card unseen (film stopqueued-openup 36.6 to the end, 12-23).
@@ -96,8 +96,20 @@ final class ChumbyModel: ObservableObject {
     // The desk's word that the Chumby holds the press (RingDesk.waitingNote): said in place of "Stopping…" at once.
     func ringWaiting() {
         guard ringWorking != nil else { return }
-        withAnimation(.easeOut(duration: 0.2)) { ringWorking = RingFollow.waitingWords }
+        withAnimation(.easeOut(duration: 0.2)) { ringWorking = RingFollow.waitingWords; ringCannot = nil }
     }
+    // No way to the Chumby answered the press on its way (RingDesk.cannotNote, 12-25): said on the page and on Home's card at
+    // once, "Can't reach the Chumby. Stop it there.", for as long as the press is still being tried.
+    @Published private(set) var ringCannot: String?
+    func ringCannotReach(stop: Bool) {
+        guard ringWorking != nil, ringCannot == nil else { return }
+        withAnimation(.easeOut(duration: 0.2)) { ringCannot = RingSend.cant(stop: stop) }
+        Haptic.fire(.warn)
+    }
+    // How the newest rings ended, by the Chumby's own notes, read as a ring went quiet (watchRing): the page's last words.
+    @Published private(set) var ringEnds: [RingEnd] = []
+    // The page is going without knowing how the ring ended (another reading said it was quiet first): asked now.
+    func askRingEnds() async { if let e = await RingWays.shared.ends(), e != ringEnds { ringEnds = e } }
     // One sentence everywhere for a press the Chumby took and hasn't confirmed (card, notification, app).
     static let unconfirmed = StopSteps.unconfirmed
     private var readingAt = Date()
@@ -140,8 +152,7 @@ final class ChumbyModel: ObservableObject {
     private(set) var api: ChumbyAPI?
     private var loops: [Task<Void, Never>] = []
     private var failureClear: Task<Void, Never>?
-    var editingAlarm = false { didSet { if editingAlarm { releaseHeld() } else if let s = heldAdopt { heldAdopt = nil; adopt(s) } } }
-    private var heldAdopt: ChumbyState?
+    var editingAlarm = false { didSet { if editingAlarm { releaseHeld() } } }
     var unreachable: Bool { offline || dead }
     // One fact, said one way everywhere (2026-11-11 gate). "The Mac" only when the Mac is in the path.
     // (Not switched by route: while failing, the app alternates routes every few seconds, and the words must hold still.)
@@ -212,6 +223,8 @@ final class ChumbyModel: ObservableObject {
         CalendarWake.shared.saved = { [weak self] s in self?.adopt(s) }
         // Said at the next alarm's card, where a skip not confirmed is, and it stays until put away.
         AlarmWriter.unsure = { why in Task { @MainActor [weak self] in self?.fail("skip", why) } }
+        // Every save of his alarms carries the calendar's part with it (12-25, HeldDay).
+        AlarmWriter.companion = { await MainActor.run { CalendarWake.shared.heldFix().map { fix in { (s: inout ChumbyState) in _ = fix(&s) } } } }
         ScrollHold.onRelease = { [weak self] in self?.releaseHeld() }
         // What waited for a slide lands as it ends, simply there, as on the Mac Pro app (Model.start).
         NavTransit.shared.onEnd = { [weak self] in
@@ -268,15 +281,18 @@ final class ChumbyModel: ObservableObject {
         }
     }
     private func releaseHeld() {
+        // (a reading is only held while its ring says what is shown: whatever the ring has done since stands)
         if heldSys != nil || heldState != nil { SwipeLog.note("held readings landed") }
-        if let h = heldSys { heldSys = nil; if var v = try? JSONDecoder().decode(Sys.self, from: h.data) { if !h.fresh { v.ring = sys.ring }; applySys(v, data: h.data, fresh: h.fresh, takenAt: h.at) } }
+        if let h = heldSys { heldSys = nil; if var v = try? JSONDecoder().decode(Sys.self, from: h.data) { v.ring = sys.ring; applySys(v, data: h.data, fresh: h.fresh, takenAt: h.at) } }
         if let h = heldState { heldState = nil; if Date() >= stateHold { applyState(h.state, data: h.data, recent: h.recent) } }
         if let h = heldChannels { heldChannels = nil; applyChannels(h.list, data: h.data) }
         if let h = heldSongs { heldSongs = nil; applySongs(h) }
     }
-    // A list just saved from elsewhere in the app, as the Chumby now holds it. Kept back while an alarm is open in the editor.
+    // A list just saved from elsewhere in the app, as the Chumby now holds it.
+    // 12-25: no longer kept back while an editor is open. Readings land under an editor anyway, and the list kept back
+    // came down as the editor closed, over the newer one its own Save had just shown: the row went back to the old time
+    // for some seconds after "saved", and a "just this once" set from the editor went unseen.
     func adopt(_ s: ChumbyState) {
-        if editingAlarm { heldAdopt = s; return }
         took(s)
         stateHold = Date().addingTimeInterval(3)
         WidgetCenter.shared.reloadAllTimelines()
@@ -320,6 +336,7 @@ final class ChumbyModel: ObservableObject {
                 }
             },
             Task { [weak self] in await self?.loadChannels() },
+            Task { [weak self] in await self?.watchRing() },
         ]
     }
     func stop() { running = false; loops.forEach { $0.cancel() }; loops = []; stoppedAt = Date() }
@@ -343,6 +360,64 @@ final class ChumbyModel: ObservableObject {
     }
     private var lastMacTry = Date.distantPast
     private var staleReadings = 0
+
+    // MARK: The ring, asked for itself (12-25)
+    // While an alarm rings, or its page is up, the Chumby's own ring line (a=ring) is read at once and then every second and
+    // a half, whichever way answers (RingWays): a Stop on the Chumby shows here within about two seconds. Before, the page
+    // went by the status reading, every 4 s and up to ten seconds old, and by nothing at all while the Mac was out of reach.
+    // Through a snooze every 5 s; else not at all (the status reading sees a ring begin, and the first look on opening).
+    private var ringHeardAt = Date.distantPast
+    private func watchRing() async {
+        var kept = Date(), first = true
+        while !Task.isCancelled {
+            let r = sys.ringing
+            // 12-25: while something he just set is held on screen (`hold`: up to 10 s, begun again at each notch of the time wheel)
+            // the ordinary reading waits, and a ring that began then was not shown until it let go. The ring's own line is read.
+            let held = Date() < sysHold
+            let every: Double? = first || ringScreen || r?.snoozed == false ? (direct ? 3 : 1.5) : r != nil ? 5 : held ? 3 : nil
+            first = false
+            // (a press on its way does its own reading, and its answer is the one shown)
+            if every != nil, ringWorking == nil, !staticPose {
+                if await readRing(), let s = sys.ringing, !s.snoozed, Date().timeIntervalSince(kept) > 60 { kept = Date(); await ChumbyRingCard.keep() }
+            }
+            try? await Task.sleep(nanoseconds: UInt64((every ?? 1) * 1_000_000_000))
+        }
+    }
+    // The build's posed stills keep the ring they were given.
+    private var staticPose: Bool { ["ringscreen", "ringfail"].contains(Self.pose) }
+    private func readRing() async -> Bool {
+        func ask(_ fresh: Bool) async -> (now: RingNow, at: Date)? {
+            guard let r = try? await RingWays.shared.line(fresh: fresh), let n = try? JSONDecoder().decode(RingNow.self, from: r.data), r.age <= 10 else { return nil }
+            return (n, Date().addingTimeInterval(-r.age))
+        }
+        func quiet(_ n: RingNow) -> Bool { var s = Sys(); s.ring = n.ring; return s.ringing == nil }
+        guard var got = await ask(false), !Task.isCancelled else { return false }
+        // Gone quiet: how it ended is asked (the Chumby's own note settles it), and with no note yet the line once more, since
+        // one empty line can be the hook between two of its own steps (the Mac asks twice too: push.js).
+        if let was = sys.ringing, quiet(got.now), !got.now.birdsong {
+            func noted() async -> Bool {
+                ringEnds = await RingWays.shared.ends() ?? ringEnds
+                return ringEnds.contains { RingSend.plain($0.name) == RingSend.plain(was.name) && abs(Date().timeIntervalSince1970 - $0.t) < 20 && $0.kind != "snooze" }
+            }
+            if !(await noted()) {
+                guard let again = await ask(true) else { return false }
+                got = again
+                if quiet(again.now), !again.now.birdsong { _ = await noted() }
+            }
+        }
+        guard !Task.isCancelled, ringWorking == nil, got.at > ringHeardAt else { return true }
+        ringHeardAt = got.at
+        let line = RingReading.believed(got.now.ring, shown: sys.ring, takenAt: got.at, stoppedAt: ringStoppedAt, snoozedAt: ringSnoozedAt)
+        let ended = sys.ringing != nil && !got.now.birdsong
+        if let b = got.now.backup, b.on, birdsong == nil, Date() >= birdsongQuietUntil { withAnimation(.snappy) { birdsong = b } }
+        var s = sys; s.ring = line
+        readingAt = got.at
+        if line != sys.ring { sysBytes = Data() }
+        applySys(s, data: nil, fresh: true, takenAt: got.at)
+        // Its card and "Alarm ringing" go with it, a snooze's card too; the Mac's quiet "ended" line, if any, stays.
+        if ended, sys.ringing == nil { Task { await ChumbyRingCard.tidy(RingTidy.Word(kind: .ended)) } }
+        return true
+    }
 
     func loadSys() async {
         guard self.api != nil else { needsAddress = true; return }
@@ -375,12 +450,19 @@ final class ChumbyModel: ObservableObject {
             // believed (RingReading; the Mac's copy can be ten seconds old).
             s.ring = RingReading.believed(s.ring, shown: sys.ring, takenAt: Date().addingTimeInterval(-r.age), stoppedAt: ringStoppedAt, snoozedAt: ringSnoozedAt)
             readingAt = Date().addingTimeInterval(-r.age)
+            // Nor over a newer word from the Chumby's own ring line (readRing).
+            if readingAt < ringHeardAt { s.ring = sys.ring }
+            // Nor alone the end of a ring: while its own line is being read, that settles it (readRing asks twice, and how it
+            // ended). One empty line here took the page away with "The alarm is over", the card still ringing under it and
+            // the right words a moment behind (12-25, the replay).
+            let settled = RingReading.settles(ended: sys.ringing != nil && s.ringing == nil, pressed: ringWorking != nil, lineAt: ringHeardAt, now: Date())
+            if !settled { s.ring = sys.ring; if sys.ringing?.snoozed == true { Task { _ = await readRing() } } }
             if let sent = sentAccounts, readingAt > sent.after { sentAccounts = nil; if s.tw != sent.list { fail("twset", Self.half) } }
             // Not while a page is moving: a row changing height mid-bounce snaps the page back. A ring starting,
             // snoozing or ending never waits.
             if parks, s.ringing == sys.ringing { SwipeLog.note("sys held"); heldSys = (r.data, fresh, readingAt); return }
             SwipeLog.note("sys landed")
-            applySys(s, data: r.data, fresh: fresh, takenAt: readingAt)
+            applySys(s, data: settled ? r.data : Data(), fresh: fresh, takenAt: readingAt)
         } catch is CancellationError {
         } catch ChumbyError.busy {
             // The Mac answered and its queue to the Chumby was busy: shown as struggling, and it neither switches routes nor
@@ -409,16 +491,19 @@ final class ChumbyModel: ObservableObject {
             if now.timeIntervalSince(troubleSince ?? now) >= Self.patience, fallback.isEmpty || triedRoutes.count == 2 { set(\.offline, true) }
         }
     }
-    private func applySys(_ s: Sys, data: Data, fresh: Bool, takenAt: Date) {
-        sysBytes = fresh ? data : Data()
+    // `data` nil: only the ring is new (readRing); the rest of `s` is what is shown already.
+    private func applySys(_ s: Sys, data: Data?, fresh: Bool, takenAt: Date) {
+        var s = s
+        if let data { sysBytes = fresh ? data : Data() }
         // A level he just set shows until a reading taken after it could have landed says otherwise (VolumeHold), the
         // same rule for every reading, parked or not. While it shows over the reading, the same bytes are read again
         // rather than skipped, so the Chumby's own level comes back if the hold lets go.
-        var s = s
-        if s.vol >= 0 { reportedVol = s.vol }
-        let v = VolumeHold.shown(reported: s.vol, takenAt: takenAt, hold: volumeHold, now: Date())
-        volumeHold = v.hold
-        if v.vol != s.vol { s.vol = v.vol; sysBytes = Data() }
+        if data != nil {
+            if s.vol >= 0 { reportedVol = s.vol }
+            let v = VolumeHold.shown(reported: s.vol, takenAt: takenAt, hold: volumeHold, now: Date())
+            volumeHold = v.hold
+            if v.vol != s.vol { s.vol = v.vol; sysBytes = Data() }
+        }
         do {
             if s.ringing?.snoozed == true, sys.ringing?.snoozed != true { snoozedAt = sys.ringing == nil ? nil : Date() }
             if s.ringing == nil, snoozedAt != nil { snoozedAt = nil }
@@ -461,14 +546,15 @@ final class ChumbyModel: ObservableObject {
                     // while one plays (ringWentQuiet, ChumbyBirdsong.swift).
                     Task { await ringWentQuiet(asOf: asOf) }
                 }
-                ringReadings += 1
+                // (one that only says it rings on tells the page nothing new)
+                if data != nil || s.ringing == nil || sys.ringing == nil { ringReadings += 1 }
             }
             // A ring starting, snoozing or ending on the Chumby moves the page as one, never in a single frame.
             // Day or night changed on the Chumby itself (its own button, its schedule), seen here: the widget is told.
             let nightChanged = s.night != sys.night && seenAt != nil
             if s.ringing != sys.ringing { withAnimation(Self.ringChange(to: s.ringing)) { sys = s } } else if s != sys { sys = s }
             if nightChanged { nightChangedAt = Date(); WidgetCenter.shared.reloadAllTimelines() }
-            try? data.write(to: Self.cache("sys"), options: .atomic)
+            try? data?.write(to: Self.cache("sys"), options: .atomic)
         }
     }
     // Assigns only a different value, so a poll that finds nothing new publishes nothing.
@@ -507,6 +593,7 @@ final class ChumbyModel: ObservableObject {
         if !recent && stateConfirmed { return false }
         if r.data == stateBytes { if recent, !stateConfirmed { stateConfirmed = true }; return recent }
         guard Date() >= stateHold, let s = try? JSONDecoder().decode(ChumbyState.self, from: r.data) else { return true }
+        ChumbyClock.note(chumbyNow: s.now, age: r.age)
         // Not while a page is moving (see releaseHeld). The ring is sys's, which never waits.
         if recent { checkLists(s, takenAt: Date().addingTimeInterval(-r.age)) }
         if parks { SwipeLog.note("state held"); heldState = (r.data, s, recent); return recent }
@@ -569,10 +656,16 @@ final class ChumbyModel: ObservableObject {
         // A channel just chosen stays shown until the Chumby reports it, or 20 s pass: a switch takes the panel longer than
         // the 5 s hold, and the old channel came back in between, so the switcher looked like it hadn't worked (Richard,
         // 2026-11-07: "channel switcher in home screen is buggy or doesnt work").
+        // (kept only while the one-off it belongs to is in the list: once that is gone the same redraw shows the usual
+        // ring, not "Skipped · Undo" for a frame or more)
+        shown = shown.withSkip(asked: nil, kept: skipKept)
         if let c = chosenChannel, Date().timeIntervalSince(c.at) < 20, shown.channel != c.name { shown.channel = c.name }
         state = shown
     }
     private var skipWanted: (skipped: SkippedAlarm?, until: Date)?
+    // The screen shows the Chumby's own skip again (after an undo that kept it on screen while it worked).
+    private var skipKept: SkippedAlarm?
+    func skipShownAsIs() { guard skipKept != nil else { return }; skipKept = nil; relay() }
     func loadChannels() async {
         guard let api, let r = try? await fetch("chlist", from: api), r.data != channelBytes, let c = try? JSONDecoder().decode(ChannelList.self, from: r.data) else { return }
         if parks { heldChannels = (r.data, c); return }
@@ -687,7 +780,7 @@ final class ChumbyModel: ObservableObject {
         failureClear?.cancel()
         failureClear = Task { [weak self] in try? await Task.sleep(nanoseconds: 6_000_000_000); if !Task.isCancelled { self?.clearFail(id) } }
     }
-    func failed(_ id: String) -> String? { kept[id] ?? (failure?.id == id ? failure?.text : nil) }
+    func failed(_ id: String) -> String? { (id == "ring" ? ringCannot : nil) ?? kept[id] ?? (failure?.id == id ? failure?.text : nil) }
     func clearFail(_ id: String) {
         let row = "row:" + id
         guard let was = failure, was.id == id, !fading.contains(row) else { return }
@@ -892,6 +985,13 @@ final class ChumbyModel: ObservableObject {
         if stop { withAnimation(Self.stopSpring) { sys.ring = ""; snoozedAt = nil }; ringHint = nil }
         else if !r.snoozed { withAnimation(Self.ringSpring) { sys.ring = "s\t\(r.name)\t\(r.sound)" + (until.map { "\t\(Int($0))" } ?? ""); snoozedAt = Date() } }
     }
+    // The ring a press here is for: its name, and when it began (the Chumby's own note, or what the notice said), so a press
+    // that has to wait for a way through is never carried out on another (RingSend).
+    private var ringPressed: (name: String?, at: Double?) {
+        let name = sys.ringing?.name ?? ringHint?.name
+        let began = state.rang.flatMap { r in (name.map { RingSend.plain($0) == RingSend.plain(r.name) } ?? false) && Date().timeIntervalSince1970 - r.t < 3 * 3600 ? r.t : nil }
+        return (name, began ?? ringHint?.at ?? ChumbyRingCard.rang)
+    }
     func ringOff() { ringOffTask() }
     // The same, for a page that waits on the answer (the ringing screen): true once the Chumby says it has stopped. It goes
     // through the one desk the card, the notification and Siri use (RingDesk), so a press here and one on the Lock Screen
@@ -905,9 +1005,11 @@ final class ChumbyModel: ObservableObject {
         let tapped = Date().timeIntervalSince1970
         stopInFlight = true
         withAnimation(.easeOut(duration: 0.2)) { ringWorking = "Stopping…" }
-        guard let api else { stopInFlight = false; ringWorking = nil; fail("ring", "Didn’t stop. \(ChumbyWords.notAnswering)."); return Task { false } }
+        guard api != nil else { stopInFlight = false; ringWorking = nil; fail("ring", "Didn’t stop. \(ChumbyWords.notAnswering)."); return Task { false } }
+        let ring = ringPressed
         return Task {
-            let out = await RingDesk.shared.press(.stop, send: { c in try await api.ring(c) }, read: { try await RingDesk.ringLine(api) })
+            let out = await RingDesk.shared.press(.stop, name: ring.name, at: ring.at)
+            withAnimation(.easeOut(duration: 0.2)) { ringCannot = nil }
             // To the Mac's log with the Chumby's own word for how it went, as every other door's press is.
             Task.detached { await ChumbyRingActions.report("app", "stop", out, since: Date(timeIntervalSince1970: tapped), backup: "the app’s own") }
             hold(0)
@@ -930,6 +1032,12 @@ final class ChumbyModel: ObservableObject {
                 await ChumbyRingCard.over()
                 Task { await ChumbyRingCard.handled() }
                 return true
+            case .past:
+                // that ring is over and another rings: it has the page and its keys, by a reading taken now
+                ChumbyBackupAlarm.shared.handled(name: was.components(separatedBy: "\t").dropFirst().first)
+                await ChumbyRingCard.past(RingSend.Tie(name: ring.name, at: ring.at))
+                _ = await readRing()
+                return false
             case .unconfirmed:
                 // if the Mac reports the ring over within 3 minutes, this was his Stop and the backup goes then
                 ChumbyBackupAlarm.shared.stopUnconfirmed(name: was.components(separatedBy: "\t").dropFirst().first)
@@ -941,7 +1049,7 @@ final class ChumbyModel: ObservableObject {
             case .failed(let why):
                 Task { _ = await ChumbyBackupAlarm.shared.stopAgainNow(name: was.components(separatedBy: "\t").dropFirst().first) }
                 withAnimation(Self.ringSpring) { sys.ring = was }
-                fail("ring", "Didn’t stop. \(why)")
+                fail("ring", why == RingSend.cantStop ? why : "Didn’t stop. \(why)")
                 return false
             }
         }
@@ -955,9 +1063,11 @@ final class ChumbyModel: ObservableObject {
         withAnimation(.easeOut(duration: 0.2)) { ringWorking = "Snoozing…" }
         let began = Date()
         hold(RingDesk.longest + 2)
-        guard let api else { ringWorking = nil; withAnimation(Self.ringSpring) { sys.ring = was; snoozedAt = nil }; fail("ring", "Didn’t snooze. \(ChumbyWords.notAnswering)."); return Task { false } }
+        guard api != nil else { ringWorking = nil; withAnimation(Self.ringSpring) { sys.ring = was; snoozedAt = nil }; fail("ring", "Didn’t snooze. \(ChumbyWords.notAnswering)."); return Task { false } }
+        let ring = ringPressed
         return Task {
-            let out = await RingDesk.shared.press(.snooze, send: { c in try await api.ring(c) }, read: { try await RingDesk.ringLine(api) })
+            let out = await RingDesk.shared.press(.snooze, name: ring.name, at: ring.at)
+            if !ringStopping { withAnimation(.easeOut(duration: 0.2)) { ringCannot = nil } }
             Task.detached { await ChumbyRingActions.report("app", "snooze", out, since: began, backup: "the app’s own") }
             // A Stop pressed while this Snooze was on its way has the card now ("Stopping…", its own hold on readings):
             // whatever the Snooze came to, the Stop's answer is the one shown.
@@ -993,6 +1103,10 @@ final class ChumbyModel: ObservableObject {
                 withAnimation(Self.stopSpring) { sys.ring = ""; snoozedAt = nil }
                 await ChumbyRingCard.over()
                 return true
+            case .past:
+                await ChumbyRingCard.past(RingSend.Tie(name: ring.name, at: ring.at))
+                _ = await readRing()
+                return false
             case .unconfirmed:
                 withAnimation(Self.ringSpring) { sys.ring = was; snoozedAt = nil }
                 fail("ring", Self.unconfirmed)
@@ -1000,7 +1114,7 @@ final class ChumbyModel: ObservableObject {
                 return false
             case .failed(let why):
                 withAnimation(Self.ringSpring) { sys.ring = was; snoozedAt = nil }
-                fail("ring", "Didn’t snooze. \(why)")
+                fail("ring", why == RingSend.cantSnooze ? why : "Didn’t snooze. \(why)")
                 return false
             }
         }
@@ -1216,6 +1330,8 @@ final class ChumbyModel: ObservableObject {
             }
             heldCalendar = nil; calendarBefore = nil; calendarWaiting = false
             failedCalendarPick = nil
+            // Nothing went (the Chumby holds no calendar alarm just now): the pick waits on the phone for the next one.
+            CalendarWake.shared.pickWaits = !r.saved && !r.state.alarms.contains { $0.isCalendar && !$0.isOwn }
             landed(r, mark: nil)
             return nil
         } catch ChumbyError.waiting {
@@ -1275,7 +1391,7 @@ final class ChumbyModel: ObservableObject {
     // The same queue as the saves, for a command whose value goes in the address. Returns why it failed, if it did.
     // An answer that never came is no failure here when `asked` says so: the request may have been carried out, so the caller
     // reads the Chumby for it (12-24: "Couldn't skip it" was said of a skip that stood, and the morning was silent).
-    private func sendInOrder(_ action: String, extra: String, lostIsAsked: Bool = false) async -> String? {
+    private func sendInOrder(_ action: String, extra: String, lostIsAsked: Bool = false, lost: (() -> Void)? = nil) async -> String? {
         let number = (newestSave[action] ?? 0) + 1
         newestSave[action] = number
         let before = saveTail
@@ -1283,7 +1399,7 @@ final class ChumbyModel: ObservableObject {
         let task = Task { [weak self] in
             await before?.value
             guard let self, self.newestSave[action] == number else { return }
-            do { try await self.api?.post(action, extra: extra) } catch { if !(lostIsAsked && ChumbyAPI.lost(error)) { failure = AlarmWriter.explain(error) } }
+            do { try await self.api?.post(action, extra: extra) } catch { if !(lostIsAsked && ChumbyAPI.lost(error)) { failure = AlarmWriter.explain(error) } else { lost?() } }
         }
         saveTail = task
         await task.value
@@ -1293,16 +1409,44 @@ final class ChumbyModel: ObservableObject {
     // answer replaces it on the next read (it can take a couple of seconds while the panel catches up).
     // Named, so the Chumby pins the skip to the ring shown here, not to whichever it thinks comes first (chumby 2c90cc9).
     func skipNext() async {
-        guard let n = state.nextRing() else { return }
+        // The ring the card shows: the Chumby's own list (nextRing()), never one with a change still on its way laid
+        // over it (12-25: a switch flicked a moment before Skip pinned the skip to another alarm than the card named).
+        guard let n = nextRing() else { return }
         if let why = await skip(n.alarm, at: n.at) { fail("skip", why) }
     }
     // The Chumby's skip, pinned to this alarm's ring at `at` (a=skip name=&at=, epoch minutes). There's only ever one pin:
     // this replaces any other. Nil once it's asked for; otherwise why not. The Chumby's own answer replaces the guess.
     func skip(_ a: Alarm, at: Date, settle: Bool = true) async -> String? {
+        // 12-25: the alarm that took a shift day. Skipped, nothing would ring for the shift until the calendar's update
+        // had gone too, so the shift's wake is switched back on FIRST, in a save of its own; only then is the skip sent.
+        // If that save fails nothing is skipped. If the skip then fails, both ring, which is the safe way round, and said.
+        var broughtBack: PlannedWake?
+        // (no calendar update between the two: it would hold the wake off again while the alarm still takes the day)
+        var paused = false
+        defer { if paused { CalendarWake.shared.resumeUpdates() } }
+        if deviceState.takesTheDay(at) {
+            letGo("skip")
+            paused = true
+            await CalendarWake.shared.pauseUpdates()
+            let wanted = SkippedAlarm(name: a.name, at: at.timeIntervalSince1970, when: a.when)
+            guard let api, let fix = CalendarWake.shared.heldFix(skipping: wanted) else { return Self.skipTakesDay }
+            var back: [PlannedWake] = []
+            do {
+                let r = try await AlarmWriter.shared.edit(api, planned: { s in back = fix(&s); return SavePermit() })
+                // (the panel takes no skip until it has read the saved list in: waited for, as a "just this once" does)
+                if r.saved { stateConfirmed = true; took(r.state); stateHold = Date().addingTimeInterval(3); await waitForPanel() }
+                // Nothing to bring back and the day still his: a wake that can't be told apart, or one about to ring.
+                var asIf = r.state; asIf.skipped = wanted
+                if back.isEmpty, CalendarWake.shared.looseDays(in: asIf).contains(where: { !$0.known }) { return Self.skipTakesDay }
+            } catch { return "Not skipped: the alarm for your shift couldn’t be switched back on first. \(AlarmWriter.explain(error))" }
+            broughtBack = back.first
+        }
         let before = state.skipped
         letGo("skip")
         state.skipped = SkippedAlarm(name: a.name, at: at.timeIntervalSince1970, when: a.when); deviceState.skipped = state.skipped
-        skipWanted = (state.skipped, Date().addingTimeInterval(10))
+        // Shown until the check of it is over (25 s with the check, 12-25: a panel that took 10 to 20 s to pin it showed
+        // "not skipped" with Skip back, then skipped again).
+        skipWanted = (state.skipped, Date().addingTimeInterval(settle ? 25 : 10))
         tick()
         hold(4)
         let minute = Int((at.timeIntervalSince1970 / 60).rounded())
@@ -1316,13 +1460,22 @@ final class ChumbyModel: ObservableObject {
         }
         skipWanted = nil
         state.skipped = before; deviceState.skipped = before
+        if let w = broughtBack {
+            // The day keeps both, as its row says, until he skips again or switches one off.
+            CalendarWake.shared.ringBoth(w.key)
+            let t = { (d: Date) in d.formatted(date: .omitted, time: .shortened) }
+            return "Couldn’t skip the \(t(at)). Both ring: \(t(at)), then \(t(w.wake)) for \(w.shown). \(why)"
+        }
         return "Couldn’t skip it. \(why)"
     }
-    func unskip(settle: Bool = true) async {
+    static let skipTakesDay = "That alarm is the day’s wake-up for your shift. Switch the shift’s alarm on in Alarms first, then skip this one."
+    // `shown` false: the screen keeps the skip until the caller is done (undoJustOnce: with the skip shown gone and the
+    // one-off not yet removed, every page said "Both will ring" with live buttons for the seconds it took, 12-25).
+    func unskip(settle: Bool = true, shown: Bool = true) async {
         let before = state.skipped
         letGo("skip")
-        state.skipped = nil; deviceState.skipped = nil
-        skipWanted = (nil, Date().addingTimeInterval(10))
+        if shown { state.skipped = nil; skipWanted = (nil, Date().addingTimeInterval(settle ? 25 : 10)) } else { skipKept = before }
+        deviceState.skipped = nil
         tick()
         hold(4)
         guard let why = await sendInOrder("unskip", extra: "", lostIsAsked: true) else {
@@ -1356,7 +1509,15 @@ final class ChumbyModel: ObservableObject {
     private func holdForSkipCheck() {
         #if canImport(UIKit)
         endSkipHold()
-        skipHold = UIApplication.shared.beginBackgroundTask(withName: "Chumby skip check") { [weak self] in self?.endSkipHold() }
+        // (ended in the handler by the identifier it captured, whether or not the model is still there)
+        var id = UIBackgroundTaskIdentifier.invalid
+        id = UIApplication.shared.beginBackgroundTask(withName: "Chumby skip check") { [weak self] in
+            MainActor.assumeIsolated {
+                if let self, self.skipHold == id { self.skipHold = .invalid }
+                if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid }
+            }
+        }
+        skipHold = id
         #endif
     }
     private func endSkipHold() {
@@ -1395,10 +1556,21 @@ final class ChumbyModel: ObservableObject {
         let before = state.calOverride
         state.calOverride = on ? 1 : 0; deviceState.calOverride = on ? 1 : 0
         tick()
-        hold(10)
-        guard let why = await sendInOrder("calover", extra: "&v=\(on ? 1 : 0)") else { return }
+        // Longer than the request may take (15 s), so no reading from before it flips the switch back meanwhile.
+        hold(16)
+        // 12-25: an answer lost on the way is not a no. The switch went back with "Couldn't change that" though the
+        // Chumby had taken it, and flipped again at the next reading: the Chumby is read for what it holds instead.
+        var lost = false
+        let why = await sendInOrder("calover", extra: "&v=\(on ? 1 : 0)", lostIsAsked: true, lost: { lost = true })
+        if why == nil, !lost { return }
+        if why == nil, let api, let d = try? await api.fresh("state"), let s = try? AlarmWriter.strict(d), let v = s.calOverride {
+            if (v != 0) == on { return }
+            state.calOverride = v; deviceState.calOverride = v
+            fail("calover", "Couldn’t change that. \(ChumbyWords.notAnswering).")
+            return
+        }
         state.calOverride = before; deviceState.calOverride = before
-        fail("calover", "Couldn’t change that. \(why)")
+        fail("calover", why.map { "Couldn’t change that. \($0)" } ?? "Sent. The Chumby hasn’t confirmed it.")
     }
     // A time wheel changes on every notch, so wait for it to settle.
     private var scheduleSoon: Task<Void, Never>?
@@ -1509,7 +1681,11 @@ final class ChumbyModel: ObservableObject {
         fail("pandora", "Pandora didn’t answer in time. Try again.")
     }
     // What will really ring: always from the Chumby's own list, never from a change that hasn't landed.
-    func nextRing() -> (alarm: Alarm, at: Date)? { deviceState.nextRing() }
+    // With the skip as asked while its answer is awaited: after Undo on a slow panel the card read the Chumby's list with
+    // the skip still pinned and named the ring after it ("Next alarm · Tuesday") for the seconds until the pin went.
+    func nextRing() -> (alarm: Alarm, at: Date)? {
+        deviceState.withSkip(asked: skipWanted, kept: skipKept).nextRing()
+    }
 }
 
 actor OneAtATime {

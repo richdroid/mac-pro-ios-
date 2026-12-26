@@ -629,6 +629,8 @@ do {
     expect(RingReading.believed(ringing, shown: snoozed, takenAt: sec(540), stoppedAt: nil, snoozedAt: t0) == ringing, "the snooze's own re-ring is believed")
     expect(RingReading.believed(ringing, shown: ringing, takenAt: sec(-3), stoppedAt: nil, snoozedAt: t0) == ringing, "a ring still shown as ringing stays as read")
     expect(RingReading.believed("", shown: snoozed, takenAt: sec(-3), stoppedAt: nil, snoozedAt: t0) == "", "nothing ringing is never turned into a ring")
+    expect(!RingReading.settles(ended: true, pressed: false, lineAt: sec(-3), now: t0) && RingReading.settles(ended: true, pressed: false, lineAt: sec(-11), now: t0) && RingReading.settles(ended: true, pressed: false, lineAt: .distantPast, now: t0), "an end is the ring's own line's to say while it answers, and any reading's when it doesn't")
+    expect(RingReading.settles(ended: true, pressed: true, lineAt: sec(-1), now: t0) && RingReading.settles(ended: false, pressed: false, lineAt: sec(-1), now: t0), "a press here, and everything that isn't an end, as before")
     expect(RingReading.believed(ringing, shown: snoozed, takenAt: sec(-3), stoppedAt: sec(-86400), snoozedAt: t0) == snoozed, "yesterday's Stop says nothing about today's ring")
 }
 
@@ -809,6 +811,14 @@ do {
     expect(abs(ChumbyClock.skew + 0.25) < 0.001, "the best reading of the half hour counts, an old copy and a made-up clock don't: \(ChumbyClock.skew)")
     ChumbyClock.note(chumbyNow: here + 2000 + 1, here: here + 2000)
     expect(abs(ChumbyClock.skew - 1) < 0.001, "and readings older than half an hour are let go")
+    ChumbyClock.reset()
+    // (12-25: the only list read before a ring was the Mac's copy, 8 s old, and the card came 8 s late)
+    let copy = Date().timeIntervalSince1970 - 8
+    ChumbyClock.note(chumbyNow: copy)
+    ChumbyClock.note(chumbyNow: copy, age: 8)
+    expect(abs(ChumbyClock.skew) < 0.5 && RingSchedule.lateBy(skew: min(ChumbyClock.skew, 0)) <= 4, "a copy's age is counted: \(ChumbyClock.skew)")
+    ChumbyClock.note(chumbyNow: copy, age: 4000)
+    expect(abs(ChumbyClock.skew) < 0.5, "a copy marked old says nothing of the clock")
     ChumbyClock.reset()
     expect(RingSchedule.isOurs("chumby-ring-29400000") && !RingSchedule.isOurs("chumby-ring") && !RingSchedule.isOurs("chumby-ring-state"), "ids told apart")
     expect(RingSchedule.plan(BackupPlan.rings(in: state((0..<20).map { alarm("A\($0)", "daily", String(600 + $0)) }), now: now), now: now, cards: true).count == RingSchedule.limit, "never more than the limit")
@@ -2111,6 +2121,281 @@ do {
     expect(held == ChumbyWords.taken("airplay") && !held.contains("didn’t get that"), "a held Chumby's no stands alone")
     // A Stop sent and not confirmed has one sentence, on the Now card and on the Lock Screen card alike.
     expect(StopSteps.unconfirmed != ChumbyWords.notDone(ChumbyError.message("No answer")), "not confirmed is not the same as not received")
+}
+
+section("a shift day is never left with no alarm (12-25)")
+do {
+    // A shift at 5 PM, its wake 2:10 PM; a one-time noon alarm took the day, so the wake is held off at noon. "Usual" is the default.
+    let wake = at(2026, 11, 11, 14, 10), one = at(2026, 11, 11, 12)
+    let w = PlannedWake(key: "shift", title: "Desk", start: at(2026, 11, 11, 17), wake: wake, lead: 170, isWork: true)
+    let name = WakePlanner.alarmName(w)
+    let usual = alarm("Usual", "daily", "630"), taker = once("", one), heldOff = once(name, one, on: false)
+    let defaults: Set<String> = [NoWorkDefault.id(usual)], rules = WakeRules()
+    let marks: Set<String> = [HeldDay.mark(name: name, heldAt: mins(one))]
+    func decide(_ s: ChumbyState, skipped: SkippedAlarm? = nil, _ r: WakeRules = rules) -> [String: StandAside] {
+        DayPrecedence.decide([w], alarms: s.alarms, skipped: skipped ?? s.skipped, rules: r, defaults: defaults, now: s.chumbyNow ?? now, calendar: ny, rings: DayPrecedence.ringTimes(s))
+    }
+    func fix(_ s: inout ChumbyState, skipped: SkippedAlarm? = nil, marks m: Set<String> = marks) -> [PlannedWake] {
+        s.releaseHeld([w], aside: decide(s, skipped: skipped), marks: m, dayStartHour: rules.dayStartHour, calendar: ny)
+    }
+    let early = at(2026, 11, 11, 4)     // early that morning
+    // The hole itself: the earlier alarm deleted and nothing more sent. Nothing rings before the shift.
+    var bare = state([usual, heldOff], clock: early)
+    expect(bare.nextRing(after: early).map { $0.at >= w.start } ?? true, "the hole: with the noon alarm gone and the wake still held off, nothing rings before the shift")
+    // (a) each press path, the fix in the same save
+    for (what, change) in [("deleted", AlarmChange.delete(taker)), ("switched off", AlarmChange.toggle(taker, false)),
+                           ("moved after the wake", AlarmChange.replace(taker, once("", at(2026, 11, 11, 16))))] {
+        var s = state([usual, taker, heldOff], clock: early)
+        expect(fix(&s).isEmpty && s.alarms.contains { $0.name == name && !$0.isOn }, "while the noon alarm has the day the wake stays held (\(what))")
+        change.apply(&s)
+        let back = fix(&s)
+        expect(back.count == 1, "the noon alarm \(what): the shift's wake comes back in the same save")
+        let cals = s.alarms.filter { $0.isCalendar }
+        expect(cals.count == 1 && cals[0].isOn && cals[0].time == mins(wake), "one calendar alarm, on, at 2:10 PM (\(what))")
+        expect(s.nextRing(after: at(2026, 11, 11, 13, 1))?.at == wake || what == "moved after the wake", "2:10 PM is what rings next (\(what))")
+        expect(s.ring(of: usual, after: early).map { !ny.isDate($0, inSameDayAs: wake) } ?? true, "the default stays quiet that day (\(what))")
+        // condition 4: a second repair on top changes nothing
+        let before = s.alarms
+        expect(fix(&s).isEmpty && s.alarms == before, "a second repair leaves one alarm, unchanged (\(what))")
+    }
+    // (b) Skip of the alarm that took the day: the wake is switched on first, as if the skip were already there
+    var s = state([usual, taker, heldOff], clock: early)
+    let skip = SkippedAlarm(name: taker.name, at: one.timeIntervalSince1970, when: "once")
+    expect(fix(&s, skipped: skip).count == 1 && s.alarms.contains { $0.name == name && $0.isOn && $0.time == mins(wake) }, "skipping the noon alarm: the wake goes on before the skip is sent")
+    expect(s.nextRing(after: early)?.at == one, "if the skip then fails, both ring: noon first")
+    expect(s.ring(of: s.alarms.first { $0.name == name }!, after: one.addingTimeInterval(60)) == wake, "and 2:10 PM after it")
+    // condition 1: never one he switched off or skipped himself, and never one that can't be told apart
+    var mine = w; mine.skipped = true
+    s = state([usual, heldOff], clock: early)
+    expect(s.releaseHeld([mine], aside: [:], marks: marks, dayStartHour: rules.dayStartHour, calendar: ny).isEmpty, "a day switched off by hand is never brought back")
+    s = state([usual, once(name, wake, on: false)], clock: early)
+    expect(fix(&s).isEmpty && !s.alarms.contains { $0.isCalendar && $0.isOn }, "a wake off at its own minute (switched off or skipped on the Chumby) is never brought back")
+    s = state([usual, heldOff], clock: early)
+    expect(fix(&s, marks: []).isEmpty, "a hold this phone didn't record is not repaired unasked")
+    let unsure = HeldDay.loose([w], in: s, aside: decide(s), marks: [], dayStartHour: rules.dayStartHour, calendar: ny)
+    expect(unsure.count == 1 && !unsure[0].known, "it is found, to be said")
+    // a noon alarm that rang keeps the day: the wake stays off
+    s = state([usual, heldOff], clock: at(2026, 11, 11, 12, 30)); s.rang = Ring(t: one.timeIntervalSince1970, name: "")
+    expect(fix(&s).isEmpty, "the noon alarm rang: the day stays taken, the wake stays held")
+    // condition 2: never a wake that is past or under two minutes away
+    s = state([usual, heldOff], clock: wake.addingTimeInterval(-90))
+    expect(fix(&s).isEmpty, "under two minutes before the wake: left alone")
+    s = state([usual, heldOff], clock: wake.addingTimeInterval(600))
+    expect(fix(&s).isEmpty, "past the wake: left alone")
+    s = state([usual, heldOff], clock: wake.addingTimeInterval(-200))
+    expect(fix(&s).count == 1, "a little over three minutes before: brought back")
+    // already on at its own time beside a stale held copy: nothing doubled
+    s = state([usual, heldOff, once(name, wake)], clock: early)
+    expect(fix(&s).isEmpty && s.alarms.filter { $0.isCalendar && $0.isOn }.count == 1, "already on: no second alarm")
+    // Between the skip's two requests (wake on, the noon alarm not yet skipped) an ordinary update would hold the wake off
+    // again: the hole once more if the skip then lands and the phone locks. So updates wait for the skip's answer.
+    s = state([usual, taker, heldOff], clock: early)
+    _ = fix(&s, skipped: skip)
+    var mid = s
+    _ = mid.applyCalendar([w], settings: nil, keep: nil, aside: decide(mid))
+    mid.skipped = skip
+    expect(!mid.alarms.contains { $0.isCalendar && $0.isOn }, "why: an update between the two requests holds the wake off again")
+    var gate = UpdateGate()
+    gate.hold()
+    expect(!gate.mayRun() && !gate.mayRun(), "while a skip is part-way, no update runs")
+    gate.hold()
+    expect(!gate.release() && !gate.mayRun(), "a second change still part-way keeps it held")
+    expect(gate.release(), "the skip answered: the update held back runs now")
+    expect(gate.mayRun() && !gate.release(), "and none is owed after that")
+    var idle = UpdateGate(); idle.hold()
+    expect(!idle.release() && idle.mayRun(), "nothing asked meanwhile: nothing runs by itself")
+    // run after the answer, with the skip in the list, the update leaves the wake on
+    s.skipped = skip
+    _ = s.applyCalendar([w], settings: nil, keep: nil, aside: decide(s))
+    expect(s.alarms.contains { $0.name == name && $0.isOn && $0.time == mins(wake) }, "after the answer the update keeps the wake on")
+}
+
+section("the end of a ring, wherever it was ended (12-25)")
+do {
+    final class Bench: @unchecked Sendable {
+        var t: Double = 1_800_000_000
+        var up: (Double) -> Bool = { _ in true }          // whether a way to the Chumby answers, by seconds since the press
+        var line: (Double) -> (RingNow, Double?) = { _ in (RingNow(ring: ""), nil) }
+        var sent: [Double] = [], looks = 0, said: [Double] = [], dog = false
+        var sendFails: (Int) -> Error? = { _ in nil }
+    }
+    final class Box: @unchecked Sendable { var a: RingAnswer?; var e: String? }
+    func press(_ b: Bench, stop: Bool = true, tie: RingSend.Tie, keep: TimeInterval? = nil) -> (a: RingAnswer?, e: String?, took: Double) {
+        let s = DispatchSemaphore(value: 0), box = Box(), from = b.t
+        Task.detached {
+            do {
+                box.a = try await RingSend.run(stop: stop, command: stop ? "ringoff" : "ringsnooze", tie: tie, keep: keep ?? (stop ? RingSend.stopFor : RingSend.snoozeFor),
+                    reach: { b.t += 0.1; if !b.up(b.t - from) { throw URLError(.timedOut) } },
+                    send: { _ in b.sent.append(b.t - from); if let e = b.sendFails(b.sent.count) { throw e }; return RingAnswer(done: true, how: "hook", ring: "") },
+                    look: { _ in b.looks += 1; let l = b.line(b.t - from); return (l.0, l.1) },
+                    cannot: { b.said.append(b.t - from) },
+                    clock: { Date(timeIntervalSince1970: b.t) },
+                    // (the watchdog that says "can't reach" after 3 s runs on a clock of its own: left out of the made-up one)
+                    sleep: { n in if n == RingSend.saidAfter, !b.dog { b.dog = true; try? await Task.sleep(nanoseconds: 3_000_000_000) } else { b.t += n } })
+            } catch ChumbyError.message(let m) { box.e = m } catch { box.e = "\(error)" }
+            s.signal()
+        }
+        s.wait()
+        return (box.a, box.e, b.t - from)
+    }
+    let rings = RingNow(ring: "r\tCalendar: Early\tBeep"), began = 1_800_000_000.0 - 40
+    let tie = RingSend.Tie(name: "Early", at: began)
+
+    var b = Bench()
+    var r = press(b, tie: tie)
+    expect(r.a?.done == true && b.sent.count == 1 && b.looks == 0 && b.said.isEmpty, "a way that answers: sent at once, nothing asked first, nothing said")
+    // The way was down for the first 20 s of the press (the phone's way to the Mac not up yet).
+    b = Bench(); b.up = { $0 > 20 }; b.line = { _ in (rings, nil) }
+    r = press(b, tie: tie)
+    expect(b.said.count == 1 && b.said[0] < 1, "no way through: said at once, and once")
+    expect(r.a?.done == true && b.sent.count == 1 && b.sent[0] > 20 && b.sent[0] < 24.5 && b.looks == 1, "sent as the way comes back, after a look that the same alarm still rings")
+    // It was stopped on the Chumby meanwhile.
+    b = Bench(); b.up = { $0 > 20 }; b.line = { _ in (RingNow(ring: ""), nil) }
+    r = press(b, tie: tie)
+    expect(r.a?.done == true && b.sent.isEmpty, "stopped at the Chumby meanwhile: done, and nothing is sent")
+    // A later alarm rings by the time the way is back.
+    b = Bench(); b.up = { $0 > 20 }; b.line = { _ in (RingNow(ring: "r\tNap\tBeep"), nil) }
+    r = press(b, tie: tie)
+    expect(r.a == nil && b.sent.isEmpty, "another alarm rings by then: never sent")
+    // The same name, a later minute: the Chumby's own note of when it began tells them apart.
+    b = Bench(); b.up = { $0 > 90 }; b.line = { t in (rings, began + 120 + t) }
+    r = press(b, tie: tie)
+    expect(r.a == nil && b.sent.isEmpty, "the next ring of the same alarm: never sent")
+    b = Bench(); b.up = { $0 > 90 }; b.line = { _ in (rings, nil) }
+    r = press(b, tie: tie)
+    expect(r.a == nil && b.sent.isEmpty, "a minute and more later, with no word of when this one began: not sent")
+    b = Bench(); b.up = { $0 > 90 }; b.line = { _ in (rings, began + 2) }
+    r = press(b, tie: tie)
+    expect(r.a?.done == true && b.sent.count == 1, "the same ring, still going: sent")
+    b = Bench(); b.up = { _ in false }
+    r = press(b, tie: tie)
+    expect(r.e == RingSend.cantStop && r.took <= RingSend.stopFor + 1 && b.sent.isEmpty && b.said.count == 1, "never a way: given up after five minutes, said once")
+    b = Bench(); b.up = { _ in false }
+    r = press(b, stop: false, tie: tie)
+    expect(r.e == RingSend.cantSnooze && r.took <= RingSend.snoozeFor + 1, "a Snooze after one")
+    b = Bench(); b.up = { $0 > 10 }; b.line = { _ in (RingNow(ring: "s\tCalendar: Early\tBeep\t1800000600"), nil) }
+    r = press(b, stop: false, tie: tie)
+    expect(r.a?.done == true && b.sent.isEmpty, "snoozed by another road meanwhile: not snoozed twice")
+    // The Chumby's own no is an answer, not a way that failed.
+    b = Bench(); b.sendFails = { _ in ChumbyError.refused("held") }
+    r = press(b, tie: tie)
+    expect(r.a == nil && b.sent.count == 1 && b.said.isEmpty, "refused: not tried again")
+    // The answer lost on its way back: looked at before anything is sent again.
+    b = Bench(); b.sendFails = { $0 == 1 ? URLError(.networkConnectionLost) : nil }
+    r = press(b, tie: tie)
+    expect(r.a?.done == true && b.sent.count == 1 && b.looks == 1, "an answer lost on the way: found quiet, not sent twice")
+
+    // The two ways, raced.
+    func race(_ delays: [Double], _ ok: [Bool]) -> (route: Int?, took: Double) {
+        final class Out: @unchecked Sendable { var r: Int? }
+        let s = DispatchSemaphore(value: 0), out = Out(), t = Date()
+        Task.detached {
+            out.r = try? await RingReach.race(Array(delays.indices), headstart: 0.2) { i -> Int in
+                try await Task.sleep(nanoseconds: UInt64(delays[i] * 1e9)); if !ok[i] { throw URLError(.timedOut) }; return i
+            }.route
+            s.signal()
+        }
+        s.wait()
+        return (out.r, Date().timeIntervalSince(t))
+    }
+    expect(race([0.05, 0.05], [true, true]).route == 0, "the Mac's way answers first: the Chumby's own isn't asked")
+    var x = race([3, 0.1], [true, true])
+    expect(x.route == 1 && x.took < 1.5, "the Mac's way silent: the Chumby's own after the head start, not after a time-out")
+    x = race([0.02, 0.1], [false, true])
+    expect(x.route == 1 && x.took < 0.6, "the Mac's way failed: the other at once")
+    expect(race([0.02, 0.02], [false, false]).route == nil && race([], []).route == nil, "neither: said so")
+    // slow is not gone: it still wins if the other has nothing
+    expect(race([0.5, 0.05], [true, false]).route == 0, "off the local network: the Mac's slow answer is waited for")
+
+    // What the Mac is owed.
+    var box = RingOutbox(); let n0 = now
+    expect(box.owe("start", "a", now: n0) && !box.owe("start", "a", now: n0), "owed once")
+    expect(box.due(n0) == ["start"], "due at once")
+    box.sent("start", "a", took: false, now: n0)
+    expect(box.due(n0).isEmpty && box.next == n0.addingTimeInterval(1), "failed: again in a second")
+    box.sent("start", "a", took: false, now: n0.addingTimeInterval(1))
+    expect(box.next == n0.addingTimeInterval(3), "then in two")
+    box.kick(now: n0.addingTimeInterval(1.5))
+    expect(box.due(n0.addingTimeInterval(1.5)) == ["start"], "the way may be back: at once")
+    box.owe("start", "b", now: n0.addingTimeInterval(2))
+    box.sent("start", "a", took: true, now: n0.addingTimeInterval(2))
+    expect(box.owed["start"]?.stamp == "b", "a newer one is still owed when the older arrives")
+    box.sent("start", "b", took: true, now: n0.addingTimeInterval(2))
+    expect(box.next == nil && !box.owe("start", "b", now: n0.addingTimeInterval(3)), "told: nothing owed, and the same isn't told again")
+    box.owe("card:1", "c", now: n0); box.drop("card:1")
+    expect(box.next == nil, "a card that is gone needs no address")
+
+    // The Mac's words, and what goes by them.
+    let ringAt = 1_800_000_000.0, id = "chumby-ring", mine = "chumby-ring-\(Int(ringAt / 60))"
+    func w(_ r: [String: Any]) -> RingTidy.Word? { RingTidy.word(r) }
+    expect(w(["over": true, "at": ringAt, "stopped": true, "name": "Work"]) == .init(kind: .leaveNothing, at: ringAt), "stopped: nothing stays")
+    expect(w(["over": true, "at": ringAt]) == .init(kind: .ended, at: ringAt), "over without him: the quiet line stays")
+    expect(w(["over": true, "at": ringAt, "clear": true, "now": ["name": "Work", "snoozed": true, "at": ringAt]]) == .init(kind: .snoozed, at: ringAt), "snoozed on the Chumby: the card stays")
+    expect(w(["name": "Work", "at": ringAt, "snoozed": false]) == nil, "ringing: nothing goes")
+    expect(RingTidy.word(NSNull()) == .init(kind: .ended) && RingTidy.word(nil) == nil, "no ring at all; no word at all")
+    let loud = RingTidy.notice(id: "x", info: ["alert": id, "ring": ["name": "Work", "at": ringAt]], ringID: id)!
+    let planned = RingTidy.notice(id: mine, info: [:], ringID: id)!
+    let quiet = RingTidy.notice(id: "y", info: ["alert": id, "ring": ["over": true, "at": ringAt]], ringID: id)!
+    let next = RingTidy.notice(id: "z", info: ["alert": id, "ring": ["name": "Nap", "at": ringAt + 3600]], ringID: id)!
+    expect(RingTidy.notice(id: "chumby-pin-3", info: ["alert": "chumby-pin-3"], ringID: id) == nil, "a pin's notice is no ring's")
+    let stopped = w(["over": true, "at": ringAt, "stopped": true])!, ended = w(["over": true, "at": ringAt])!, snoozed = RingTidy.Word(kind: .snoozed, at: ringAt)
+    expect([loud, planned, quiet].allSatisfy { RingTidy.takes($0, stopped, card: false) } && !RingTidy.takes(next, stopped, card: false), "stopped: every notice of that ring, and no other's")
+    expect(RingTidy.takes(loud, ended, card: false) && RingTidy.takes(planned, ended, card: false) && !RingTidy.takes(quiet, ended, card: false), "over by itself: Alarm ringing goes, the ended line stays")
+    expect(RingTidy.takes(quiet, snoozed, card: true) && !RingTidy.takes(quiet, snoozed, card: false) && RingTidy.takes(loud, snoozed, card: false), "a snooze: one place says so, the card if there is one")
+    expect(RingTidy.ends(cardAt: ringAt, stopped) && RingTidy.ends(cardAt: ringAt - 86400, stopped) && !RingTidy.ends(cardAt: ringAt + 3600, stopped) && !RingTidy.ends(cardAt: ringAt, snoozed), "the card of that ring, or one left from an older; never a later one's, never at a snooze")
+    let t = RingTidy.truth(["ring": ["over": true, "now": ["name": "Work", "snoozed": true, "until": ringAt + 540]]])
+    if case .snoozed(_, let u)? = BackupPlan.signal(t, now: now) { expect(u.timeIntervalSince1970 == ringAt + 540, "the backup alarm moves to the snooze's end") } else { expect(false, "a snooze's word moves the backup alarm") }
+    expect(RingTidy.stale(until: nil, now: n0) == n0.addingTimeInterval(180) && RingTidy.stale(until: n0.addingTimeInterval(540), now: n0) == n0.addingTimeInterval(720), "a card claims nothing three minutes past the last word")
+
+    func warn(_ at: Double?) -> RingTidy.Notice? { RingTidy.notice(id: "chumby-backup", info: at.map { ["alert": "chumby-backup", "for": $0] } ?? ["alert": "chumby-backup"], ringID: id) }
+    expect(RingTidy.takes(warn(ringAt)!, stopped, card: false) && RingTidy.takes(warn(ringAt)!, ended, card: false), "no backup set: old news once its ring is over")
+    expect(!RingTidy.takes(warn(ringAt + 900)!, stopped, card: false) && warn(nil) == nil, "the next ring's warning stays, and one that names no ring")
+
+    // Two rings close together: what was the first's goes, the other's stays (a Stop that got through too late).
+    let first = RingSend.Tie(name: "Work", at: ringAt)
+    expect(RingSend.same(first, name: "Work", at: ringAt + 3) && !RingSend.same(first, name: "Nap", at: ringAt + 30) && !RingSend.same(first, name: "Work", at: ringAt + 540), "its card by name and minute, no other's")
+    expect(RingOutcome.past.cardAfterStop.over == false && RingOutcome.past.cardAfterStop.problem == nil && RingOutcome.past.stopEnds.ringAgain, "too late for it: the card up now keeps its keys and says nothing")
+    expect(RingPress.after(snooze: "Snoozing…") == nil && RingPress.after(snooze: "Stopping…") == "Stopping…" && RingPress.after(snooze: nil) == nil, "a Snooze's answer leaves a Stop pressed after it on the card")
+    // Nothing planned is taken away in the seconds it is coming up.
+    let m0 = Date(timeIntervalSince1970: ringAt)
+    expect(RingSchedule.beginning([m0], lateBy: 3, now: m0.addingTimeInterval(1)) == m0.addingTimeInterval(4) && RingSchedule.beginning([m0], lateBy: 3, now: m0.addingTimeInterval(-1.5)) != nil, "a plan waits for a ring that is beginning")
+    expect(RingSchedule.beginning([m0], lateBy: 3, now: m0.addingTimeInterval(4)) == nil && RingSchedule.beginning([m0], lateBy: 3, now: m0.addingTimeInterval(-30)) == nil && RingSchedule.at(RingSchedule.id(m0)) == m0, "and for no other")
+    expect(RingSchedule.beginning([m0], lateBy: 11, now: m0.addingTimeInterval(6)) == m0.addingTimeInterval(12) && RingSchedule.beginning([m0], lateBy: 33, now: m0.addingTimeInterval(20)) == m0.addingTimeInterval(34), "however long after the minute it was planned to come up")
+
+    // The page's last words.
+    let nowS = ringAt + 60, d = Date(timeIntervalSince1970: nowS)
+    let stopRow = RingEnd(t: nowS - 2, kind: "stop", name: "Calendar: Work"), played = RingEnd(t: nowS - 2, kind: "played", name: "Calendar: Work"), old = RingEnd(t: nowS - 86400, kind: "stop", name: "Calendar: Work")
+    expect(RingEndWords.say([stopRow], name: "Work", stoppedHere: nil, now: d) == "Stopped on the Chumby", "stopped there")
+    expect(RingEndWords.say([stopRow], name: "Work", stoppedHere: d.addingTimeInterval(-3), now: d) == "Stopped", "stopped here, by the card or Siri")
+    expect(RingEndWords.say([played, old], name: "Work", stoppedHere: nil, now: d) == "It played to its end", "played out")
+    expect(RingEndWords.say([old], name: "Work", stoppedHere: nil, now: d) == "The alarm is over", "not known yet: only what is")
+
+    // A plan from the Mac's push.
+    let from = n0.timeIntervalSince1970 + 300
+    let p = BackupPlan.pushed(["at": from - 300, "from": from, "until": from + 86400, "escalate": [120, 300], "rings": [["at": from + 3600, "name": "Work", "sound": "Radio"]]])
+    expect(p?.rings.count == 1 && p?.rings.first?.name == "Work", "the push's rings are read")
+    let had = [BackupPlan.Ring(at: Date(timeIntervalSince1970: from + 7200), name: "Gone"), BackupPlan.Ring(at: Date(timeIntervalSince1970: from + 90000), name: "Later")]
+    if let p { let m = BackupPlan.merged(kept: had, p); expect(m.map(\.name) == ["Work", "Later"], "they stand for the day they speak for; what is beyond stays") }
+    expect(BackupPlan.pushed(["rings": []]) == nil && BackupPlan.pushed(nil) == nil, "a push with no time to it plans nothing")
+}
+
+section("a skip on its way, as shown")
+do {
+    let usual = alarm("Usual", "daily", "660")
+    let pin = SkippedAlarm(name: "Usual", at: at(2026, 11, 11, 11).timeIntervalSince1970, when: "daily")
+    // Undo sent, and a slow panel still reports the skip pinned.
+    var late = state([usual]); late.skipped = pin
+    expect(late.nextRing(after: now)?.at == at(2026, 11, 12, 11), "the reading alone names the ring after the skip")
+    let asked: (skipped: SkippedAlarm?, until: Date) = (nil, now.addingTimeInterval(25))
+    expect(late.withSkip(asked: asked, kept: nil, now: now).nextRing(after: now)?.at == at(2026, 11, 11, 11), "with the undo as asked, the card names the ring he just got back")
+    expect(late.withSkip(asked: asked, kept: nil, now: now.addingTimeInterval(26)).skipped == pin, "once the wait is over the reading stands")
+    var plain = state([usual])
+    expect(plain.withSkip(asked: (pin, now.addingTimeInterval(10)), kept: nil, now: now).skipped == pin, "a skip as asked shows before the panel has it")
+    // A skip held on screen while its one-off is removed goes with the one-off.
+    let one = once(JustOnce.name(for: usual), at(2026, 11, 11, 11, 20))
+    expect(state([usual, one]).withSkip(asked: nil, kept: pin, now: now).skipped == pin, "kept while the one-off is in the list")
+    expect(plain.withSkip(asked: nil, kept: pin, now: now).skipped == nil, "and not a frame longer: the usual ring shows, not a skip")
+    plain.skipped = nil
 }
 
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")

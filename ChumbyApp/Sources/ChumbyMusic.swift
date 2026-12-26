@@ -115,6 +115,7 @@ extension ChumbyModel {
         let it = MacPlaying(name: song.name, artist: song.artist, album: song.album)
         withAnimation(.snappy) { macStarting = it; musicStop = nil }
         Task {
+            await RadioStore.shared.giveWay()
             // Only the newest pick's answer counts: a second song chosen while the first was still starting must not be
             // named, or called failed, by the first one's answer arriving late.
             do {
@@ -229,6 +230,8 @@ extension ChumbyModel {
         let ask = pandoraAsk
         withAnimation(.snappy) { pandoraStarting = st; musicStop = nil }
         Task {
+            // the radio gives way first, without a word (12-25): the Chumby plays one thing
+            await RadioStore.shared.giveWay()
             // Only the newest pick counts: a station chosen while another was starting must not be called failed, or
             // playing, by the first one's answer.
             let answer: [String: Any]

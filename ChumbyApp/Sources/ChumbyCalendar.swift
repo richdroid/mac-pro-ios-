@@ -17,7 +17,7 @@ final class CalendarWake: ObservableObject {
     static let refreshID = "local.macpro.Chumby.calendar"
     nonisolated static let prefix = Alarm.calendarPrefix
     // The build's simulator shots, which have no calendar, show a sample plan in these.
-    static let samplePoses: Set<String> = ["calendar", "calsettings", "shifts", "calday", "caldayedit", "caldayown", "template", "alarmsdemo", "calonce", "caldaylead", "caldayusual", "calpushes", "calaside", "caldayaside", "calasidefilm", "caldayasidefilm", "caldayback", "caldayskipped", "calskippedrow", "caldayplain", "caldaypast"]
+    static let samplePoses: Set<String> = ["calendar", "calsettings", "shifts", "calday", "caldayedit", "caldayown", "template", "alarmsdemo", "calonce", "caldaylead", "caldayusual", "calpushes", "calaside", "caldayaside", "calasidefilm", "caldayasidefilm", "caldayback", "caldayskipped", "calskippedrow", "caldayplain", "caldaypast", "caldaymissing"]
     static var sample: Bool { samplePoses.contains(ChumbyModel.pose) }
     // The build's shots of a day taken by his own alarm (ruling 12-04): the sample plan, decided on the mock's real list.
     static var asidePose: Bool { ["calaside", "caldayaside", "calasidefilm", "caldayasidefilm", "caldayback", "caldayskipped", "calskippedrow", "caldayplain", "caldaypast"].contains(ChumbyModel.pose) }
@@ -35,6 +35,7 @@ final class CalendarWake: ObservableObject {
     private var watching = false
     private var lastTry = Date.distantPast
     private var debounce: Task<Void, Never>?
+    private var gathered = 0
     private var retry: Task<Void, Never>?
     // The app's own copy of the list, which a save here replaces, so the Alarms tab shows it at once.
     var saved: ((ChumbyState) -> Void)?
@@ -50,6 +51,15 @@ final class CalendarWake: ObservableObject {
         get { UserDefaults.standard.data(forKey: "calendarAlarmSettings").flatMap { try? JSONDecoder().decode(Alarm.self, from: $0) } }
         set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "calendarAlarmSettings") }
     }
+    // 12-25: a sound picked for the calendar alarms while the Chumby held none of them (between schedules) changed
+    // nothing there, and the Chumby's older set then won everywhere: the row went back without a word and the next shift
+    // rang with the old sound. Such a pick waits on the phone, is what the pages show, and goes to the Chumby as the
+    // shared set with the next calendar alarm. Only then: otherwise the Chumby's own set comes first, as before.
+    var pickWaits: Bool {
+        get { UserDefaults.standard.bool(forKey: "calendarPickWaits") }
+        set { UserDefaults.standard.set(newValue, forKey: "calendarPickWaits") }
+    }
+    func sharedSettings(_ s: ChumbyState) -> Alarm? { pickWaits ? (storedSettings ?? s.calTpl) : (s.calTpl ?? storedSettings) }
     private var samplePlan: [PlannedWake] = []
     func showSample() {
         rules.enabled = true; allowed = true
@@ -177,6 +187,70 @@ final class CalendarWake: ObservableObject {
         let sig = aside(in: s).map { "\($0.key)@\(Int($0.value.at.timeIntervalSince1970))" }.sorted().joined(separator: ",")
         if lastAside != nil && lastAside != sig { soon() }
         lastAside = sig
+        // 12-25: a wake held off with nothing taking its day is put right from any reading (the next opening, a wake in
+        // the background), not only when the answer changes while the app watches.
+        if !running, !queued, looseDays(in: s).contains(where: { $0.known }), Date().timeIntervalSince(looseTried) > 60 { looseTried = Date(); soon(0.3) }
+    }
+    // MARK: A shift day is never left with no alarm (12-25, HeldDay)
+    // The holds this phone put on the Chumby ("minute + name"), kept two days past, so a wake held off by it can be told
+    // from one he switched off or skipped himself.
+    static let heldKey = "wakeHeld"
+    static func heldMarks() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: heldKey) ?? []) }
+    private static func noteHeld(_ wanted: [PlannedWake], aside: [String: StandAside], now: Date = Date()) {
+        var list = UserDefaults.standard.stringArray(forKey: heldKey) ?? []
+        for w in wanted { if let a = aside[w.key] { let k = HeldDay.mark(name: alarmName(w), heldAt: minutes(a.at)); if !list.contains(k) { list.append(k) } } }
+        let floor = Int(now.timeIntervalSince1970 / 60) - 2 * 1440
+        list = list.filter { k in Int(k.prefix { $0.isNumber }).map { $0 >= floor } ?? false }
+        UserDefaults.standard.set(list, forKey: heldKey)
+    }
+    // What every save of his own alarms carries (AlarmWriter.companion): on the list about to be sent, a wake held off for
+    // an alarm that no longer takes its day is switched back on, so no moment exists with nothing set for the shift.
+    // `skipping`: decided as if this skip were already on the Chumby (the skip itself is a second request, sent after).
+    func heldFix(skipping: SkippedAlarm? = nil) -> ((inout ChumbyState) -> [PlannedWake])? {
+        guard allowed, rules.enabled, !Self.sample else { return nil }
+        if plan.isEmpty { refreshPlan() }      // before Alarms has been opened the plan may not be worked out yet
+        let wanted = plan.filter { !$0.skipped }
+        guard !wanted.isEmpty else { return nil }
+        let rulesNow = rules, storedMarks = UserDefaults.standard.stringArray(forKey: Self.defaultsKey), marks = Self.heldMarks(), cal = ChumbyClock.calendar
+        return { s in
+            let aside = DayPrecedence.decide(wanted, alarms: s.alarms, skipped: skipping ?? s.skipped, rules: rulesNow, defaults: NoWorkDefault.marks(stored: storedMarks, alarms: s.alarms),
+                                             now: s.chumbyNow ?? Date(), calendar: cal, rings: DayPrecedence.ringTimes(s))
+            return s.releaseHeld(wanted, aside: aside, marks: marks, dayStartHour: rulesNow.dayStartHour, calendar: cal)
+        }
+    }
+    // The wakes held off on this list with nothing taking their day (see HeldDay.loose).
+    func looseDays(in s: ChumbyState) -> [(wake: PlannedWake, index: Int, known: Bool)] {
+        guard allowed, rules.enabled, !Self.sample else { return [] }
+        return HeldDay.loose(plan.filter { !$0.skipped }, in: s, aside: aside(in: s), marks: Self.heldMarks(), dayStartHour: rules.dayStartHour, calendar: ChumbyClock.calendar)
+    }
+    // A shift day found with its wake held off and nothing taking the day (the second request never went: the phone was
+    // locked, the line dropped): the update is sent now, and again a minute later for as long as it stays so.
+    private var looseTried = Date.distantPast
+    // The day's row brings back a wake the day's switch keeps (ringAnyway): for the skip that failed after its wake went on.
+    func ringBoth(_ key: String) { if !rules.ringAnyway.contains(key) { rules.ringAnyway.insert(key) } }
+    // The app is kept awake for the update (the last step of a change he has already seen answered): a locked phone
+    // otherwise stops it within seconds.
+    #if canImport(UIKit)
+    private var awake = UIBackgroundTaskIdentifier.invalid
+    #endif
+    private func stayAwake() {
+        #if canImport(UIKit)
+        guard awake == .invalid else { return }
+        // (ended before the handler returns, as iOS asks, and whether or not this object is still there)
+        var id = UIBackgroundTaskIdentifier.invalid
+        id = UIApplication.shared.beginBackgroundTask(withName: "Chumby calendar update") { [weak self] in
+            MainActor.assumeIsolated {
+                if let self, self.awake == id { self.awake = .invalid }
+                if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid }
+            }
+        }
+        awake = id
+        #endif
+    }
+    private func mayRest() {
+        #if canImport(UIKit)
+        if awake != .invalid { UIApplication.shared.endBackgroundTask(awake); awake = .invalid }
+        #endif
     }
     // The alarm of his that takes the day, or would if he hadn't skipped it by hand or brought the wake back.
     func taker(_ item: PlannedWake, in s: ChumbyState) -> StandAside? {
@@ -207,10 +281,13 @@ final class CalendarWake: ObservableObject {
     func soon(_ seconds: Double = 1.5) {
         guard !Self.sample else { return }
         queued = true
+        stayAwake()
         debounce?.cancel()
+        gathered += 1
+        let mine = gathered
         debounce = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            if !Task.isCancelled { await self?.sync() }
+            if !Task.isCancelled, self?.gathered == mine { await self?.sync() }
         }
     }
     // Coming back to the app: an update if the last try was a while ago, never on every visit to a tab.
@@ -261,12 +338,26 @@ final class CalendarWake: ObservableObject {
         if Self.sample { return "" }
         // A change made while one is going (two skips in a row, say) runs straight after it rather than being lost.
         guard !running else { again = true; return "Updating after the one in progress." }
+        // 12-25: a skip of the alarm that took a shift day is in two requests. An update between them would read a list
+        // where that alarm still takes the day and hold the shift's wake off again; it waits for the skip's answer.
+        guard gate.mayRun() else { return "Updating once the skip is answered." }
         running = true
-        defer { running = false; queued = false }
+        // (12-25: an update still gathering when this one starts would only run it all again: this one reads the same
+        // rules. Passed over by number, never cancelled: this update may be running inside that very task.)
+        gathered += 1
+        stayAwake()
+        defer { running = false; queued = false; mayRest() }
         var result = await syncOnce()
-        while again { again = false; result = await syncOnce() }
+        while again { again = false; if gate.mayRun() { result = await syncOnce() } }
         return result
     }
+    private var gate = UpdateGate()
+    // No update from here until `resumeUpdates`; one already going is waited out first (it may yet save).
+    func pauseUpdates() async {
+        gate.hold()
+        while running { try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+    func resumeUpdates() { if gate.release() { soon(0.3) } }
     private func syncOnce() async -> String {
         lastTry = Date()
         retry?.cancel()
@@ -292,21 +383,26 @@ final class CalendarWake: ObservableObject {
         let placed = Self.notePlaced(wanted)
         let keep = CalendarKeep(plan: plan, events: evs, labels: rules.dayEdits.compactMapValues { $0.label },
                                 off: !on, rulesChanged: synced != nil && synced != signature, placed: placed)
-        let stored = storedSettings
+        let stored = storedSettings, waits = pickWaits
         do {
             // The same careful save as everything else: read fresh, change only the calendar's alarms, never under a
             // ringing alarm. The first time, the settings chosen here become the Chumby's set for every calendar alarm after.
             let r = try await chumbyTry { api in
-                try await AlarmWriter.shared.edit(api, quiet: true, template: { s in s.calTpl == nil && stored != nil && s.alarms.contains { $0.isCalendar } }, planned: { s in
+                try await AlarmWriter.shared.edit(api, quiet: true, template: { s in (s.calTpl == nil || waits) && stored != nil && s.alarms.contains { $0.isCalendar } }, planned: { s in
                     // A calendar that came back with nothing at all, while the Chumby holds wakes from it: far likelier a
                     // phone that couldn't read it (locked, access lapsed) than a calendar truly emptied. Nothing is sent.
                     if on, evs.isEmpty, s.alarms.contains(where: { $0.isCalendar && $0.isOn && $0.nextFire(after: s.chumbyNow ?? Date()) != nil }) {
                         throw ChumbyError.refused("Couldn’t read the calendar, so its alarms were left as they are. Pull down to try again.")
                     }
-                    return s.applyCalendar(wanted, settings: s.calTpl ?? stored, keep: keep, aside: decide(s))
+                    // (a pick that waits makes the wakes differ from the Chumby's by their sound alone: sent with them)
+                    if waits, let stored { for i in s.alarms.indices where s.alarms[i].isCalendar && !s.alarms[i].isOwn && s.alarms[i].isOn { s.alarms[i].takeSettings(from: stored) } }
+                    return s.applyCalendar(wanted, settings: waits ? (stored ?? s.calTpl) : (s.calTpl ?? stored), keep: keep, aside: decide(s))
                 })
             }
             if r.saved { saved?(r.state) }
+            if waits, r.saved, r.state.alarms.contains(where: { $0.isCalendar && !$0.isOwn }) { pickWaits = false }
+            // the holds now on the Chumby, remembered as this phone's own (HeldDay)
+            Self.noteHeld(wanted, aside: decide(r.state))
             noteState(r.state)
             lastSync = Date()
             UserDefaults.standard.set(lastSync, forKey: "wakeSynced")
@@ -676,6 +772,36 @@ private struct PushedPage: ViewModifier {
     }
 }
 
+// Whether the Chumby has this day as the page shows it (12-25): the page said when it rings at the touch and for
+// good, while the Chumby still held the old time; a failure showed only back on Alarms. Nothing when it has it.
+struct DayOnChumby: View {
+    @EnvironmentObject var model: ChumbyModel
+    @ObservedObject private var wake = CalendarWake.shared
+    let item: PlannedWake
+    var body: some View {
+        // ("caldaymissing": the build's shot of a day the Chumby doesn't hold, on the sample plan)
+        if !CalendarWake.sample || ChumbyModel.pose == "caldaymissing" {
+            if wake.running || wake.queued {
+                RowNote(icon: "arrow.triangle.2.circlepath", text: "Updating the Chumby…", color: .secondary)
+            } else if model.stateConfirmed {
+                switch wake.onDevice(item, in: model.deviceState) {
+                case .set: EmptyView()
+                case .missing:
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            RowNote(icon: "exclamationmark.circle.fill", text: "Not on the Chumby yet")
+                            Text("·").foregroundStyle(.secondary)
+                            Button("Retry") { model.tick(); Task { await wake.sync() } }.buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+                        }
+                        if let n = wake.note { Text(n).font(.subheadline).foregroundStyle(.secondary) }
+                    }
+                case .stillOn: RowNote(icon: "exclamationmark.circle.fill", text: "Still on the Chumby; it’ll ring")
+                }
+            }
+        }
+    }
+}
+
 // MARK: - One calendar day
 // A calendar alarm opened: its event, and for that day alone its wake-up (how long before, or a set time), its label,
 // whether it rings, and another sound or snooze; then how every calendar alarm sounds. Nothing here changes another day.
@@ -773,6 +899,7 @@ struct CalendarDaySheet: View {
                                value: Binding(get: { item.lead }, set: { wake.rules.leadOverrides[key] = ($0 == item.ruleLead && item.ruleLead > 0) ? nil : $0 }))
                 }
                 if let problem { FailNote(text: problem) }
+                DayOnChumby(item: item)
                 HStack {
                     Text("Label")
                     TextField(item.title, text: $labelText).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
@@ -798,7 +925,7 @@ struct CalendarDaySheet: View {
     }
     // That day's own sound and snooze, or the shared set. Its own is sent marked as its own (I_own=1), which the Chumby
     // keeps for that alarm alone, on any day. A "just this once" set from Home for this day shows here too, with Undo.
-    var shared: Alarm { model.state.calTpl ?? wake.storedSettings ?? model.state.alarms.first { $0.isCalendar && !$0.isOwn } ?? Alarm() }
+    var shared: Alarm { wake.sharedSettings(model.state) ?? model.state.alarms.first { $0.isCalendar && !$0.isOwn } ?? Alarm() }
     func loadOwn() {
         ownAlarm = edit.own ?? shared
         ownSound = SoundChoice(ownAlarm, state: model.state, stations: model.pandoraStations)
@@ -931,7 +1058,7 @@ extension CalendarWake {
     // The sound calendar alarms really ring with: their own set, else what one on the Chumby has, else the sound the next
     // update will borrow from your own alarm, and saying whose.
     func ringsWith(_ s: ChumbyState) -> (sound: String, snooze: String?) {
-        if let t = s.calTpl ?? storedSettings { return (t.soundText, t.snooze) }
+        if let t = sharedSettings(s) { return (t.soundText, t.snooze) }
         if let c = s.alarms.first(where: { $0.isCalendar && !$0.isOwn }) { return (c.soundText, c.snooze) }
         let real = s.alarms.filter { !$0.isCalendar && !$0.isPlaceholder && !$0.isHelper }
         if let a = real.first(where: { $0.isOn && $0.when != "once" }) ?? real.first(where: { $0.type == "audio" }) ?? real.first {
