@@ -673,7 +673,7 @@ struct TopArtistLiveTile: View {
         if let a = w.first {
             let cover = ArtRef(artist: a.name, album: a.album, url: a.image)
             // Without a photo, another record of theirs than the one on the now tile beside it.
-            let pic = ArtistPhotos.shared.plain(a.name)
+            let pic = ArtistPhotos.shared.tile(a.name)
                 ?? store.recent.first { Names.now($0.artist) == a.name && !$0.album.isEmpty && $0.art.key != store.shown?.art.key && $0.art.key != cover.key }?.art ?? cover
             LiveTile(id: "topArtist", name: "top artist", motion: .peek, fill: tileColor(cover),
                      w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true, backdrop: pic)) {
@@ -714,7 +714,7 @@ struct ReportLiveTile: View {
         // his history it would be a small wrong number). Until then the tile is its picture: the record he last played.
         let known = store.insights.knows(days: days)
         let last = store.recent.dropFirst(days == 7 ? 0 : 1).first?.art ?? store.recent.first?.art
-        let backdrop = lead.map { ArtistPhotos.shared.plain($0.name) ?? ArtRef(artist: $0.name, album: $0.album, url: $0.image) } ?? (known ? nil : last)
+        let backdrop = lead.map { ArtistPhotos.shared.tile($0.name) ?? ArtRef(artist: $0.name, album: $0.album, url: $0.image) } ?? (known ? nil : last)
         LiveTile(id: "report\(days)", name: name, fill: backdrop.map { tileColor($0) } ?? (days == 7 ? Z.magenta : Color(red: 0.36, green: 0.16, blue: 0.62)),
                  w8Face: W8Face(icon: days == 7 ? "chart.bar.xaxis" : "calendar",
                                 header: known ? number(s.now) + " plays" : nil,
@@ -726,8 +726,8 @@ struct ReportLiveTile: View {
             ZStack {
                 if let backdrop { BackCover(ref: backdrop).overlay(Color.black.opacity(0.56)) }
                 if known { TileBars(values: bars, figure: number(s.now), label: s.now == 1 ? "play" : "plays") }
-                // Nothing known and nothing played to picture it by (a new account): its sign, as the other tiles have.
-                else if backdrop == nil { TileIcon(name: days == 7 ? "chart.bar.xaxis" : "calendar") }
+                // Not known yet: its sign over the picture, or alone (a new account), as the other tiles have, with its name.
+                else { TileIcon(name: days == 7 ? "chart.bar.xaxis" : "calendar") }
             }
         } back: {
             if !known {
@@ -918,7 +918,7 @@ struct PinnedTile: View {
     // the pin, which gives another id once the pin's artist is kept under Last.fm's name for them (Names).
     let id: String
     var body: some View {
-        let photo = pin.kind == .artist ? ArtistPhotos.shared.plain(pin.artist) : nil
+        let photo = pin.kind == .artist ? ArtistPhotos.shared.tile(pin.artist) : nil
         LiveTile(id: id, name: pin.label.lowercased(), motion: .peek, fill: tileColor(pin.ref),
                  w8Face: W8Face(icon: pin.kind == .artist ? "music.mic" : pin.kind == .album ? "square.stack" : "music.note", header: pin.label,
                                 body: pin.kind == .artist ? "artist" : pin.kind == .album ? "album\n\(pin.artist)" : "song\n\(pin.artist)", picture: photo != nil || pin.image != nil, backdrop: photo ?? (pin.image != nil ? pin.ref : nil))) {

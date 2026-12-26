@@ -644,6 +644,10 @@ struct ArtView: View {
         guard let r = ref(artist), ArtStore.shared.cached(r, px: 1000) != nil else { return nil }
         return r
     }
+    // For a tile: not a photo whose part in sight is all but black (TileStandRule.dull); the cover stands there instead.
+    func tile(_ artist: String) -> ArtRef? { plain(artist).flatMap { TileStandRule.dull(ArtStore.shared.tone($0)) ? nil : $0 } }
+    // Whether a photo's address is kept for this artist (it may be on the phone, to be read back).
+    func known(_ artist: String) -> Bool { ref(artist) != nil }
     // Found (once, paced) and made ready in these looks, off the main thread.
     func prepare(_ artist: String, looks: [ArtStore.Treat] = [.muted]) async {
         await resolve(artist)

@@ -176,17 +176,19 @@ private struct MetroHub: View {
                 // §3); the song on now or last played, his cover.
                 // At most 0.42 of the width, and narrow enough that two whole wide columns of Start show beside it at rest
                 // (fable-audit-1209 fix 5: the hero took 63 % and Start began at 84 % of the width).
-                // And no wider than the cover it shows whole, which stands between the first row's top and the third's.
-                let heroW = max(200, min(g.size.width * 0.42, g.size.width - 80 * u - (2 * (2 * t + gap) + gap) - 40 * u, 2 * (t + gap)))
+                // And no wider than the cover it shows whole. From the tiles as they are at rest: arranging Start changes
+                // neither its width nor where its picture and words stand.
+                let tRest = max(90, floor((H - contentTop - max(50 * u, insets.bottom + 24) - sub) * 15 / 47)), gapRest = max(6, (tRest / 15).rounded())
+                let heroW = CGFloat(HeroRule.width(screen: Double(g.size.width), u: Double(u), tile: Double(tRest), gap: Double(gapRest)))
+                let heroBar: CGFloat = StartLayout.shared.editing ? StartEditBar.band : 0
                 // The hero's words and the hub's title stand on one left edge.
                 let heroEdge = insets.leading + 40 * u
                 ZStack(alignment: .topLeading) {
                     ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 80 * u) {
-                            // In the edit state the rows are shorter, and the hero's words, which end on the third row's foot, rise with them clear of the bar.
                             tile("now", .nowPlaying, nil, w: heroW, h: H) {
-                                MetroHero(u: u, edge: heroEdge, rowTop: contentTop + sub, tile: t, gap: gap)
+                                MetroHero(u: u, edge: heroEdge, rowTop: contentTop + sub, tile: tRest, gap: gapRest, bar: heroBar)
                             }
                                 .modifier(EnterPage(index: 0, u: u))
                                 .id("z-hero")
@@ -267,7 +269,7 @@ private struct MetroHub: View {
                                 // group is now one band of the hub, scaled as one, so they line up top and foot at full height.
                                 SemanticZoom.Face(id: "z-hero", name: store.shown?.nowPlaying == true ? "now playing" : "last played",
                                       size: CGSize(width: heroW, height: 3 * t + 2 * gap), top: contentTop + sub,
-                                      view: AnyView(MetroHero(u: u, edge: heroEdge, rowTop: contentTop + sub, tile: t, gap: gap).frame(width: heroW, height: H, alignment: .topLeading)
+                                      view: AnyView(MetroHero(u: u, edge: heroEdge, rowTop: contentTop + sub, tile: tRest, gap: gapRest, bar: heroBar).frame(width: heroW, height: H, alignment: .topLeading)
                                         .offset(y: -(contentTop + sub)).frame(width: heroW, height: 3 * t + 2 * gap, alignment: .topLeading).clipped())),
                                 SemanticZoom.Face(id: "z-start", name: "start", size: spots.size["z-start"] ?? CGSize(width: 4 * t + 3 * gap, height: 3 * t + 2 * gap),
                                       top: contentTop + sub, view: AnyView(startTiles(t, gap))),
@@ -1136,23 +1138,78 @@ struct TileCover: View {
 // picture-over-words tile (HeroPanel). The picture is the shown song's own and no other: its artist's photo when that is
 // ready as the song comes up, else its cover whole (HeroRule); the words stand on a solid ground that says whether it is
 // playing, as the now playing tile's does (NowFace.ground).
-@MainActor final class HeroPick {
+@MainActor @Observable final class HeroPick {
     static let shared = HeroPick()
-    private var held: HeroRule.Held?
-    private var since = Date.distantPast
-    private var ref: ArtRef?
-    // How far the photo is darkened under the title: measured once with the choice, so it never changes under the eye either.
-    private var dim = 0.0
-    func photo(for s: Scrobble, dim measure: (ArtRef) -> Double) -> (ref: ArtRef?, dim: Double) {
-        let ready = ArtistPhotos.shared.plain(s.artist)
+    // What the panel shows: the song, its photo if it has one, and how far that is darkened under the title (measured once
+    // with the choice, so it never changes under the eye either).
+    struct Shown { var song: Scrobble; var photo: ArtRef?; var dim: Double; var ground: Color; var quiet: Double; var playing: Bool }
+    private(set) var shown: Shown?
+    @ObservationIgnored private var held: HeroRule.Held?
+    @ObservationIgnored private var since = Date.distantPast
+    @ObservationIgnored private var first = true
+    @ObservationIgnored private var job: Task<Void, Never>?
+    @ObservationIgnored var measure: (ArtRef) -> Double = { _ in 0 }
+    func follow(_ s: Scrobble?) {
+        guard let s else { job?.cancel(); shown = nil; held = nil; return }
         let key = Store.key(s.artist, s.title)
-        let next = HeroRule.picture(song: key, held: held, photoReady: ready != nil, age: Date().timeIntervalSince(since))
-        if next != held {
-            if next.song != held?.song { since = Date() }
-            held = next; ref = next.photo ? ready : nil
-            dim = ref.map(measure) ?? 0
+        // The same song (it stopped, or its words were corrected): its picture stays.
+        if let h = held, h.song == key, job == nil {
+            shown?.song = s
+            if shown?.playing != s.nowPlaying { let g = Self.ground(s); shown?.ground = g.colour; shown?.quiet = g.quiet; shown?.playing = s.nowPlaying }
+            return
         }
-        return (ref, dim)
+        job?.cancel(); job = nil
+        let ready = ArtistPhotos.shared.plain(s.artist)
+        let known = ArtistPhotos.shared.known(s.artist)
+        // (The cover's colour is read with it, for the ground: a quarter second at most, as for the photo.)
+        let coloured = !s.nowPlaying || ArtStore.shared.palette(s.art) != nil
+        let wait = shown == nil ? 0 : max(HeroRule.wait(known: known, ready: ready != nil), HeroRule.wait(known: true, ready: coloured))
+        if wait == 0 { set(s, key, ready); return }
+        // A photo kept on the phone: read first, and the panel changes once, with it or without.
+        job = Task { [weak self] in
+            await withTaskGroup(of: Void.self) { g in
+                g.addTask {
+                    if known, ready == nil { await ArtistPhotos.shared.prepare(s.artist, looks: []) }
+                    if !coloured { _ = await ArtStore.shared.palette(loading: s.art) }
+                }
+                g.addTask { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+                await g.next(); g.cancelAll()
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.job = nil
+            self.set(s, key, ArtistPhotos.shared.plain(s.artist))
+        }
+    }
+    private func set(_ s: Scrobble, _ key: String, _ ready: ArtRef?) {
+        first = shown == nil
+        held = HeroRule.picture(song: key, held: nil, photoReady: ready != nil)
+        since = Date()
+        let g = Self.ground(s)
+        shown = Shown(song: s, photo: ready, dim: ready.map(measure) ?? 0, ground: g.colour, quiet: g.quiet, playing: s.nowPlaying)
+        if first { Task { await ArtistPhotos.shared.prepare(s.artist, looks: []); _ = await ArtStore.shared.palette(loading: s.art); self.late() } }
+        else if ready == nil { Task { await ArtistPhotos.shared.prepare(s.artist, looks: []) } }
+    }
+    // As the app opens nothing is in memory yet: a photo read back within the first second is still taken.
+    private func late() {
+        guard first, let h = held, let s = shown?.song, Date().timeIntervalSince(since) < HeroRule.settles else { return }
+        let ready = ArtistPhotos.shared.plain(s.artist)
+        let next = HeroRule.picture(song: h.song, held: h, photoReady: ready != nil, age: Date().timeIntervalSince(since), opening: true)
+        let g = Self.ground(s)
+        held = next
+        if next.photo, shown?.photo == nil, let ready { shown?.photo = ready; shown?.dim = measure(ready) }
+        shown?.ground = g.colour; shown?.quiet = g.quiet
+    }
+    // The words' ground: the now playing tile's (playing: the cover's own colour; else Windows Phone's grey), darkened as
+    // far as its quiet lines need.
+    private static func ground(_ s: Scrobble) -> (colour: Color, quiet: Double) {
+        var c = (40.0 / 255, 40.0 / 255, 40.0 / 255)
+        if s.nowPlaying {
+            let p = ArtStore.shared.palette(s.art)
+            let v = p.flatMap { max($0.average.r, $0.average.g, $0.average.b) < 0.08 ? nil : $0.vivid }
+            c = NowTileRule.ground(v.map { (Double($0.r), Double($0.g), Double($0.b)) })
+        }
+        let g = HeroRule.ground(c)
+        return (Color(red: g.colour.0, green: g.colour.1, blue: g.colour.2), g.quiet)
     }
 }
 // A photo filling its box, sharp, cut at the sides.
@@ -1168,36 +1225,41 @@ private struct HeroFill: View {
 }
 private struct MetroHero: View {
     let u: CGFloat
-    // The left edge of its words, the top of the first row of tiles, a tile's side and the gap between two.
+    // The left edge of its words, the top of the first row of tiles, a tile's side and the gap between two as they are at
+    // rest, and the bar across the foot while Start is arranged.
     let edge: CGFloat
     let rowTop: CGFloat
     let tile: CGFloat
     let gap: CGFloat
+    var bar: CGFloat = 0
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { g in
-            let place = HeroPlace(u: u, size: g.size, edge: edge, rowTop: rowTop, tile: tile, gap: gap)
-            if let s = store.shown {
-                // The title stands on the photo's top, in the middle of its width (the photo is cut at the sides).
-                let share = Double(min(1, g.size.width / max(1, place.bandTop))) / 2
-                let pick = HeroPick.shared.photo(for: s) {
-                    HeroRule.dim(ArtStore.shared.tone($0), x: (0.5 - share)...(0.5 + share), y: 0...Double(min(1, rowTop / max(1, place.bandTop))))
-                }
-                let photo = pick.ref
+            let place = HeroPlace(u: u, size: g.size, edge: edge, rowTop: rowTop, tile: tile, gap: gap, bar: bar)
+            if let now = HeroPick.shared.shown {
+                let s = now.song
                 HeroPanel(place: place,
                           words: HeroWords(state: store.nowWord(s.nowPlaying), song: s.title, artist: s.artist, album: s.album),
-                          ground: NowFace(s).ground, dim: pick.dim,
+                          ground: now.ground, quiet: now.quiet, dim: now.dim,
                           light: { .w8Light($0) }, regular: { .w8UI($0) },
-                          photo: photo.map { p in Drifting(key: p.key) { HeroFill(ref: p) }.id(p.key) },
-                          cover: photo == nil ? ArtView(s.art, px: 600, corner: 0).id(s.art.key) : nil)
+                          photo: now.photo.map { p in Drifting(key: p.key) { HeroFill(ref: p) }.id(p.key) },
+                          cover: now.photo == nil ? ArtView(s.art, px: 600, corner: 0).id(s.art.key) : nil)
                     // A new song's picture, ground and words come together, at once: nothing dissolves through the song before.
                     .transaction { $0.animation = nil }
-                    .task(id: s.artist) { await ArtistPhotos.shared.prepare(s.artist, looks: []) }
             } else {
                 HeroPanel<EmptyView, EmptyView>(place: place, words: nil, ground: NowFace.grey, light: { .w8Light($0) }, regular: { .w8UI($0) })
                     .overlay { TileIcon(name: "music.note") }
             }
         }
+        .onAppear {
+            // The title stands on the photo's top, in the middle of its width (the photo is cut at the sides).
+            HeroPick.shared.measure = { [rowTop, tile, gap] ref in
+                let foot = Double(rowTop + 2 * (tile + gap)), share = min(1, 2 * Double(tile + gap) / max(1, foot)) / 2
+                return HeroRule.dim(ArtStore.shared.tone(ref), x: (0.5 - share)...(0.5 + share), y: 0...min(1, Double(rowTop) / max(1, foot)))
+            }
+            HeroPick.shared.follow(store.shown)
+        }
+        .onChange(of: store.shown) { _, s in HeroPick.shared.follow(s) }
         .accessibilityElement(children: .combine)
     }
 }
@@ -1208,10 +1270,11 @@ struct ProfileLiveTile: View {
     private var store: Store { Store.shared }
     var body: some View {
         let p = store.profile
-        let me = p.map { ArtRef(artist: $0.name, album: "avatar", url: $0.image) }
+        // (With no picture of him the tile has its sign and its name: a picture with no address stood in with the word "avatar".)
+        let me = p.flatMap { p in TileStandRule.picture(p.image).map { ArtRef(artist: p.name, album: "avatar", url: $0) } }
         let days = store.insights.streak ?? 0, row = days > 1 ? "\(number(days)) days in a row" : ""
         LiveTile(id: "profile", name: "profile",
-                 w8Face: W8Face(icon: "person", header: p.map { compact($0.playcount) }, body: "scrobbles" + (row.isEmpty ? "" : "\n" + row), picture: p != nil, backdrop: me), flat: true) {
+                 w8Face: W8Face(icon: "person", header: p.map { compact($0.playcount) }, body: "scrobbles" + (row.isEmpty ? "" : "\n" + row), picture: me != nil, backdrop: me), flat: true) {
             if let me { TileCover(ref: me, px: 400) } else { TileIcon(name: "person") }
         } back: {
             if let me, let p { CardWords(card: TileCard(ref: me, title: ProfileHead.name, line: "\(compact(p.playcount)) scrobbles", note: row)) }

@@ -1507,23 +1507,57 @@ func hedgeCases() async {
 final class Counter: @unchecked Sendable { private let l = NSLock(); private var v = 0; func add() { l.lock(); v += 1; l.unlock() }; var n: Int { l.lock(); defer { l.unlock() }; return v } }
 // The hero's picture is the shown song's.
 do {
-    let before = HeroRule.Held(song: "a|one", photo: true)
-    check(HeroRule.picture(song: "b|two", held: before, photoReady: false) == HeroRule.Held(song: "b|two", photo: false), "hero: a new song by another artist never keeps the picture before it")
-    check(HeroRule.picture(song: "b|two", held: HeroRule.Held(song: "b|two", photo: false), photoReady: true).photo == false, "hero: a photo arriving while the song stands waits for the next song")
-    check(HeroRule.picture(song: "b|two", held: HeroRule.Held(song: "b|two", photo: false), photoReady: true, age: 0.4).photo, "hero: a photo read back within the song's first second is taken")
-    check(HeroRule.picture(song: "b|two", held: HeroRule.Held(song: "b|two", photo: true), photoReady: false, age: 0.4).photo, "hero: a photo once shown stays for its song")
-    check(HeroRule.picture(song: "c|three", held: HeroRule.Held(song: "b|two", photo: false), photoReady: true).photo, "hero: the next song has the photo that is ready")
-    check(HeroRule.picture(song: "a|one", held: nil, photoReady: true).photo, "hero: the first opening has the photo that is ready")
+    typealias H = HeroRule
+    let before = H.Held(song: "a|one", photo: true)
+    check(H.picture(song: "b|two", held: before, photoReady: false) == H.Held(song: "b|two", photo: false), "hero: a new song by another artist never keeps the picture before it")
+    check(H.picture(song: "b|two", held: H.Held(song: "b|two", photo: false), photoReady: true, age: 0.4).photo == false, "hero: a photo arriving while the song stands waits for the next song, however soon")
+    check(H.picture(song: "b|two", held: H.Held(song: "b|two", photo: false), photoReady: true, age: 0.4, opening: true).photo, "hero: as the app opens, a photo read back within the first second is taken")
+    check(H.picture(song: "b|two", held: H.Held(song: "b|two", photo: false), photoReady: true, age: 1.4, opening: true).photo == false, "hero: after that second the opening's picture stays too")
+    check(H.picture(song: "b|two", held: H.Held(song: "b|two", photo: true), photoReady: false, age: 0.4).photo, "hero: a photo once shown stays for its song")
+    check(H.picture(song: "c|three", held: H.Held(song: "b|two", photo: false), photoReady: true).photo, "hero: the next song has the photo that is ready")
+    check(H.picture(song: "a|one", held: nil, photoReady: true).photo, "hero: the first opening has the photo that is ready")
+    check(H.wait(known: true, ready: false) == 0.25 && H.wait(known: true, ready: true) == 0 && H.wait(known: false, ready: false) == 0, "hero: a new song waits a quarter second for a photo kept on the phone, and for nothing else")
     let white = [UInt8](repeating: 255, count: 64), black = [UInt8](repeating: 4, count: 64)
-    let dw = HeroRule.dim(white, x: 0.2...0.8, y: 0...0.3)
+    let dw = H.dim(white, x: 0.2...0.8, y: 0...0.3)
     check(dw > 0.5 && dw < 0.58, "hero: a white photo is darkened by a little over half under the title", "\(dw)")
-    check(HeroRule.dim(black, x: 0.2...0.8, y: 0...0.3) == 0, "hero: a dark photo is not darkened at all")
+    check(H.dim(black, x: 0.2...0.8, y: 0...0.3) == 0, "hero: a dark photo is not darkened at all")
     var half = black; half[2] = 255
-    check(HeroRule.dim(half, x: 0.2...0.8, y: 0...0.3) > 0.5 && HeroRule.dim(half, x: 0.5...0.8, y: 0.5...0.9) == 0, "hero: only the stretch under the title counts")
-    check(HeroRule.dim(nil, x: 0...1, y: 0...1) > 0.5, "hero: a photo not yet measured is taken for a light one")
+    check(H.dim(half, x: 0.2...0.8, y: 0...0.3) > 0.5 && H.dim(half, x: 0.5...0.8, y: 0.5...0.9) == 0, "hero: only the stretch under the title counts")
+    check(H.dim(nil, x: 0...1, y: 0...1) > 0.5, "hero: a photo not yet measured is taken for a light one")
     let lit = pow(1 - dw, 2.2)
     check(1.05 / (lit + 0.05) >= 4.4, "hero: white on the darkened white reads at 4.5:1", "\(1.05 / (lit + 0.05))")
-    check(HeroRule.band(tile: 148, u: 0.87) == 148 && HeroRule.band(tile: 90, u: 0.8) > 131, "hero: the band is a tile high, and never short of its words")
+    // The quiet lines read on the ground themselves.
+    for (name, c) in [("orange", (0.86, 0.36, 0.2)), ("yellow", (0.95, 0.85, 0.2)), ("light blue", (0.55, 0.75, 0.95)), ("mid grey", (0.5, 0.5, 0.5)), ("last played's grey", (40.0 / 255, 40.0 / 255, 40.0 / 255))] {
+        let g = H.ground(NowTileRule.ground(c))
+        check(H.quiet(g.colour, g.quiet) >= 4.5 && NowTileRule.contrast(g.colour) >= 4.5, "hero: the state and the album read at 4.5:1 on \(name)", "\(H.quiet(g.colour, g.quiet)) at \(g.quiet)")
+        check(max(g.colour.0, g.colour.1, g.colour.2) > 0.12, "hero: \(name) is not darkened to black for them", "\(g.colour)")
+    }
+    check(H.quiet(NowTileRule.ground((0.86, 0.36, 0.2)), 0.6) < 4.5, "hero: (the ground made for full white alone did not carry them)")
+    // The words hang from the picture, in both cases, and the song's first line never moves.
+    let u = 669.0 / 768, top = 184 * u, t = 148.0, gap = 10.0
+    let w = H.width(screen: 951, u: u, tile: t, gap: gap)
+    let cover = H.frame(width: w, height: 669, u: u, edge: 40 * u, rowTop: top, tile: t, gap: gap, photo: false)
+    let photo = H.frame(width: w, height: 669, u: u, edge: 40 * u, rowTop: top, tile: t, gap: gap, photo: true)
+    check(cover.side == w && cover.x == 0 && cover.foot == top + w && abs(cover.words - (cover.foot + 15 * u)) < 0.01, "hero: the cover is whole and the panel's full width, the words 15 u under it", "\(cover)")
+    check(abs(photo.foot - (top + 2 * (t + gap))) < 0.01 && abs(photo.words - (photo.foot + 15 * u)) < 0.01, "hero: the photo ends on the third row's top edge, the words 15 u under it", "\(photo)")
+    check(cover.words + H.wordsHeight * u < 669 && photo.words + H.wordsHeight * u < 669, "hero: the longest words fit under either")
+    // Arranging Start: the bar across the foot changes neither the width nor the cover nor the words' place.
+    let tEdit = 124.0, gEdit = 8.0
+    check(H.width(screen: 951, u: u, tile: t, gap: gap) == w && H.width(screen: 951, u: u, tile: tEdit, gap: gEdit) != w, "hero: (from the arranging tiles the width would change: it is taken from the tiles at rest)")
+    let coverEdit = H.frame(width: w, height: 669, u: u, edge: 40 * u, rowTop: top, tile: t, gap: gap, photo: false, bar: 72)
+    check(coverEdit == cover, "hero: arranging, the cover and its words stand where they stood", "\(coverEdit)")
+    let photoEdit = H.frame(width: w, height: 669, u: u, edge: 40 * u, rowTop: top, tile: t, gap: gap, photo: true, bar: 72)
+    let covered = photo.words + H.wordsHeight * u - (669 - 72)
+    check(covered > 0 && abs(photoEdit.words - (photo.words - covered)) < 0.01 && abs(photoEdit.foot - (photo.foot - covered)) < 0.01, "hero: arranging, the band under a photo rises by what the bar would cover and no more", "\(photoEdit) \(covered)")
+    // Folded and turned: a cover that cannot have the full width stands on the words' edge.
+    let small = H.frame(width: 200, height: 466, u: 0.8, edge: 32, rowTop: 147, tile: 90, gap: 6, photo: false)
+    check(small.side < 200 && small.x == 32 && small.x + small.side <= 200 && small.words + H.wordsHeight * 0.8 <= 466, "hero: a cover short of the full width stands on the words' left edge", "\(small)")
+    // A dark photo whose bright part is out of sight is no picture for a tile.
+    var dark = [UInt8](repeating: 3, count: 64); for i in 0..<8 { dark[i] = 220 }
+    check(TileStandRule.dull(dark) && !TileStandRule.dull(dark, y: 0...1), "tile: a dark photo whose bright part the wide cut leaves out is not used")
+    var lit2 = [UInt8](repeating: 3, count: 64); lit2[28] = 90
+    check(!TileStandRule.dull(lit2) && !TileStandRule.dull(nil) && TileStandRule.dull([UInt8](repeating: 0, count: 64)), "tile: one with something to see in sight is; one not yet measured is taken as it is")
+    check(TileStandRule.picture(nil) == nil && TileStandRule.picture("") == nil, "tile: no address is no picture (a profile with none has its sign and name)")
 }
 do {
     // (Run beside the main thread, which waits: a wait at the top level would make every Task above the main thread's own.)

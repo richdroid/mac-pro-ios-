@@ -243,6 +243,15 @@ enum TileStandRule {
     // (it lost it for some six seconds of every turn, its picture standing there unnamed).
     static func named(peeks: Bool, up: Bool, leaving: Bool) -> Bool { !(peeks && (up || leaving)) }
     // Last.fm's stand-in picture (a white star on pale grey, sent for a song with no cover) is no picture; nor is an empty address.
+    // A photo whose part in sight is all but black and all but one tone is no picture for a tile (cut wide, a dark photo's
+    // one bright part is out of sight and the tile stands black): the cover is taken instead. `grid`: its light, place by
+    // place (TileToneRule); `y`: the share of its height in sight. Not measured yet: taken as it is.
+    static func dull(_ grid: [UInt8]?, y: ClosedRange<Double> = 0.25...0.75) -> Bool {
+        let n = TileToneRule.side
+        guard let grid, grid.count == n * n else { return false }
+        let a = min(n - 1, max(0, Int(y.lowerBound * Double(n)))), b = max(a, min(n - 1, Int((y.upperBound * Double(n)).rounded(.up)) - 1))
+        return grid[(a * n)..<((b + 1) * n)].allSatisfy { $0 <= 10 }
+    }
     static let star = "2a96cbd8b46e442fc41c2b86b821562f"
     static func picture(_ url: String?) -> String? {
         guard let u = url, !u.isEmpty, !u.contains(star) else { return nil }
@@ -251,18 +260,22 @@ enum TileStandRule {
 }
 
 // Open flat, the first section of Start: the song that is on or was last, as Windows 8.1's picture-over-words tile
-// (ImageAndText: the picture above, the words on a solid band below). The picture is always the shown song's own: its artist's
-// photo when that is ready as the song comes up, else its cover. It is chosen once a song, so a photo that arrives while the
-// song stands there waits for the next song or the next opening, and the panel never changes under the eye. (A photo kept
-// on the phone takes a moment to be read back: one that is ready within the song's first second is still taken.)
+// (ImageAndText: the picture above, the words right under it on a solid ground). The picture is always the shown song's own:
+// its artist's photo when that is ready as the song comes up, else its cover. It is chosen once a song and the panel changes
+// once: a photo kept on the phone is read first (a quarter of a second at most) and picture, ground and words then change
+// together; one that comes later waits for the next song. Only as the app opens, when nothing is in memory yet, a photo
+// ready within the first second is still taken.
 enum HeroRule {
     struct Held: Equatable { let song: String; let photo: Bool }
     static let settles = 1.0
-    // `age`: how long the held song has stood, in seconds.
-    static func picture(song: String, held: Held?, photoReady: Bool, age: Double = .infinity) -> Held {
-        if let held, held.song == song { return !held.photo && photoReady && age < settles ? Held(song: song, photo: true) : held }
+    // `age`: how long the held song has stood, in seconds; `opening`: it is the first the app has shown since it opened.
+    static func picture(song: String, held: Held?, photoReady: Bool, age: Double = .infinity, opening: Bool = false) -> Held {
+        if let held, held.song == song { return opening && !held.photo && photoReady && age < settles ? Held(song: song, photo: true) : held }
         return Held(song: song, photo: photoReady)
     }
+    // How long a new song's panel is held back for its photo: not at all when the photo is in hand or there is none to read.
+    static func wait(known: Bool, ready: Bool) -> Double { ready || !known ? 0 : 0.25 }
+
     // How much even black the photo needs under the white title (4.5:1): none when the stretch the title stands on is dark
     // enough already. `grid`: the picture's light, place by place (TileToneRule); not known yet: as for a white picture.
     static func dim(_ grid: [UInt8]?, x: ClosedRange<Double>, y: ClosedRange<Double>) -> Double {
@@ -282,7 +295,54 @@ enum HeroRule {
         // Black laid over at `a` scales the picture's values by 1 - a, and its light by about that to the power 2.2.
         return min(0.6, 1 - pow(most / light, 1 / 2.2))
     }
-    // The band's height: the third row of tiles', so its top lies on a tile's edge; never less than its longest words need
-    // (the state, a song on three lines, the artist, the album: 164 u).
-    static func band(tile: Double, u: Double) -> Double { max(tile, 164 * u) }
+
+    // The words' ground: a colour made for full white (NowTileRule.ground) darkened until the two quiet lines, the state
+    // and the album, read on it at 4.5:1 themselves at 60 % white; where that would leave it all but black, they are
+    // raised to 75 % instead and it is darkened only as far as those need.
+    static func quiet(_ c: (Double, Double, Double), _ a: Double) -> Double {
+        let over = (a + (1 - a) * c.0, a + (1 - a) * c.1, a + (1 - a) * c.2)
+        return (NowTileRule.light(over) + 0.05) / (NowTileRule.light(c) + 0.05)
+    }
+    static func ground(_ c: (Double, Double, Double)) -> (colour: (Double, Double, Double), quiet: Double) {
+        func darkened(_ a: Double) -> (Double, Double, Double) {
+            var k = 1.0
+            while quiet((c.0 * k, c.1 * k, c.2 * k), a) < 4.5, k > 0.05 { k -= 0.02 }
+            return (c.0 * k, c.1 * k, c.2 * k)
+        }
+        let d = darkened(0.6)
+        // (At under half its strength it is no longer the cover's colour.)
+        if max(d.0, d.1, d.2) >= 0.45 * max(c.0, c.1, c.2) { return (d, 0.6) }
+        return (darkened(0.75), 0.75)
+    }
+
+    // Where its parts stand. The picture: a photo from the top down to the third row of tiles' top edge; a cover whole and
+    // square from the first row's top, the panel's full width, or as large as leaves room for its words, standing then on
+    // the words' left edge. The words hang from the picture: the state line 15 u under its lower edge, whatever the song's
+    // length, and what is left over is at the foot. `bar`: the height of a bar across the foot (arranging Start); only
+    // what it would cover moves (the band under a photo), up by as much as it would cover.
+    struct Frame: Equatable { var side: Double; var x: Double; var foot: Double; var words: Double }
+    // The state, a song on three lines, 4 u, the artist, the album.
+    static let wordsHeight = 160.0
+    static func frame(width: Double, height: Double, u: Double, edge: Double, rowTop: Double, tile: Double, gap: Double, photo: Bool, bar: Double = 0) -> Frame {
+        let under = (15 + wordsHeight) * u
+        var f: Frame
+        if photo {
+            let foot = min(rowTop + 2 * (tile + gap), height - under - 8 * u)
+            f = Frame(side: width, x: 0, foot: foot, words: foot + 15 * u)
+        } else {
+            var side = min(width, height - rowTop - under - 8 * u)
+            if side < width { side = max(0, min(side, width - edge)) }
+            f = Frame(side: side, x: side < width ? edge : 0, foot: rowTop + side, words: rowTop + side + 15 * u)
+        }
+        let over = max(0, f.words + wordsHeight * u - (height - bar))
+        if bar > 0, over > 0 {
+            if photo { f.foot -= over; f.words -= over }
+        }
+        return f
+    }
+    // The panel's width: at most 0.42 of the screen's, narrow enough that two whole wide columns of tiles show beside it,
+    // and no wider than two rows of tiles are high. From the tiles as they are at rest: arranging Start never changes it.
+    static func width(screen: Double, u: Double, tile: Double, gap: Double) -> Double {
+        max(200, min(screen * 0.42, screen - 80 * u - (2 * (2 * tile + gap) + gap) - 40 * u, 2 * (tile + gap)))
+    }
 }
