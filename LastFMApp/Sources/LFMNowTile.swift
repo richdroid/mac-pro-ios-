@@ -205,7 +205,7 @@ struct NowLiveTile: View {
                 // Down to the name's line, no further.
                 .frame(width: max(1, z.width - h), height: max(1, h - (w8 ? 28 * u : 27)), alignment: .topLeading)
                 .clipped()
-                name(f.name, z)
+                name(Store.shared.nowWord(f.playing), z)
                 if w8, f.playing { playing(14 * u).padding(.trailing, 10 * u).padding(.bottom, 9 * u).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
             }
         }
@@ -253,7 +253,7 @@ struct NowLiveTile: View {
             .padding(.leading, w8 ? 20 * u : 10).padding(.trailing, w8 ? 10 * u : 10)
             .frame(width: z.width, height: max(1, z.height - (w8 ? 28 * u : 27)), alignment: .topLeading)
             .clipped()
-            name(f.name, z, inset: 19)
+            name(Store.shared.nowWord(f.playing), z, inset: 19)
             if w8, f.playing { playing(14 * u).padding(.trailing, 10 * u).padding(.bottom, 9 * u).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
         }
     }

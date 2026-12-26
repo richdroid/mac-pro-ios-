@@ -1430,6 +1430,8 @@ extension EnvironmentValues {
         emit(what, ms, extra)
     }
     private static func emit(_ what: String, _ ms: Double, _ extra: [String: Any]) {
+        // (The build's films read the same steps from the launch log.)
+        if LaunchLog.on { LaunchLog.mark("fresh \(what) \(Int(ms)) ms" + extra.sorted { $0.key < $1.key }.map { " \($0.key)=\($0.value)" }.joined()) }
         #if canImport(UIKit)
         guard MotionProbe.shared.on else { return }
         var line: [String: Any] = [

@@ -1132,7 +1132,7 @@ private struct MetroHero: View {
                             .id(s.art.key).transition(.opacity)
                             .padding(.bottom, 8 * u)
                         VStack(alignment: .leading, spacing: 2 * u) {
-                            Text(s.nowPlaying ? "now playing" : "last played").font(.zuneLower(size: 22 * u)).foregroundStyle(.white.opacity(0.75))
+                            Text(store.nowWord(s.nowPlaying)).font(.zuneLower(size: 22 * u)).foregroundStyle(.white.opacity(0.75))
                                 .lineLimit(1)
                             Text(s.title).font(.zuneLower(size: 42 * u)).tracking(-0.6).foregroundStyle(.white)
                                 .lineLimit(2).minimumScaleFactor(0.75).fixedSize(horizontal: false, vertical: true)

@@ -1445,6 +1445,49 @@ do {
     check(FromBeforeRule.says(readAt: 1000, now: 1000 + 600) && FromBeforeRule.says(readAt: 0, now: 5000), "from before: an old copy, or none, is said")
     let once = OnceFlag()
     check(once.first() && !once.first(), "once flag: true once")
+    // An answer to an older question never goes over a newer one's.
+    let q1 = Date(timeIntervalSince1970: 100), q2 = Date(timeIntervalSince1970: 102.5)
+    check(AnswerOrder.takes(asked: q2, shown: q1) && !AnswerOrder.takes(asked: q1, shown: q2) && AnswerOrder.takes(asked: q1, shown: nil), "answer order: the older question's answer is not shown over the newer's")
+    check(!StaleRule.showsDots(waited: 0.9, answered: false) && StaleRule.showsDots(waited: 1, answered: false) && !StaleRule.showsDots(waited: 5, answered: true), "stale: dots from a second without an answer")
+    check(!StaleRule.showsAsOf(waited: 7.9, answered: false) && StaleRule.showsAsOf(waited: 8, answered: false) && !StaleRule.showsAsOf(waited: 30, answered: true), "stale: as of, from eight seconds, gone with an answer")
+}
+
+// What is on never waits on one bad line: the first try hangs, the second is asked beside it and wins.
+func hedgeCases() async {
+    func took(_ t: Date) -> Double { Date().timeIntervalSince(t) }
+    let hang: @Sendable () async throws -> Int = { try await Task.sleep(nanoseconds: 30_000_000_000); return 1 }
+    var t = Date()
+    let hung = try? await Hedge.race(after: 0.25, limit: 2, first: hang, second: { 2 })
+    check(hung?.value == 2 && hung?.second == true && took(t) > 0.2 && took(t) < 0.8, "hedge: the first connection hangs, the second answers", "\(String(describing: hung)) \(took(t))")
+    t = Date()
+    let asked = OnceFlag()
+    let quick = try? await Hedge.race(after: 0.25, limit: 2, first: { 1 }, second: { _ = asked.first(); return 2 })
+    check(quick?.value == 1 && quick?.second == false && took(t) < 0.2 && asked.first(), "hedge: a quick answer, and no second question")
+    t = Date()
+    let failedFirst = try? await Hedge.race(after: 1, limit: 2, first: { throw Hedge.TimedOut() }, second: { 2 })
+    check(failedFirst?.value == 2 && took(t) < 0.5, "hedge: an answer of 500, the second is asked at once", "\(took(t))")
+    t = Date()
+    let both: (value: Int, second: Bool)? = try? await Hedge.race(after: 0.1, limit: 2, first: { throw Hedge.TimedOut() }, second: { throw Hedge.TimedOut() })
+    check(both == nil && took(t) < 0.5, "hedge: no line at all (both fail at once), it says so at once")
+    t = Date()
+    let never = try? await Hedge.race(after: 0.1, limit: 0.5, first: hang, second: hang)
+    check(never == nil && took(t) > 0.4 && took(t) < 1.2, "hedge: both hang, it gives up at its limit", "\(took(t))")
+    t = Date()
+    let used = Counter()
+    let slowFirst = try? await Hedge.race(after: 0.1, limit: 2, first: { try await Task.sleep(nanoseconds: 300_000_000); used.add(); return 1 }, second: hang)
+    check(slowFirst?.value == 1 && slowFirst?.second == false && took(t) < 0.9, "hedge: the first answers late, before the second: it wins")
+    // The first try answering after the second has won: one answer is used, and the late one is called off.
+    let late = Counter()
+    let won = try? await Hedge.race(after: 0.1, limit: 2, first: { try await Task.sleep(nanoseconds: 400_000_000); late.add(); return 1 }, second: { 2 })
+    try? await Task.sleep(nanoseconds: 600_000_000)
+    check(won?.value == 2 && late.n == 0, "hedge: the first try, answering after the second has won, is never used", "\(late.n)")
+}
+final class Counter: @unchecked Sendable { private let l = NSLock(); private var v = 0; func add() { l.lock(); v += 1; l.unlock() }; var n: Int { l.lock(); defer { l.unlock() }; return v } }
+do {
+    // (Run beside the main thread, which waits: a wait at the top level would make every Task above the main thread's own.)
+    let over = DispatchSemaphore(value: 0)
+    Task.detached { await hedgeCases(); over.signal() }
+    over.wait()
 }
 
 print("\(passed) passed, \(failed) failed")

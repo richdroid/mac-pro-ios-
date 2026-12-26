@@ -89,6 +89,21 @@ struct Profile: Sendable, Equatable {
     @ObservationIgnored private var lastPlaying = Date()
     @ObservationIgnored private var resumedAt: Date?
     @ObservationIgnored private var launchNoted = false
+    // When he last came forward, and whether an answer has come since. Without one, a second on, the dots run; eight
+    // seconds on, Start says how old what it shows is ("as of 3:29 AM") where it says "now playing", until one lands
+    // (Richard, 12-25, build 238: 23 s on an old Start that looked current).
+    @ObservationIgnored private var cameAt = Date()
+    @ObservationIgnored private var waiting: Task<Void, Never>?
+    @ObservationIgnored private var waitDots = false
+    private(set) var asOf: Date?
+    // When the question whose answer is on screen was asked: an older question's answer never goes over it.
+    @ObservationIgnored private var shownAsked: Date?
+    @ObservationIgnored private var fulling = false
+    // "now playing", "last played", or, while no answer comes, when what is shown is from.
+    func nowWord(_ playing: Bool) -> String {
+        if let a = asOf { return "as of " + a.formatted(date: Calendar.current.isDateInToday(a) ? .omitted : .abbreviated, time: .shortened).plainSpaces }
+        return playing ? "now playing" : "last played"
+    }
     nonisolated static func key(_ artist: String, _ title: String) -> String { (artist + "\u{1}" + title).lowercased() }
 
     // Nothing in the player any more.
@@ -214,7 +229,20 @@ struct Profile: Sendable, Equatable {
         // Back from the background (hours, maybe), the first look is a full page again: thirty would leave today's
         // figures and the day counting only the last thirty plays until he scrolled.
         polled = false
-        resumedAt = Date()
+        let came = Date()
+        resumedAt = came; cameAt = came
+        waiting?.cancel()
+        waiting = Task {
+            try? await Task.sleep(nanoseconds: UInt64(StaleRule.dots * 1_000_000_000))
+            guard !Task.isCancelled, StaleRule.showsDots(waited: Date().timeIntervalSince(came), answered: answered >= came) else { return }
+            waitDots = true
+            LaunchLog.mark("fresh: no answer a second after coming forward, dots")
+            if !asking { withAnimation(.linear(duration: DotsFade.shown)) { asking = true } }
+            try? await Task.sleep(nanoseconds: UInt64((StaleRule.word - StaleRule.dots) * 1_000_000_000))
+            guard !Task.isCancelled, StaleRule.showsAsOf(waited: Date().timeIntervalSince(came) + 0.05, answered: answered >= came), answered != .distantPast else { return }
+            asOf = answered
+            LaunchLog.mark("fresh: no answer eight seconds after coming forward: \(nowWord(false))")
+        }
         // Back after a while: what was on then isn't shown as on now while the first answer is awaited.
         if Date().timeIntervalSince(answered) > Self.nowLasts, nowPlaying != nil { nowPlaying = nil; missedNow = 0; showHero() }
         polling?.cancel()
@@ -223,20 +251,35 @@ struct Profile: Sendable, Equatable {
             // background, the newest few first (a short reply, on screen sooner: his phone took 0.55-1.5 s to the first answer
             // on resume with the full page, builds 116/127), then the full page behind it (12-09: "it doesn't update fast
             // enough").
+            // The full page and his profile are asked beside it and wait for nothing: one of them unanswered held the
+            // other, and every look after, for fifteen seconds each.
+            await LastFM.shared.watch()
+            Task { await loadProfile() }
+            full()
             if !recent.isEmpty { await refresh(quick: true) }
-            await refresh()
-            await loadProfile()
             while !Task.isCancelled {
                 // (-pollEvery N on the build's mock: polls N seconds apart, for the film of a poll under a moving finger.)
                 let every = LastFM.shared.mock ? max(UserDefaults.standard.double(forKey: "pollEvery"), 0) : 0
-                let gap = every > 0 ? every : pollGap()
+                // (No answer yet since he came forward: asked again sooner.)
+                let gap = every > 0 ? every : answered < came ? 2 : pollGap()
                 try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
                 if Task.isCancelled { break }
-                await refresh()
+                if polled { await refresh() } else { full(); if !recent.isEmpty { await refresh(quick: true) } }
             }
         }
     }
-    func stop() { polling?.cancel(); polling = nil }
+    // The full page (two hundred plays), asked beside the short looks, one at a time.
+    private func full() {
+        guard !fulling, !polled else { return }
+        fulling = true
+        Task { await refresh(); fulling = false }
+    }
+    func stop() {
+        polling?.cancel(); polling = nil
+        waiting?.cancel(); waiting = nil
+        if waitDots { waitDots = false; asking = false }
+        if asOf != nil { asOf = nil }
+    }
 
     // How long until the next poll (study 2026-12-02, item 3; Last.fm allows about 5 calls a second, one every 4 s is 5 % of
     // that): a song on (here or by Last.fm) or a scrobble in the last 10 min, 4 s; just after the phone's song should end,
@@ -284,20 +327,42 @@ struct Profile: Sendable, Equatable {
         do {
             // The first look takes a full page (and is kept, for the next launch's first frame); after that, only the top.
             // A quick look takes the top only, and is used only if it meets the list already shown (nothing missed between).
-            let j = try await LastFM.shared.call("user.getrecenttracks", ["limit": polled || quick ? "30" : "200", "extended": "1"], keep: !polled && !quick)
+            let asked = Date()
+            let short = polled || quick
+            let j = try await LastFM.shared.call("user.getrecenttracks", ["limit": short ? "30" : "200", "extended": "1"], keep: !short)
             // Two hundred plays read off the main thread (run 180: Store.refresh 62 samples in the stalls).
-            let all = await Self.playsOff(j)
+            var all = await Self.playsOff(j)
             if quick {
                 let played = all.filter { !$0.nowPlaying }
                 guard let oldest = played.last, latest.contains(where: { $0.id == oldest.id }) else { return }
             }
-            if !quick { polled = true }
+            // An answer to a question asked before the one now shown (the full page takes seconds; a short look asked after
+            // it answers first): a short one is let go; the full page gives its depth, and what is on and any play newer
+            // than its newest stay as the later answer had them.
+            if !AnswerOrder.takes(asked: asked, shown: shownAsked) {
+                if short { return }
+                let played = all.filter { !$0.nowPlaying }
+                let top = played.first?.date ?? .distantPast
+                let newer = latest.filter { ($0.date ?? .distantPast) > top }
+                all = (nowPlaying.map { [$0] } ?? []) + newer + played
+            } else {
+                shownAsked = asked
+            }
+            if !short { polled = true }
             answered = Date()
-            if !launchNoted { launchNoted = true; Fresh.note("launch", Date().timeIntervalSince(LaunchLog.start) * 1000) }
-            else if let r = resumedAt { Fresh.note("resume", Date().timeIntervalSince(r) * 1000) }
+            let since = resumedAt
             resumedAt = nil
             let before = latest.first?.id, playingBefore = nowPlaying?.id
             apply(all)
+            // On screen: from when he first had the app in front (it counted from the process's start, so a start the
+            // system made ahead read as minutes), or from when he came back.
+            if let since {
+                Fresh.note(launchNoted ? "resume" : "launch", Date().timeIntervalSince(since) * 1000, ["q": short ? "30" : "200", "process_ms": launchNoted ? 0 : (Date().timeIntervalSince(LaunchLog.start) * 1000).rounded()])
+                launchNoted = true
+            }
+            waiting?.cancel()
+            if waitDots { waitDots = false; if asking { withAnimation(.linear(duration: DotsFade.hidden)) { asking = false } } }
+            if asOf != nil { asOf = nil }
             // A new scrobble on screen: how long after Last.fm's own time for it.
             if let f = latest.first, f.id != before, before != nil, let d = f.date { Fresh.note("new", Date().timeIntervalSince(d) * 1000) }
             failingSince = nil
@@ -307,9 +372,11 @@ struct Profile: Sendable, Equatable {
             }
             if latest.first?.id != before {
                 await sync.keep(Array(latest.prefix(200)))
-                workInsights()
+                // The tiles, today's figures and the widgets follow the play at once (they waited out a second and a half
+                // between looks, and his total was waited for before the next look could be asked).
+                workInsights(now: before != nil)
                 // A new scrobble moves his total too (it was asked once per opening, so it sat still while he listened).
-                if before != nil { await loadProfile(fresh: 60) }
+                if before != nil { Task { await loadProfile(fresh: 60) } }
             }
         } catch {
             // (-mockDown YES, -mockAway YES: as if gone for a while already, so the build's shots show the note without waiting.)

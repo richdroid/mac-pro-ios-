@@ -9,6 +9,8 @@ films_run() {
   sim_setup sim-app/LastFM.app
   ZIP=film-shots-$1.zip
   date
+  # A commit tagged [fresh films] films only how Start comes up to date (12-25).
+  if [ "$FRESH" = true ]; then films_fresh $1; date; films_after $1; return; fi
   case $1 in
     upright) films_upright;;
     folded) films_folded;;
@@ -16,6 +18,20 @@ films_run() {
   esac
   date
   films_after $1
+}
+
+# How Start comes up to date (Richard, 12-25, build 238: "rotation takes way too long to update", 37 s on an old Start that
+# looked current). The first line to Last.fm dead (-mockHangFirst): dots a second after opening, the second try's answer
+# two and a half seconds after ("fresh answered ... try=2" in the launch log), then left and come back to. No line at all
+# (-mockHangAll): dots, then "as of" where now playing stands from eight seconds, and no words of blame before twenty-five.
+# And as it is on a good line.
+films_fresh() {
+  local d s
+  case $1 in upright) upright; d=3; s=-portrait;; folded) folded; d=1; s=;; open) flat; d=3; s=-open;; esac
+  films_warm $d
+  STEPS="shot:1 shot:1 shot:1 shot:1 shot:2 shot:4 away:1 comeback:3 shot:2" film fresh-hang$s $d 24 -hub home -mockHangFirst YES
+  STEPS="shot:1 shot:2 shot:3 shot:3 shot:3 shot:4 shot:10" film fresh-hang-all$s $d 36 -hub home -mockHangAll YES
+  STEPS="shot:1 shot:1 shot:2 away:1 comeback:3 shot:1 shot:2" film fresh-normal$s $d 18 -hub home
 }
 
 # The history read in full and Discover's first list, before anything is filmed.

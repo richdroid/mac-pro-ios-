@@ -298,8 +298,103 @@ actor LastFM {
         }
     }
 
+    // MARK: The lines to Last.fm
+    // Last.fm speaks HTTP/2 (and offers HTTP/3), so every call of one session rides one connection: when that one stalls,
+    // all of them do, and a question asked again goes onto the same dead line (his phone, 12-25, build 238: no answer for
+    // 23 s after opening, one in 0.4 s after leaving and coming back, when iOS had dropped the app's connections).
+    // What is on and his newest plays have a session of their own, which remembers nothing (no HTTP/3 offer either: it
+    // begins on TCP); the rest share another. A second try that wins on a new line means the old ones are dead for
+    // everybody: both are replaced, and what was waiting on the old one is asked again on the new.
+    nonisolated static func line(_ limit: TimeInterval) -> URLSession {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = limit
+        c.timeoutIntervalForResource = limit + 5
+        c.waitsForConnectivity = false
+        c.urlCache = nil
+        c.httpShouldSetCookies = false
+        return URLSession(configuration: c)
+    }
+    private var urgentLine = LastFM.line(8)
+    private var commonLine = LastFM.line(15)
+    private var era = 0
+    private var eraAt = Date.distantPast
+    // The first questions after he comes forward are written down step by step (asked, connected, answered).
+    private var watched = 0
+    func watch() { watched = 3 }
+    // -mockHangFirst YES (the build's mock alone): the first line gives no answer, as on his phone, until a second try has won.
+    private var mockDead = UserDefaults.standard.bool(forKey: "mockHangFirst")
+    private static let mockDeadAll = UserDefaults.standard.bool(forKey: "mockHangAll")
+    private func renew(urgent b: URLSession) {
+        let a = urgentLine
+        urgentLine = b
+        a.invalidateAndCancel()
+        // The shared line too, once in half a minute at most (a slow answer is not a dead line every time).
+        guard Date().timeIntervalSince(eraAt) > 30 else { return }
+        let c = commonLine
+        commonLine = LastFM.line(15); era += 1; eraAt = Date()
+        c.invalidateAndCancel()
+    }
+    nonisolated private static func send(_ req: URLRequest, on s: URLSession, attempt: Int, log: Bool, what: String) async throws -> (Data, Int) {
+        let began = Date()
+        do {
+            let (data, resp) = try await s.data(for: req, delegate: log ? NetTimes(attempt: attempt, what: what) : nil)
+            return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
+        } catch {
+            let ms = Date().timeIntervalSince(began) * 1000, code = (error as NSError).code
+            if log, code != NSURLErrorCancelled { Task { @MainActor in Fresh.note("net failed", ms, ["try": attempt, "q": what, "code": code]) } }
+            throw error
+        }
+    }
+    // What is on, or his newest plays: never behind another call, and never left on a line that gives no answer.
+    private func urgently(_ req: URLRequest, _ params: [String: String]) async throws -> (Data, Int) {
+        let what = params["limit"] ?? "?"
+        // The short look is asked again after two and a half seconds; the full page (two hundred plays: Last.fm itself
+        // takes seconds over it) after six.
+        let short = (Int(what) ?? 200) <= 50
+        let log = watched > 0
+        if log { watched -= 1 }
+        let asked = Date()
+        if log { Task { @MainActor in Fresh.note("asked", 0, ["q": what]) } }
+        let a = urgentLine, b = LastFM.line(8)
+        do {
+            let r = try await Hedge.race(after: short ? 2.5 : 6, limit: short ? 8 : 14,
+                                         first: { try await Self.send(req, on: a, attempt: 1, log: log, what: what) },
+                                         second: {
+                                             Task { @MainActor in Fresh.note("asked again", Date().timeIntervalSince(asked) * 1000, ["q": what]) }
+                                             return try await Self.send(req, on: b, attempt: 2, log: true, what: what)
+                                         })
+            if r.second { if short { renew(urgent: b) } else { b.finishTasksAndInvalidate() } } else { b.invalidateAndCancel() }
+            let ms = Date().timeIntervalSince(asked) * 1000
+            if log || r.second { Task { @MainActor in Fresh.note("answered", ms, ["q": what, "try": r.second ? 2 : 1]) } }
+            return r.value
+        } catch {
+            // Neither came: the next question begins on a line of its own making.
+            b.invalidateAndCancel()
+            if urgentLine === a { urgentLine = LastFM.line(8); a.invalidateAndCancel() }
+            let ms = Date().timeIntervalSince(asked) * 1000
+            Task { @MainActor in Fresh.note("unanswered", ms, ["q": what]) }
+            throw error
+        }
+    }
+
     private func fetch(_ method: String, _ params: [String: String], _ ck: String?, retry: Bool = true, lane: Lane = .interactive) async throws -> J {
+        // What's on now and his newest plays go straight out: they waited in the one queue behind every other call (a
+        // hub's burst of info and chart calls, the history read's pages), so new plays showed late ("updating is too
+        // slow", Richard 11-27). One every 12 s beside a queue paced at 4.5 a second stays under Last.fm's 5.
+        let urgent = method == "user.getrecenttracks" && params["page"] == nil && params["from"] == nil && params["user"] == nil && params["to"] == nil
         if mock {
+            // The first line dead (-mockHangFirst YES): the same two tries as on the phone, the second winning.
+            // (-mockHangAll YES: no line answers at all, so the build can film the dots and "as of".)
+            if urgent, mockDead || Self.mockDeadAll {
+                let short = (Int(params["limit"] ?? "") ?? 200) <= 50
+                let all = Self.mockDeadAll
+                let asked = Date()
+                let r = try await Hedge.race(after: short ? 2.5 : 6, limit: short ? 8 : 14, first: { try await Task.sleep(nanoseconds: 60_000_000_000); return 1 },
+                                             second: { if all { try await Task.sleep(nanoseconds: 60_000_000_000) }; return 2 })
+                if r.second { mockDead = false }
+                let ms = Date().timeIntervalSince(asked) * 1000
+                Task { @MainActor in Fresh.note("answered", ms, ["q": params["limit"] ?? "?", "try": 2]) }
+            }
             // About a real reply's wait, or a slow one (-mockSyncSlow YES) so the build can film the history arriving: slow
             // enough that the read lasts the whole film (at 90 ms the reading card was gone by the first frame, run 32).
             try? await Task.sleep(nanoseconds: UserDefaults.standard.bool(forKey: "mockSyncSlow") ? 400_000_000 : 12_000_000)
@@ -313,10 +408,6 @@ actor LastFM {
             return J(o)
         }
         guard let key else { throw LFMError.noKey }
-        // What's on now and his newest plays go straight out: they waited in the one queue behind every other call (a
-        // hub's burst of info and chart calls, the history read's pages), so new plays showed late ("updating is too
-        // slow", Richard 11-27). One every 12 s beside a queue paced at 4.5 a second stays under Last.fm's 5.
-        let urgent = method == "user.getrecenttracks" && params["page"] == nil && params["from"] == nil && params["user"] == nil
         let asked = Date()
         if !urgent { await wait(lane) }
         if lane == .interactive, !urgent {
@@ -335,8 +426,18 @@ actor LastFM {
         // The app keeps its own copies (DiskCache, for exactly as long as each can't have changed): never an older reply
         // from the URL cache in place of a fresh one.
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let data: Data, code: Int
+        if urgent {
+            (data, code) = try await urgently(req, params)
+        } else {
+            let was = era
+            do { (data, code) = try await Self.send(req, on: commonLine, attempt: 1, log: false, what: method) }
+            catch {
+                // Its line was let go under it (a second try for what is on had won on a new one): asked again there, once.
+                guard was != era, retry else { throw error }
+                (data, code) = try await Self.send(req, on: commonLine, attempt: 2, log: false, what: method)
+            }
+        }
         let o = try? JSONSerialization.jsonObject(with: data)
         let j = J(o)
         if let e = j["error"].int {
@@ -350,5 +451,23 @@ actor LastFM {
         guard code == 200, o != nil else { throw LFMError.http(code) }
         if let ck { DiskCache.write(ck, data) }
         return j
+    }
+}
+
+// How one question went on the wire, for the motion log (kind "fresh", what "net"): which protocol, whether the connection
+// was one already open, and how long the name, the connection, its securing and the first byte took.
+final class NetTimes: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let attempt: Int, what: String
+    init(attempt: Int, what: String) { self.attempt = attempt; self.what = what }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard let t = metrics.transactionMetrics.last else { return }
+        func ms(_ a: Date?, _ b: Date?) -> Double { guard let a, let b else { return -1 }; return (b.timeIntervalSince(a) * 10_000).rounded() / 10 }
+        let line: [String: Any] = [
+            "try": attempt, "q": what, "proto": t.networkProtocolName ?? "?", "reused": t.isReusedConnection,
+            "dns_ms": ms(t.domainLookupStartDate, t.domainLookupEndDate), "connect_ms": ms(t.connectStartDate, t.connectEndDate),
+            "tls_ms": ms(t.secureConnectionStartDate, t.secureConnectionEndDate), "first_byte_ms": ms(t.fetchStartDate, t.responseStartDate),
+        ]
+        let whole = metrics.taskInterval.duration * 1000
+        Task { @MainActor in Fresh.note("net", whole, line) }
     }
 }

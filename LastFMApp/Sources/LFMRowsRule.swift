@@ -173,3 +173,47 @@ final class OnceFlag: @unchecked Sendable {
     private var done = false
     func first() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
 }
+
+// A question that must not wait on one bad line (what is on, his newest plays; Richard, 12-25: "rotation takes way too long
+// to update": 37 s to the first answer, both first questions unanswered on the one connection every call shared). Asked once;
+// unanswered after `after` seconds, or failed before then, it is asked a second time beside the first, and the first good
+// answer wins. Both failed, or `limit` seconds gone: it throws.
+enum Hedge {
+    struct TimedOut: Error {}
+    private enum Out<T: Sendable>: Sendable { case ok(T, Bool), failed(Bool), second, late }
+    static func race<T: Sendable>(after: TimeInterval, limit: TimeInterval, first: @escaping @Sendable () async throws -> T,
+                                  second: @escaping @Sendable () async throws -> T) async throws -> (value: T, second: Bool) {
+        func ns(_ s: TimeInterval) -> UInt64 { UInt64(max(0, s) * 1_000_000_000) }
+        return try await withThrowingTaskGroup(of: Out<T>.self) { g in
+            g.addTask { do { return .ok(try await first(), false) } catch { return .failed(false) } }
+            g.addTask { try? await Task.sleep(nanoseconds: ns(after)); return .second }
+            g.addTask { try? await Task.sleep(nanoseconds: ns(limit)); return .late }
+            var begun = false, failed = 0
+            while let o = try await g.next() {
+                var again = false
+                switch o {
+                case .ok(let v, let s): g.cancelAll(); return (v, s)
+                case .failed: failed += 1; if failed == 2 { g.cancelAll(); throw TimedOut() }; again = true
+                case .second: again = true
+                case .late: g.cancelAll(); throw TimedOut()
+                }
+                if again, !begun { begun = true; g.addTask { do { return .ok(try await second(), true) } catch { return .failed(true) } } }
+            }
+            throw TimedOut()
+        }
+    }
+}
+
+// What is on, as it stands while no answer comes: the newer of two answers is the one shown, whatever order they came in
+// (the first try answering after the second has won must not put older plays over newer).
+enum AnswerOrder {
+    // `asked`: when the question that brought this answer was put; `shown`: when the one now on screen was. True: take it.
+    static func takes(asked: Date, shown: Date?) -> Bool { shown.map { asked >= $0 } ?? true }
+}
+
+// When an old Start stops looking current: dots from a second without an answer, a quiet "as of" from eight.
+enum StaleRule {
+    static let dots: TimeInterval = 1, word: TimeInterval = 8
+    static func showsDots(waited: TimeInterval, answered: Bool) -> Bool { !answered && waited >= dots }
+    static func showsAsOf(waited: TimeInterval, answered: Bool) -> Bool { !answered && waited >= word }
+}
