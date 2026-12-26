@@ -1,0 +1,417 @@
+name: TV stability films (tv-stab-ci)
+# Branch-only (throwaway CI branch tv-stab-ci): the TV app built once, then filmed in three postures, open upright first,
+# then folded, then open flat. In each: Up next opened and closed (by the pose, and by a finger on the lyrics page's
+# "Show all"), a queue row carried to a new place, a row swiped away, an edit whose line is cut and put back, a throw
+# carried slowly, a quick throw and a start called off, a title's page as its details arrive, Search typed, the Remote at
+# rest with keys pressed, and keys the stand-in answers as too late. Stills of every tab come first in each posture.
+# Published to the tv-stab release. Removed before the branch merges.
+on:
+  push:
+    branches: [tv-stab-ci]
+permissions:
+  contents: write
+concurrency:
+  group: tv-stab
+  cancel-in-progress: false
+jobs:
+  films:
+    runs-on: xcode-27
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        continue-on-error: true
+        run: |
+          mkdir -p dist
+          swiftc -swift-version 5 TVApp/Sources/TVThrow.swift TVApp/Sources/TVLanding.swift TVApp/Sources/TVShared.swift ci/throw-tests/main.swift -o /tmp/throw-tests > dist/throw-tests.txt 2>&1 && /tmp/throw-tests >> dist/throw-tests.txt 2>&1 \
+            || echo "throw tests FAILED (throw-tests.txt)" | tee -a dist/PROBLEMS.txt
+          tail -2 dist/throw-tests.txt
+          ci/start-tests/run.sh > dist/start-tests.txt 2>&1 || echo "start tests FAILED (start-tests.txt)" | tee -a dist/PROBLEMS.txt
+          tail -2 dist/start-tests.txt
+          swiftc -swift-version 5 -parse-as-library TVApp/Sources/TVShared.swift ci/status-tests.swift -o /tmp/status-tests > dist/status-tests.txt 2>&1 && /tmp/status-tests >> dist/status-tests.txt 2>&1 \
+            || echo "status tests FAILED (status-tests.txt)" | tee -a dist/PROBLEMS.txt
+          tail -1 dist/status-tests.txt
+          python3 -I ci/motion-check.py > dist/motion-check.txt 2>&1 || echo "motion check FAILED (motion-check.txt)" | tee -a dist/PROBLEMS.txt
+          tail -1 dist/motion-check.txt
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme TV -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build-sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+      - name: Build errors as annotations
+        if: failure()
+        run: |
+          grep -E "error:|fatal error" dist/build.log 2>/dev/null | sort -u | head -25 | sed 's/^/::error::/' || true
+      - name: Stills and films
+        continue-on-error: true
+        timeout-minutes: 62
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$DEVICE" '{ ConnectHardwareKeyboard = 0; }' || true
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/TV.app
+          xcrun simctl privacy "$DEVICE" grant media-library local.macpro.TV
+          rm -f /tmp/tv-hitches.log
+          node ci/mock-chumby.js & MOCK=$!
+          sleep 2
+          M=http://127.0.0.1:9002
+          # A second stand-in in front of the first, for two answers the first cannot give. /qlost is its Mint scene with
+          # the line of every queue edit cut after 0.4 s and no answer; /klate is its episode scene with every key answered
+          # as come too late for its place. All else goes through unchanged.
+          cat > /tmp/between.js <<'JS'
+          const http = require('http');
+          http.createServer((q, s) => {
+            const m = q.url.match(/^\/(qlost|klate)(\/.*)$/);
+            if (!m) { s.statusCode = 404; return s.end(); }
+            const path = m[2].split('?')[0];
+            if (q.method === 'POST' && m[1] === 'qlost' && /\/queue-op$/.test(path)) { q.resume(); return setTimeout(() => q.socket.destroy(), 400); }
+            if (q.method === 'POST' && m[1] === 'klate' && /\/api\/tv\/key$/.test(path)) {
+              q.resume();
+              return setTimeout(() => { s.setHeader('content-type', 'application/json'); s.end('{"ok":false,"late":true}'); }, 300);
+            }
+            const up = http.request({ host: '127.0.0.1', port: 9002, path: (m[1] === 'qlost' ? '/rmint' : '/repisode') + m[2], method: q.method, headers: q.headers },
+              r => { s.writeHead(r.statusCode, r.headers); r.pipe(s); });
+            up.on('error', () => { try { s.destroy(); } catch {} });
+            q.pipe(up);
+          }).listen(9077, '127.0.0.1');
+          JS
+          node /tmp/between.js &
+          B=http://127.0.0.1:9077
+          # Where a word in the accent colour stands in the right part of a picture, as fractions of it: the lyrics
+          # page's "Show all", wherever a scroll has left it. Prints "x y", or nothing.
+          cat > /tmp/find-word.py <<'PY'
+          import struct, subprocess, sys
+          subprocess.run(['sips', '-s', 'format', 'bmp', sys.argv[1], '--out', '/tmp/find-word.bmp'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          b = open('/tmp/find-word.bmp', 'rb').read()
+          off = struct.unpack('<I', b[10:14])[0]; w, h = struct.unpack('<ii', b[18:26]); step = struct.unpack('<H', b[28:30])[0] // 8
+          row = (w * step + 3) // 4 * 4; up = h > 0; h = abs(h)
+          x0 = int(w * 0.6); bands = []; cur = None
+          for y in range(int(h * 0.08), int(h * 0.86)):
+              line = b[off + (h - 1 - y if up else y) * row:][:w * step]
+              xs = [x for x in range(x0, w, 2) if line[x * step + 2] < 120 and line[x * step + 1] > 170 and line[x * step] > 180]
+              if len(xs) >= 2:
+                  if cur and y - cur[1] <= 8: cur[1] = y; cur[2] = min(cur[2], xs[0]); cur[3] = max(cur[3], xs[-1])
+                  else: cur = [y, y, xs[0], xs[-1]]; bands.append(cur)
+          for top, foot, left, right in bands:
+              if 18 <= foot - top <= 110 and right - left >= 150:
+                  print('%.4f %.4f' % ((right - 90) / w, (top + foot) / 2 / h)); break
+          PY
+          date
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 \
+            && F=$(grep -rl 'args\[1\] == "touch" || args\[1\] == "drag"' Sources) \
+            && python3 -c 'import sys; f,p=sys.argv[1:]; m="if args[1] == \"touch\" || args[1] == \"drag\" {"; s=open(f).read(); assert m in s; open(f,"w").write(s.replace(m, open(p).read()+m, 1))' "$F" $GITHUB_WORKSPACE/ci/flick-hands/devicehub-path.swift \
+            && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+          POSED=closed
+          # The posture tool answers for this device before any fold or turn: asked for up to five minutes.
+          dh_detached() { printf '%s\n' "$1" | grep -Eq 'This device has: *$'; }
+          dh_ready() {
+            local i out
+            [ "${DH_DEAD:-0}" = 1 ] && return 1
+            for i in $(seq 1 60); do
+              out=$($D "$DEVICE" pose $POSED 2>&1)
+              if ! dh_detached "$out"; then echo "device hub ready after $((i * 5 - 5)) s"; return 0; fi
+              if [ $i = 24 ]; then
+                echo "device hub still not attached: rebooting the simulator"
+                xcrun simctl shutdown "$DEVICE"; sleep 3; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+                open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 15
+              fi
+              if [ $((i % 6)) = 0 ]; then
+                echo "device hub not attached yet ($out)"
+                open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"
+                xcrun simctl io "$DEVICE" screenshot /tmp/wake.png > /dev/null 2>&1
+                xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 2; xcrun simctl terminate "$DEVICE" com.apple.Preferences > /dev/null 2>&1
+              fi
+              sleep 5
+            done
+            echo "DEVICE HUB NEVER ATTACHED" | tee -a dist/PROBLEMS.txt
+            DH_DEAD=1
+            return 1
+          }
+          dh_pose() { local out; POSED=$1; out=$($D "$DEVICE" pose $1 2>&1); dh_detached "$out" && { echo "pose $1 refused: $out"; dh_ready && $D "$DEVICE" pose $1; }; return 0; }
+          dh_rot() { local out; out=$($D "$DEVICE" rotate $1 2>&1); dh_detached "$out" && { echo "rotate $1 refused"; dh_ready && $D "$DEVICE" rotate $1; }; return 0; }
+          dh_ready
+          # One still: name, display, wait, address, then the app's own arguments. A black one is taken again.
+          shot() {
+            local name=$1 display=$2 wait=$3 address=$4; shift 4
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $address "$@"
+            sleep $wait
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name.png
+            local n
+            for n in 1 2 3; do
+              [ "$(stat -f %z dist/tv-$name.png 2>/dev/null || echo 0)" -gt 250000 ] && break
+              echo "shot $name black, again ($n)"; sleep 5
+              xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name.png
+            done
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+          }
+          ensure_turn() {
+            local d=$1 want=$2 i w h
+            for i in 1 2 3 4; do
+              xcrun simctl io "$DEVICE" screenshot --display=$d /tmp/turn.png > /dev/null 2>&1
+              w=$(sips -g pixelWidth /tmp/turn.png | awk '/pixelWidth/{print $2}'); h=$(sips -g pixelHeight /tmp/turn.png | awk '/pixelHeight/{print $2}')
+              if [ "$want" = portrait ] && [ "$w" -lt "$h" ]; then echo "turn ok $d $want"; return; fi
+              if [ "$want" = landscape ] && [ "$w" -gt "$h" ]; then echo "turn ok $d $want"; return; fi
+              dh_rot 1 || true; sleep 4
+            done
+            echo "turn FAILED $d $want" | tee -a dist/PROBLEMS.txt
+          }
+          turn_to() {
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 > /dev/null 2>&1; sleep 6
+            ensure_turn "$@"
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            STANDS="$*"; stand_up
+          }
+          hand_way() { python3 ci/rig-way.py "$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null)/Library/Caches/hand-log.txt"; }
+          no_hand_log() { rm -f "$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null)/Library/Caches/hand-log.txt"; }
+          # Up is up: a title's card drawn up a little by the rig's finger must go up, or the phone stands on its head
+          # and every finger after it goes the wrong way. Turned and tried again, three tries; then that posture is left.
+          stand_up() {
+            local t i at x y way
+            UPRIGHT=1
+            for t in 1 2 3; do
+              curl -s $M/fnormal/reset > /dev/null; rm -f /tmp/tv-home-applied.log; no_hand_log
+              xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/fnormal -tab 3 -pose flick-starting > /dev/null
+              at=""
+              for i in $(seq 1 60); do
+                at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1); [ -n "$at" ] && break; sleep 0.5
+              done
+              sleep 3; at=$(grep -o 'what=card&x=[0-9.]*&y=[0-9.]*' /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+              way="no card on the page"
+              if [ -n "$at" ]; then
+                x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
+                $D "$DEVICE" path $x $y 0.3 $x $(echo "$y - 0.08" | bc -l) 0.35 1 || echo "path failed"
+                sleep 1.5; way=$(hand_way)
+              fi
+              xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+              echo "test drag $STANDS, try $t: $way (card at ${at:-nowhere})"
+              [ "$way" = up ] && return 0
+              [ $t = 3 ] && break
+              [ -n "$at" ] || continue
+              dh_rot 1 || true; sleep 3; dh_rot 1 || true; sleep 4
+              xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/repisode -tab 0 > /dev/null 2>&1; sleep 6
+              ensure_turn $STANDS
+              xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            done
+            UPRIGHT=0
+            echo "NOT PROOF ($STANDS): a finger going up took the card \"$way\" (card at ${at:-nowhere}); every film with a finger in this posture is void" | tee -a dist/PROBLEMS.txt
+          }
+          went_up() {
+            local name=$1 way i; sleep 1; way=$(hand_way)
+            for i in 1 2 3 4; do case $way in none|still) sleep 0.5; way=$(hand_way);; *) break;; esac; done
+            case $way in up|still) return 0;; esac
+            echo "$name: the finger went up and the card \"$way\": NOT PROOF" | tee -a dist/PROBLEMS.txt
+            return 0
+          }
+          # A film: name, display, seconds, address, then the app's arguments. STEPS, when set, is run once the app is up.
+          film() {
+            local name=$1 display=$2 secs=$3 address=$4; shift 4
+            xcrun simctl terminate "$DEVICE" local.macpro.TV > /dev/null 2>&1 || true
+            rm -f /tmp/tv-home-applied.log
+            echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
+            local c; c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null) && rm -f "$c/Library/Caches/swipe-log.txt" "$c/Library/Caches/stalls.txt"
+            local rec; rec=$(python3 -c 'import time; print("%.3f" % time.time())')
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 3
+            local launched; launched=$(python3 -c 'import time; print("%.3f" % time.time())')
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $address -swipeLog YES "$@"
+            sleep $secs
+            [ -n "${STEPS:-}" ] && $STEPS $name $display
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name-end.png
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            { echo "rec $rec"; echo "launch $launched"; cat "${c:-/nonexistent}/Library/Caches/swipe-log.txt" 2>/dev/null || true; } > dist/tv-$name-swipe.log
+            rm -f "${c:-/nonexistent}/Library/Caches/swipe-log.txt" 2>/dev/null || true
+            mv "${c:-/nonexistent}/Library/Caches/stalls.txt" dist/tv-$name-stalls.txt 2>/dev/null || true
+            cp /tmp/tv-home-applied.log dist/tv-$name-applied.log 2>/dev/null || true
+            [ "$(stat -f %z dist/tv-$name.mp4 2>/dev/null || echo 0)" -lt 20000 ] && echo "film $name empty: NOT PROOF" | tee -a dist/PROBLEMS.txt
+          }
+          handlog() {
+            local c; c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null) && [ -f "$c/Library/Caches/hand-log.txt" ] && mv "$c/Library/Caches/hand-log.txt" dist/tv-$1-hand.log || echo "no hand log" > dist/tv-$1-hand.log
+            cp /tmp/tv-flick-sends.log dist/tv-$1-sends.log 2>/dev/null || echo "nothing sent" > dist/tv-$1-sends.log
+          }
+          # A title's card taken by a finger where the app says the card is. With no segments: held 0.7 s, carried up to
+          # y 0.12 over 0.5 s at one speed, rested 0.2 s and let go still. With segments (dx dy seconds ease, fractions of
+          # the screen): the finger lifts at the end of the last one, still moving. Each move of the finger is written
+          # with its time ("finger ...") so the card can be set beside it frame by frame.
+          flickfilm() {
+            local name=$1 scene=$2 display=$3 at x y i c
+            shift 3
+            curl -s $M/$scene/reset > /dev/null
+            rm -f /tmp/tv-home-applied.log /tmp/tv-flick-sends.log
+            c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.TV data 2>/dev/null) && rm -f "$c/Library/Caches/swipe-log.txt" "$c/Library/Caches/stalls.txt"
+            echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) FILM $name" >> /tmp/tv-hitches.log
+            local rec; rec=$(python3 -c 'import time; print("%.3f" % time.time())')
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/tv-$name.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 4
+            xcrun simctl launch "$DEVICE" local.macpro.TV -address $M/$scene -tab 3 -pose flick-starting -swipeLog YES $FLICK_EXTRA
+            at=""
+            for i in $(seq 1 60); do
+              at=$(grep -o "what=card&x=[0-9.]*&y=[0-9.]*" /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+              [ -n "$at" ] && [ $i -ge 16 ] && break
+              sleep 0.5
+            done
+            sleep 2
+            at=$(grep -o "what=card&x=[0-9.]*&y=[0-9.]*" /tmp/tv-home-applied.log 2>/dev/null | tail -1)
+            if [ -n "$at" ]; then
+              x=${at#*x=}; x=${x%%&*}; y=${at##*y=}
+              no_hand_log
+              if [ $# -eq 0 ]; then
+                echo "$name finger down $(python3 -c 'import time; print("%.3f" % time.time())') at $x $y: held 0.7, to $x 0.12 in 0.5, rested 0.2"
+                $D "$DEVICE" path $x $y 0.7 $x 0.12 0.5 0 $x 0.12 0.2 0 || echo "path failed"
+              else
+                local pts="" px=$x py=$y
+                while [ $# -ge 4 ]; do
+                  px=$(echo "$px + $1" | bc -l); py=$(echo "$py + $2" | bc -l)
+                  pts="$pts $px $py $3 $4"; shift 4
+                done
+                echo "$name finger down $(python3 -c 'import time; print("%.3f" % time.time())') at $x $y: held 0.3, then$pts"
+                $D "$DEVICE" path $x $y 0.3 $pts || echo "path failed"
+              fi
+              echo "$name finger up $(python3 -c 'import time; print("%.3f" % time.time())')"
+              went_up $name
+            else echo "no card position for $name: NOT PROOF" | tee -a dist/PROBLEMS.txt; fi
+            sleep ${AFTER:-14}
+            cp /tmp/tv-home-applied.log dist/tv-$name-applied.log 2>/dev/null || true
+            xcrun simctl io "$DEVICE" screenshot --display=$display dist/tv-$name-end.png
+            kill -INT $REC; wait $REC
+            xcrun simctl terminate "$DEVICE" local.macpro.TV || true
+            { echo "rec $rec"; cat "${c:-/nonexistent}/Library/Caches/swipe-log.txt" 2>/dev/null || true; } > dist/tv-$name-swipe.log
+            cp "${c:-/nonexistent}/Library/Caches/stalls.txt" dist/tv-$name-stalls.txt 2>/dev/null || true
+            handlog $name
+            case $name in calloff-*) grep -q 'start called off' dist/tv-$name-hand.log || echo "$name: the start was never called off: NOT PROOF" | tee -a dist/PROBLEMS.txt;; *) grep -q 'release thrown' dist/tv-$name-hand.log || echo "$name: the finger let go and nothing was thrown: NOT PROOF" | tee -a dist/PROBLEMS.txt;; esac
+          }
+          tap() { $D "$DEVICE" path $1 $2 0.05 $1 $2 0.03 1 || echo "tap failed at $1 $2"; }
+          now() { python3 -c 'import time; print("%.3f" % time.time())'; }
+          # The steps of the films a finger makes; each writes what it did and when. The places are the posture's own
+          # (set before the films of each posture): KEY, the lit Up next key; EDIT, the list's Edit; ROW, the height of
+          # a row as a fraction of the screen; SWIPE, where a swipe across a row starts and ends; PAD, the four arrows.
+          showall_steps() {
+            local name=$1 display=$2 at="" i
+            # The lyrics page is under the player upright and folded: the page is drawn up by a slow finger, let go still.
+            if [ -z "$SHOWALL" ]; then
+              for i in 1 2 3; do
+                $D "$DEVICE" path 0.4 0.57 0.05 0.4 0.19 0.6 0 0.4 0.19 0.3 0 || echo "scroll failed"
+                sleep 1.5
+                [ $i -ge 2 ] || continue
+                xcrun simctl io "$DEVICE" screenshot --display=$display /tmp/showall.png > /dev/null 2>&1
+                at=$(python3 /tmp/find-word.py /tmp/showall.png); [ -n "$at" ] && break
+              done
+              cp /tmp/showall.png dist/tv-$name-found.png 2>/dev/null
+            else at=$SHOWALL; fi
+            if [ -z "$at" ]; then echo "$name: \"Show all\" was not found on the page: NOT PROOF" | tee -a dist/PROBLEMS.txt; return; fi
+            echo "$name show all tapped $(now) at $at"; tap $at
+            sleep 4
+            echo "$name key tapped to close $(now) at $KEY"; tap $KEY
+            sleep 4
+          }
+          reorder_steps() {
+            local name=$1 ex=${EDIT% *} ey=${EDIT#* } y0 y2 y3
+            y0=$(echo "$ey + $ROW * 0.87" | bc -l); y2=$(echo "$y0 + $ROW * 2" | bc -l); y3=$(echo "$y0 + $ROW * 3" | bc -l)
+            echo "$name edit tapped $(now)"; tap $EDIT; sleep 2
+            echo "$name first row held by its handle $(now), carried two rows down in 0.8 s, rested 0.4"
+            $D "$DEVICE" path $ex $y0 0.4 $ex $y2 0.8 0 $ex $y2 0.4 0 || echo "carry failed"
+            echo "$name row let go $(now)"; sleep 3
+            echo "$name done tapped $(now)"; tap $EDIT; sleep 2
+            echo "$name fourth row swiped away $(now)"
+            $D "$DEVICE" path ${SWIPE% *} $y3 0.03 ${SWIPE#* } $y3 0.14 0 || echo "swipe failed"
+            sleep 4
+          }
+          keys_steps() {
+            local name=$1 k
+            set -- $PAD
+            echo "$name four keys from $(now)"
+            tap $1 $2; sleep 0.5; tap $3 $4; sleep 0.5; tap $5 $6; sleep 0.5; tap $7 $8
+            sleep 5
+            echo "$name a fifth key $(now)"; tap $1 $2
+            sleep 4
+          }
+          stills() {
+            local d=$1 p=$2 S
+            shot watch-$p $d 9 $M -tab 3
+            for S in repisode rfilm ridle rmint; do shot remote-$S-$p $d 12 $M/$S -tab 0; done
+            for S in rmint ridle; do shot music-$S-$p $d 9 $M/$S -tab 2; done
+            shot queue-$p $d 11 $M/rmint -tab 2 -pose queueopen
+            shot search-empty-$p $d 10 $M -tab 6 -pose searchempty
+            shot search-heat-$p $d 13 $M -tab 6 -pose searchtype
+            shot show-$p $d 13 $M -tab 3 -pose details
+            shot settings-$p $d 9 $M -tab 9
+            shot status-$p $d 9 $M -tab 5
+          }
+          films() {
+            local d=$1 p=$2 up=-0.22
+            [ $p = flat ] && up=-0.32
+            echo "POSTURE $p $(date)"
+            # The stand-in started afresh, so each posture meets the same queue.
+            kill $MOCK 2> /dev/null; wait $MOCK 2> /dev/null; node ci/mock-chumby.js & MOCK=$!
+            sleep 2
+            stills $d $p
+            # 1. Up next opened at 4 s and closed 3 s later; then opened from "Show all" and closed by its key.
+            film queue-$p $d 20 $M/rmint -tab 2 -pose queue
+            STEPS=showall_steps film showall-$p $d 9 $M/rmint -tab 2
+            # 2. The queue: a row carried, a row swiped away; then an edit whose line is cut, put back with its words.
+            STEPS=reorder_steps film reorder-$p $d 9 $M/rmint -tab 2 -pose queueopen
+            grep 'queue-op' dist/tv-reorder-$p-applied.log > /dev/null 2>&1 || echo "reorder-$p: no queue edit reached the stand-in: NOT PROOF" | tee -a dist/PROBLEMS.txt
+            film queue-lost-$p $d 24 $B/qlost -tab 2 -pose queueopen -pressFrom reading -press remove@7
+            # 3. A throw carried slowly (the card beside the finger), a quick one, and a start called off 3 s in.
+            if [ "$UPRIGHT" = 1 ]; then
+              flickfilm flick-$p fnormal $d
+              flickfilm throw-$p fnormal $d 0 $up 0.12 0
+              FLICK_EXTRA="-callOffAfter 3" flickfilm calloff-$p fslow $d
+            fi
+            # 4. A title's page as its details arrive: the stand-in's show, and the show on the real bridge's answers.
+            film open-show-$p $d 14 $M -tab 3 -pose details
+            curl -s $M/real/reset > /dev/null; film open-realshow-$p $d 16 $M/real -tab 3 -pose realseries
+            # 5. Search typed a letter at a time.
+            film search-typing-$p $d 14 $M -tab 6 -pose searchtype-sponge
+            # 6. The Remote at rest, four keys and a fifth; the same with every key answered as too late.
+            STEPS=keys_steps film keys-$p $d 8 $M/repisode -tab 0
+            STEPS=keys_steps film keys-late-$p $d 8 $B/klate -tab 0
+            grep -c 'POST.*/api/tv/key' dist/tv-keys-$p-applied.log 2>/dev/null | sed "s/^/keys-$p: keys the stand-in took: /"
+          }
+          # Open upright first.
+          dh_pose open; sleep 5
+          dh_rot 1; sleep 5
+          turn_to 3 portrait
+          KEY="0.93 0.265" EDIT="0.937 0.47" ROW=0.0631 SWIPE="0.70 0.15" PAD="0.5 0.578 0.638 0.675 0.5 0.77 0.36 0.675" SHOWALL=""
+          films 3 upright
+          # Folded, the outer display.
+          dh_pose closed; sleep 5
+          dh_rot 1 || true; sleep 3
+          turn_to 1 portrait
+          KEY="0.72 0.243" EDIT="0.73 0.537" ROW=0.0885 SWIPE="0.66 0.10" PAD="0.418 0.48 0.613 0.612 0.418 0.745 0.22 0.612" SHOWALL=""
+          films 1 folded
+          # Open flat: the lyrics and Up next stand in the right pane, "Show all" where it always is.
+          dh_pose open; sleep 5
+          dh_rot 3 || true; sleep 5
+          turn_to 3 landscape
+          KEY="0.428 0.697" EDIT="0.867 0.237" ROW=0.0897 SWIPE="0.86 0.56" PAD="0.719 0.276 0.846 0.454 0.719 0.628 0.591 0.454" SHOWALL="0.842 0.658"
+          films 3 flat
+          cp /tmp/tv-hitches.log dist/tv-hitches.log 2>/dev/null || true
+          date
+          ls dist
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
+          (cd dist && zip -qr0 ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
+          echo "$GITHUB_SHA $GITHUB_RUN_ID ${{ job.status }} $(cat dist/PROBLEMS.txt 2>/dev/null | tr '\n' ' ')" > status.txt
+          gh release view tv-stab >/dev/null 2>&1 || gh release create tv-stab --prerelease --title "TV stability films" --notes "Branch tv-stab-ci: the TV app's stills and films in three postures."
+          for f in shots.zip films.zip status.txt; do
+            for i in 1 2 3; do gh release upload tv-stab "$f" --clobber && break; sleep 15; done
+          done
