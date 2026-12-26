@@ -718,7 +718,12 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
   // 12-23: a ringing Chumby whose panel is restarting, as the 12-24 device build answers: a Stop or Snooze is "queued"
   // (done false), a=ring shows the press "waiting" beside a line that still says ringing, and 20 s on the panel is back
   // and carries it out. The app must say it is waiting, send nothing more, and say "stopped" only then.
-  livequeued: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) } };
+  livequeued: { sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) },
+  // 12-25: liveended<n>: it rings, and 9 s after it is first read it is stopped on the Chumby itself (its line empties, its
+  // history has the "stop" row): the ringing page says so and goes. livenoway<n>: 4 s after it is first read nothing
+  // answers for 12 s (the phone's way to it is gone), so a Stop pressed then can't get through, and lands when it is back.
+};
+const endScene = name => { if (!chumbyLive[name]) chumbyLive[name] = { first: Date.now(), sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) }; return chumbyLive[name]; };
 // Sounds as Richard's looks (build 281, 11-13): long Pandora station names on every alarm and on calendar alarms, and
 // "Woke up to" with three one-song rings whose artists run to two lines (soundsreal), or the five rings of the sample
 // history, several songs each (soundsmany). Both are live, so a sound picked in a film is kept as the Chumby keeps it.
@@ -813,7 +818,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|liveringing|livestale|livelate|liveslow|livestill|livequeued|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday|noalarm)\//);
+  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|livepin[a-z]*|liveringing|livestale|livelate|liveslow|livestill|livequeued|liveended\d*|livenoway\d*|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday|noalarm)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -823,6 +828,9 @@ function chumbyScene(q, s) {
   // but answered after 4 s, as his took about 10 s, for the film of the nap switched off in the list.
   // livenapfail: the same, whose first save is turned down after 3 s ("can't write"), for the switch going back on with its note.
   if ((scene === 'livenap' || scene === 'livenapfail') && !chumbyLive[scene]) { const st = JSON.parse(JSON.stringify(data.state)); st.alarms = [...st.alarms, alarm({ name: 'Nap', when: 'once', time: String(Math.floor(Date.now() / 60000) + 21), duration: '5' })]; chumbyLive[scene] = { sys: { ...data.sys, ring: '' }, state: st, ...(scene === 'livenapfail' ? { failsLeft: 1 } : {}) }; }
+  // livepin… (12-25): a live copy whose panel takes 12 s to pin a skip or let one go, as a real panel can take 10 to 20 s: the
+  // answer says "pending" with the skip as it was, and a=state changes 12 s later. Each name is its own copy.
+  if (scene.startsWith('livepin') && !chumbyLive[scene]) chumbyLive[scene] = { sys: { ...data.sys, ring: '' }, state: JSON.parse(JSON.stringify(data.state)) };
   if (scene === 'livenap' && q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), 4000); return s; }; }
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); return true; };
   // The Chumby's backup (12-23, the 12-24 device build's answers; a plain alarm beep since that evening, "Backup beep" in
@@ -872,6 +880,14 @@ function chumbyScene(q, s) {
     // soundsslow: every save is taken, but its answer comes after 4 s, for the film of a pick on a slow Chumby (no flip-flop).
     if (scene === 'soundsslow' && q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), 4000); return s; }; }
   }
+  if (/^live(ended|noway)/.test(scene)) {
+    // (each scene's first asks, to the shots' log: the film's length is counted from the first, and a slow start is seen)
+    const fresh = !chumbyLive[scene], live = endScene(scene), t = Date.now() - live.first;
+    if (fresh || (live.asks = (live.asks || 0) + 1) < 12) try { require('fs').appendFileSync('/tmp/chumby-ring-asks.log', `${new Date().toISOString()} ${scene} ${fresh ? 'first' : t + 'ms'} ${a || q.url}\n`); } catch {}
+    if (scene.startsWith('liveended') && t > 9000 && live.sys.ring) { live.sys.ring = ''; live.ends = [{ t: Math.floor(Date.now() / 1000), kind: 'stop', name: 'Work' }]; }
+    if (scene.startsWith('livenoway') && t > 4000 && t < 16000) { q.socket.destroy(); return true; }
+    if (a === 'hist') return json({ ...data.hist, ends: live.ends || [] });
+  }
   if (chumbyLive[scene]) {
     const live = chumbyLive[scene];
     if (q.method === 'POST') {
@@ -914,10 +930,15 @@ function chumbyScene(q, s) {
           const name = qs.get('name');
           if (name !== null && (name.length > 64 || /[\x00-\x1f]/.test(name))) return json({ ok: false, error: 'bad name' });
           if (qs.get('at') !== null && !/^\d+$/.test(qs.get('at'))) return json({ ok: false, error: 'bad at' });
-          live.state.skipped = name ? pinned(live.state, name, +(qs.get('at') || 0)) : nextWork();
+          const pin = name ? pinned(live.state, name, +(qs.get('at') || 0)) : nextWork();
+          if (scene.startsWith('livepin')) { setTimeout(() => { live.state.skipped = pin; }, 12000); return json({ ok: true, pending: true, skipped: live.state.skipped }); }
+          live.state.skipped = pin;
           return json({ ok: true, pending: false, skipped: live.state.skipped });
         }
-        if (a === 'unskip') { live.state.skipped = null; return json({ ok: true, pending: false, skipped: null }); }
+        if (a === 'unskip') {
+          if (scene.startsWith('livepin')) { setTimeout(() => { live.state.skipped = null; }, 12000); return json({ ok: true, pending: true, skipped: live.state.skipped }); }
+          live.state.skipped = null; return json({ ok: true, pending: false, skipped: null });
+        }
         // "Just this once" in one request, as the Chumby answers it (chumby 9d3c1a1): the one-off joins the list switched
         // on, any earlier one by that name replaced, no other alarm touched, and the skip is pinned to the usual ring.
         if (a === 'once') {

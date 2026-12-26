@@ -342,6 +342,69 @@ enum DayPrecedence {
     }
 }
 
+// 12-25: a shift day must never be left with no alarm. While an earlier alarm of his has a day, its calendar wake is held
+// switched off at that alarm's minute (above), and that off alarm also keeps the defaults quiet. If his alarm then goes
+// (deleted, switched off, moved later, skipped) and the wake isn't switched back on, nothing rings for the shift. It was
+// switched back on by a second request, a moment later, which a locked phone or a dropped line never sent. So the save
+// that takes his alarm away carries the wake with it (AlarmWriter.companion), and any reading that finds one loose
+// repairs it (CalendarWake.noteState).
+// Only a wake this phone itself held off is brought back (`marks`: its name and the minute it was parked at, kept when
+// the hold was saved): one he switched off or skipped himself is never touched, and neither is one that can't be told
+// apart. Never one whose time is past or under two minutes away.
+enum HeldDay {
+    static func mark(name: String, heldAt minute: String) -> String { minute + name }
+    static let tooSoon: TimeInterval = 120
+    // The held-off alarm for this wake, as the list has it: (its place, whether this phone is known to have held it).
+    static func held(_ w: PlannedWake, in s: ChumbyState, marks: Set<String>, dayStartHour: Int, calendar cal: Calendar) -> (index: Int, known: Bool)? {
+        let name = WakePlanner.alarmName(w), start = DayPrecedence.dayStart(w.wake, hour: dayStartHour, cal)
+        guard let i = s.alarms.firstIndex(where: { a in
+            guard a.isCalendar, a.when == "once", !a.isOn, a.name == name, let m = Double(a.time) else { return false }
+            let t = Date(timeIntervalSince1970: m * 60)
+            return t >= start && t < w.wake && a.time != WakePlanner.minutes(w.wake)
+        }) else { return nil }
+        return (i, marks.contains(mark(name: name, heldAt: s.alarms[i].time)))
+    }
+    // The wakes held off with nothing taking their day any more (`aside`: DayPrecedence.decide on this very list).
+    // `known` false: an older build's hold, or not ours: said, never repaired without him.
+    static func loose(_ wakes: [PlannedWake], in s: ChumbyState, aside: [String: StandAside], marks: Set<String>, dayStartHour: Int,
+                      calendar cal: Calendar) -> [(wake: PlannedWake, index: Int, known: Bool)] {
+        let now = s.chumbyNow ?? Date()
+        var out: [(wake: PlannedWake, index: Int, known: Bool)] = []
+        for w in wakes where !w.skipped && aside[w.key] == nil && w.wake.timeIntervalSince(now) > tooSoon {
+            // already ringing at its own time: nothing to bring back
+            if s.alarms.contains(where: { $0.isOn && $0.name == WakePlanner.alarmName(w) && $0.time == WakePlanner.minutes(w.wake) }) { continue }
+            if let h = held(w, in: s, marks: marks, dayStartHour: dayStartHour, calendar: cal) { out.append((w, h.index, h.known)) }
+        }
+        return out
+    }
+}
+extension ChumbyState {
+    // Switches each such wake back on at its own time, in this list. Returns the wakes brought back.
+    @discardableResult
+    mutating func releaseHeld(_ wakes: [PlannedWake], aside: [String: StandAside], marks: Set<String>, dayStartHour: Int, calendar cal: Calendar) -> [PlannedWake] {
+        var back: [PlannedWake] = []
+        for l in HeldDay.loose(wakes, in: self, aside: aside, marks: marks, dayStartHour: dayStartHour, calendar: cal) where l.known {
+            alarms[l.index].enabled = "1"; alarms[l.index].time = WakePlanner.minutes(l.wake.wake)
+            back.append(l.wake)
+        }
+        return back
+    }
+}
+
+// Holds the calendar's updates back while a change of his is part-way to the Chumby (the two requests of a skip of the
+// alarm that took a shift day), and remembers that one was asked for meanwhile, so it runs once the change is whole.
+struct UpdateGate {
+    private(set) var holds = 0, waiting = false
+    mutating func hold() { holds += 1 }
+    mutating func mayRun() -> Bool { if holds > 0 { waiting = true }; return holds == 0 }
+    // True when an update was held back and nothing holds it any longer: run it now.
+    mutating func release() -> Bool {
+        holds = max(0, holds - 1)
+        guard holds == 0, waiting else { return false }
+        waiting = false
+        return true
+    }
+}
 // What the calendar said when a sync began, so it can tell a calendar alarm whose event is really gone from one the plan has
 // merely stopped choosing. The plan picks the first thing each day and drops a day whose wake-up is already behind it, so
 // an earlier event turning up that day, a longer lead or a different first event all leave the plan without a wake the

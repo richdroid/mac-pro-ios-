@@ -1,6 +1,9 @@
 import Foundation
 import WidgetKit
 import Security
+#if os(iOS)
+import ActivityKit
+#endif
 
 // The Chumby's own CGI API. Reads are open on the network; writes need the device's token.
 struct Sys: Decodable, Equatable {
@@ -79,6 +82,13 @@ enum ChumbyClock {
     static func note(chumbyNow now: Double?, here: Double = Date().timeIntervalSince1970) {
         guard let now, abs(now - here) < 120 else { return }
         lock.lock(); samples = Array((samples.filter { here - $0.at < 1800 } + [(here, now - here)]).suffix(48)); lock.unlock()
+    }
+    // The same answer once its age is known (the Mac says how old its copy is, counted from the Chumby's answer, so never too
+    // much). Without it a list read from a copy 8 s old put the Chumby 8 s behind, and the ring's card, the notice and the
+    // Mac's own notice that waits for them all came that much late (12-25, the replay: "Alarm ringing" 13 s into the ring).
+    static func note(chumbyNow now: Double?, age: TimeInterval) {
+        guard let now, age > 0, age < 60 else { return }
+        note(chumbyNow: now + age)
     }
     static var skew: TimeInterval {
         lock.lock(); let best = samples.map(\.skew).max(); lock.unlock()
@@ -345,12 +355,15 @@ enum RingOutcome: Equatable {
     // The Chumby took it but hasn't said so yet (it said nothing within the wait, or its readings didn't come).
     case unconfirmed
     case failed(String)
+    // It got through only after that ring was over, and another rings now (12-25): nothing was sent, and the other is left
+    // alone, its card, its notice and the page too.
+    case past
     // What a Stop pressed on this phone ends. The +90 s and +5 min backups go once the Chumby has stopped (or nothing
     // rang); a Stop it didn't confirm keeps them, in case it still rings. The ring-again alarms (+15 to +60 min) go
     // whatever it answers (gate 12-22): he pressed Stop, so he is awake.
     var stopEnds: (backups: Bool, ringAgain: Bool) {
         switch self {
-        case .confirmed, .nothingRinging: return (true, true)
+        case .confirmed, .nothingRinging, .past: return (true, true)
         case .unconfirmed, .failed: return (false, true)
         }
     }
@@ -358,8 +371,9 @@ enum RingOutcome: Equatable {
     var cardAfterStop: (over: Bool, problem: String?) {
         switch self {
         case .confirmed, .nothingRinging: return (true, nil)
+        case .past: return (false, nil)
         case .unconfirmed: return (false, StopSteps.unconfirmed)
-        case .failed: return (false, "Didn’t stop. Try again.")
+        case .failed(let why): return (false, why == RingSend.cantStop ? why : "Didn’t stop. Try again.")
         }
     }
 }
@@ -500,8 +514,8 @@ actor ChumbyAPI {
     private func url(_ query: String) -> URL { URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + ChumbyAPI.appPath + "?" + query)! }
 
     // The bytes and how old the Mac's copy is, so an unchanged answer costs nothing.
-    func raw(_ action: String) async throws -> (data: Data, age: Double) {
-        var r = URLRequest(url: url("a=" + action)); r.cachePolicy = .reloadIgnoringLocalCacheData; r.timeoutInterval = 8
+    func raw(_ action: String, within: TimeInterval = 8) async throws -> (data: Data, age: Double) {
+        var r = URLRequest(url: url("a=" + action)); r.cachePolicy = .reloadIgnoringLocalCacheData; r.timeoutInterval = within
         let (d, resp) = try await URLSession.shared.data(for: r)
         guard let h = resp as? HTTPURLResponse else { throw ChumbyError.message("No answer") }
         // The Mac answered, but says the Chumby itself isn't responding.
@@ -562,6 +576,9 @@ actor ChumbyAPI {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ChumbyError.message("No picture") }
         return data
     }
+    // Whether this way to the Chumby answers, learned with what a press needs first anyway (its token): the Mac has it at
+    // hand, so it answers at once or not at all (RingSend.reach).
+    func ready() async throws { _ = try await getToken() }
     private func getToken() async throws -> String {
         if let token { return token }
         struct T: Decodable { let t: String }
@@ -814,6 +831,7 @@ enum RingFollow {
         while true {
             do { answer = try await send(command); break }
             catch ChumbyError.message("not delivered") { return (.nothingRinging, "not delivered") }
+            catch ChumbyError.message(RingSend.other) { return (.past, "not sent: another rings now") }
             catch where RingAnswer.stillRinging(error) && !again { again = true }
             catch { return (.failed(AlarmWriter.explain(error)), (again ? "asked twice, " : "") + (RingAnswer.stillRinging(error) ? "still ringing" : "no answer")) }
         }
@@ -848,6 +866,8 @@ enum RingFollow {
 // seconds the Chumby's own note of it can take) says anything about the ring.
 enum RingReading {
     static let margin: TimeInterval = 2
+    // Whether a whole reading (a=sys) that says a shown ring is gone is enough: not while the ring's own line answers.
+    static func settles(ended: Bool, pressed: Bool, lineAt: Date, now: Date) -> Bool { !ended || pressed || now.timeIntervalSince(lineAt) > 10 }
     // `line`: the reading's ring line; `shown`: the one on screen; `takenAt`: when the reading was taken.
     static func believed(_ line: String, shown: String, takenAt: Date, stoppedAt: Date?, snoozedAt: Date?) -> String {
         var read = Sys(); read.ring = line
@@ -1055,6 +1075,8 @@ actor AlarmWriter {
     static let unsureWords = "The Chumby’s alarms aren’t what was just saved. Look at them before you sleep."
     static let readBackWithin: TimeInterval = 20
     static var unsure: (@Sendable (String) -> Void)?
+    // Set by the app (ChumbyModel.init); nil in the widgets and the tests.
+    static var companion: (@Sendable () async -> ((inout ChumbyState) -> Void)?)?
     private static func readBack(_ api: ChumbyAPI, _ r: Result) async {
         await readBack(sent: r.state, forced: r.forced, savedAt: r.at,
                        read: { guard let d = try? await api.fresh("state") else { return nil }; return try? strict(d) },
@@ -1127,8 +1149,17 @@ actor AlarmWriter {
     func edit(_ api: ChumbyAPI, quiet: Bool = false, force: Bool = false, template: @escaping (ChumbyState) -> Bool = { _ in false },
               planned change: @escaping (inout ChumbyState) throws -> SavePermit) async throws -> Result {
         let before = last
+        // 12-25: what goes with every change to his own alarms, worked out on the list about to be sent (the calendar's:
+        // a shift wake held off for an alarm this save takes away is switched back on in the same save, CalendarWake.heldFix).
+        // Asked for inside the save's own turn, so saves keep the order they were asked in.
         let task = Task<Result, Error> {
             await before?.value
+            let also = await Self.companion?()
+            let change: (inout ChumbyState) throws -> SavePermit = { s in
+                let permit = try change(&s)
+                if !permit.calendarOnly { also?(&s) }
+                return permit
+            }
             let r = try await Self.run(api, quiet: quiet, force: force, template: template, expect: await self.expected(), change)
             if r.saved { await self.noteSaved(Self.listed(r.state.alarms)) }
             return r
@@ -1653,6 +1684,9 @@ enum OctoSay {
 
 // The ring keys' rules that the card, the app and the plain tests share (this file is in all three).
 enum RingPress {
+    // The card's word for the press on its way, once a Snooze has its answer: gone, unless he has pressed Stop since (12-25: the
+    // card then read "Snoozed", no Stop in sight, for the two seconds the Stop still took).
+    static func after(snooze working: String?) -> String? { working == "Snoozing…" ? nil : working }
     // A Snooze pressed again (12-12): the Chumby confirmed one less than a minute ago and its snooze still runs on the card,
     // so this press is that one again and sends nothing (sent again, it found nothing ringing and ended the card).
     static func snoozeStands(confirmedAt: Date?, cardAgain: Date?, now: Date) -> Bool {
@@ -1761,3 +1795,270 @@ enum CoverMatch {
         return c.url
     }
 }
+
+// MARK: - The end of a ring, on the phone (12-25)
+// With no way to the Mac as a ring begins, the card's address never reaches the Mac and nothing can take the card down;
+// a Stop pressed on the phone goes nowhere either, even with the Chumby on the same network beside it. What follows
+// is how the phone reaches the Chumby and the Mac during a ring, and what it takes away when the ring is over. Plain rules,
+// so ci/chumby-tests.sh runs them as they are.
+
+// The ways to the Chumby, one after the other but not one at the end of the other. The Mac's comes first (its queue keeps
+// the Chumby to one request at a time); the Chumby's own address on the local network is asked too when the Mac's has not
+// answered in two seconds, or at once when it has failed. The first answer is taken and the rest are dropped. Before, the
+// second way waited for the first to time out: 8 s for a reading, up to 22 for a press.
+enum RingReach {
+    static let headstart: TimeInterval = 2
+    static let nap: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) }
+    private enum Got<T: Sendable>: Sendable { case value(Int, T), failed(Error), turn(Int) }
+    static func race<R: Sendable, T: Sendable>(_ routes: [R], headstart: TimeInterval = RingReach.headstart, sleep: @escaping @Sendable (TimeInterval) async -> Void = RingReach.nap,
+                                               _ work: @escaping @Sendable (R) async throws -> T) async throws -> (route: R, value: T) {
+        guard !routes.isEmpty else { throw ChumbyError.deviceDown }
+        return try await withThrowingTaskGroup(of: Got<T>.self) { g in
+            var next = 0, going = 0
+            var last: Error = ChumbyError.deviceDown
+            func start() {
+                let i = next
+                next += 1; going += 1
+                g.addTask { do { return .value(i, try await work(routes[i])) } catch { return .failed(error) } }
+                if i + 1 < routes.count { g.addTask { await sleep(headstart); return .turn(i + 1) } }
+            }
+            start()
+            while let got = try await g.next() {
+                switch got {
+                case .value(let i, let v): g.cancelAll(); return (routes[i], v)
+                case .turn(let i): if i == next { start() }
+                case .failed(let e):
+                    going -= 1; last = e
+                    if next < routes.count { start() } else if going == 0 { g.cancelAll(); throw last }
+                }
+            }
+            throw last
+        }
+    }
+}
+
+// A Stop or Snooze that can't get through (no way to the Chumby answers): said at once, tried again and again, and never
+// carried out on another ring. The first go is sent as it always was. After that each go looks first: quiet by now, it is
+// done (it was stopped there); another ring, it is dropped; the same one, it is sent. "The same" is its name,
+// and from a minute after the press its own minute too, by the Chumby's note of when it began: with no such note it isn't sent.
+enum RingSend {
+    static let cantStop = "Can’t reach the Chumby. Stop it there.", cantSnooze = "Can’t reach the Chumby. Snooze it there."
+    static func cant(stop: Bool) -> String { stop ? cantStop : cantSnooze }
+    // How long a press is kept trying, and how long a way may take to answer before it is said that none does.
+    static let stopFor: TimeInterval = 300, snoozeFor: TimeInterval = 60, saidAfter: TimeInterval = 3
+    static let waits: [TimeInterval] = [1, 1.5, 2, 3]
+    static let sure: TimeInterval = 60, minute: TimeInterval = 150
+    // The ring pressed on: its name (as shown, or as the Chumby has it) and when it began.
+    struct Tie: Equatable, Sendable {
+        var name: String?, at: Double?
+        init(name: String? = nil, at: Double? = nil) { self.name = name; self.at = at }
+    }
+    static func plain(_ n: String) -> String { (n.hasPrefix(Alarm.calendarPrefix) ? String(n.dropFirst(Alarm.calendarPrefix.count)) : n).trimmingCharacters(in: .whitespaces).lowercased() }
+    enum Look: Equatable { case same, quiet, another, snoozed }
+    static let other = "another ring"
+    // Whether a card or notice (its ring's name, when it began) is of the ring pressed on.
+    static func same(_ t: Tie, name: String?, at: Double?) -> Bool {
+        if let a = t.name, let b = name, !a.isEmpty, plain(a) != plain(b) { return false }
+        if let a = t.at, let b = at { return abs(a - b) <= minute }
+        return true
+    }
+    // `rang`: when the Chumby's newest ring began, by its own note; `after`: seconds since the press.
+    static func look(_ now: RingNow, stop: Bool, tie: Tie, rang: Double?, after: TimeInterval) -> Look {
+        var s = Sys(); s.ring = now.ring
+        guard let r = s.ringing else {
+            guard now.birdsong else { return .quiet }
+            // its backup beep, for the alarm due at `due`
+            guard let due = now.backup?.due, let at = tie.at else { return after < sure ? .same : .another }
+            return abs(due - at) <= minute ? .same : .another
+        }
+        if let n = tie.name, !n.isEmpty, plain(n) != plain(r.name) { return .another }
+        if after >= sure { guard let rang, let at = tie.at, abs(rang - at) <= minute else { return .another } }
+        return r.snoozed && !stop ? .snoozed : .same
+    }
+    // No way to the Chumby answered, or none could say what became of it.
+    static func noWay(_ e: Error) -> Bool {
+        if let u = e as? URLError { return u.code != .cancelled }
+        if e is DecodingError { return true }
+        switch e {
+        case ChumbyError.deviceDown, ChumbyError.busy, ChumbyError.wrongPlace: return true
+        case ChumbyError.message(let m): return m == "No answer" || m == "No answer from the Chumby."
+        default: return false
+        }
+    }
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock(); private var done = false
+        func take() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+    }
+    // `reach`: some way answers. `look`: a=ring read now, with the Chumby's note of its newest ring when asked for.
+    // `cannot`: told once, the moment it is known that nothing gets through.
+    static func run(stop: Bool, command: String, tie: Tie, keep: TimeInterval,
+                    reach: @escaping @Sendable () async throws -> Void,
+                    send: @Sendable (String) async throws -> RingAnswer,
+                    look: @Sendable (Bool) async throws -> (now: RingNow, rang: Double?),
+                    cannot: @escaping @Sendable () async -> Void,
+                    clock: @Sendable () -> Date = { Date() },
+                    sleep: @escaping @Sendable (TimeInterval) async -> Void = RingReach.nap) async throws -> RingAnswer {
+        let pressed = clock(), once = Once()
+        let say: @Sendable () async -> Void = { if once.take() { await cannot() } }
+        let dog = Task { await sleep(saidAfter); if !Task.isCancelled { await say() } }
+        defer { dog.cancel() }
+        var tries = 0
+        while true {
+            do {
+                try await reach()
+                dog.cancel()
+                // Not sent on faith once any time has gone by: the phone may have slept in between, hours even.
+                if tries > 0 || clock().timeIntervalSince(pressed) > 10 {
+                    let asked = clock(), after = asked.timeIntervalSince(pressed)
+                    let l = try await look(after >= sure)
+                    switch RingSend.look(l.now, stop: stop, tie: tie, rang: l.rang, after: after) {
+                    case .quiet: return RingAnswer(done: true, how: stop ? "quiet by then" : "nothing ringing", ring: "")
+                    case .another: throw ChumbyError.message(other)
+                    case .snoozed: return RingAnswer(done: true, how: "snoozed by then", ring: l.now.ring)
+                    case .same: break
+                    }
+                    guard clock().timeIntervalSince(asked) < 10, clock().timeIntervalSince(pressed) < keep else { throw ChumbyError.busy }
+                }
+                return try await send(command)
+            } catch where noWay(error) { dog.cancel(); await say() }
+            let wait = waits[min(tries, waits.count - 1)]
+            tries += 1
+            if !Task.isCancelled, clock().timeIntervalSince(pressed) + wait < keep { await sleep(wait) }
+            if Task.isCancelled || clock().timeIntervalSince(pressed) + wait >= keep { throw ChumbyError.message(cant(stop: stop)) }
+        }
+    }
+}
+
+// What the phone still owes the Mac: its address for notifications, the one that starts a card, and each card's own. Each
+// used to be sent once, and all of them could be lost in the same few seconds. Now each stays here until the Mac has
+// said it has it, tried again a second later, then less often; and at once when something changes (the app comes forward, a
+// push wakes it, the network comes back).
+struct RingOutbox: Equatable {
+    static let waits: [TimeInterval] = [1, 2, 3, 5, 8, 13, 20, 30, 60]
+    struct Owed: Equatable { var stamp: String; var tries = 0; var next: Date }
+    private(set) var owed: [String: Owed] = [:]
+    private(set) var told: [String: String] = [:]
+    // `stamp`: what is owed under this key; the same again, already told or on its way, is nothing new.
+    @discardableResult mutating func owe(_ key: String, _ stamp: String, now: Date) -> Bool {
+        if told[key] == stamp { owed[key] = nil; return false }
+        if owed[key]?.stamp == stamp { return false }
+        owed[key] = Owed(stamp: stamp, next: now)
+        return true
+    }
+    mutating func sent(_ key: String, _ stamp: String, took: Bool, now: Date) {
+        if took { told[key] = stamp }
+        guard var o = owed[key], o.stamp == stamp else { return }   // something newer is owed by now
+        if took { owed[key] = nil; return }
+        o.next = now.addingTimeInterval(Self.waits[min(o.tries, Self.waits.count - 1)])
+        o.tries += 1
+        owed[key] = o
+    }
+    // A card that is gone needs no address.
+    mutating func drop(_ key: String) { owed[key] = nil; told[key] = nil }
+    // Something changed that may have mended the way: everything is tried again now.
+    mutating func kick(now: Date) { for k in owed.keys { owed[k]?.next = now; owed[k]?.tries = 0 } }
+    func due(_ now: Date) -> [String] { owed.filter { $0.value.next <= now }.keys.sorted() }
+    var next: Date? { owed.values.map(\.next).min() }
+}
+
+// The Mac's word that a ring changed, and what goes from the phone by it: its notices, and its card.
+//  - Stopped or snoozed by hand: nothing stays (a snooze's card does, and says until when).
+//  - Over without him (played out, cut): "Alarm ringing" goes, the one quiet line that says so stays.
+enum RingTidy {
+    static let same: Double = 120
+    struct Word: Equatable {
+        enum Kind: Equatable { case ended, leaveNothing, snoozed }
+        var kind: Kind
+        // when that ring began: another's notices and card are left alone
+        var at: Double?
+    }
+    struct Notice: Equatable { var id: String; var at: Double?; var over: Bool }
+    private static func yes(_ v: Any?) -> Bool { (v as? NSNumber)?.boolValue ?? false }
+    private static func num(_ v: Any?) -> Double? { ((v as? NSNumber)?.doubleValue).flatMap { $0 > 0 ? $0 : nil } }
+    static func word(_ ring: Any?) -> Word? {
+        guard let r = ring as? [String: Any] else { return ring is NSNull ? Word(kind: .ended) : nil }
+        let at = num(r["at"])
+        if let now = r["now"] as? [String: Any], yes(now["snoozed"]) { return Word(kind: .snoozed, at: at) }
+        if yes(r["over"]) { return Word(kind: yes(r["stopped"]) || yes(r["clear"]) ? .leaveNothing : .ended, at: at) }
+        return yes(r["snoozed"]) ? Word(kind: .snoozed, at: at) : nil
+    }
+    // What is true of the ring, from a notice that puts another away: a snooze's says "over" for the old words' sake and
+    // the snooze itself in `now` (push.js ringRestate).
+    static func truth(_ info: [AnyHashable: Any]) -> [AnyHashable: Any] {
+        guard let r = info["ring"] as? [String: Any], let now = r["now"] as? [String: Any] else { return info }
+        return info.merging(["ring": now]) { $1 }
+    }
+    // A delivered notification as this sees it; nil when it is no ring's.
+    static func notice(id: String, info: [AnyHashable: Any], ringID: String) -> Notice? {
+        // "Your backup alarm isn't set", sent ten minutes before a ring (push.js backupCheck): old news once that ring is over.
+        if id == "chumby-backup" || info["alert"] as? String == "chumby-backup" { return num(info["for"]).map { Notice(id: id, at: $0, over: false) } }
+        guard (info["alert"] as? String) == ringID || id == ringID || id.hasPrefix(ringID + "-") else { return nil }
+        let r = info["ring"] as? [String: Any]
+        let minute = id.hasPrefix(ringID + "-") ? Double(id.dropFirst(ringID.count + 1)).map { $0 * 60 } : nil
+        return Notice(id: id, at: num(r?["at"]) ?? minute, over: yes(r?["over"]))
+    }
+    // `card`: a card is up to say what the notice says (a snooze with no card keeps its line).
+    static func takes(_ n: Notice, _ w: Word, card: Bool) -> Bool {
+        if let a = n.at, let b = w.at, abs(a - b) > same { return a < b && !n.over }   // an older "ringing" is no truer
+        switch w.kind {
+        case .leaveNothing: return true
+        case .ended: return !n.over
+        case .snoozed: return card || !n.over
+        }
+    }
+    static func ends(cardAt: Double, _ w: Word) -> Bool { w.kind != .snoozed && (w.at.map { cardAt <= $0 + same } ?? true) }
+    // The notice that brought the word may be put up a moment after the app was woken for it: taken away again then.
+    static let again: [TimeInterval] = [1, 3]
+    // When a card nothing more reaches stops claiming anything: iOS redraws it by itself then ("Rang at 7:30 AM", with a
+    // Stop). The Mac moves it on for as long as it rings (push.js cardStale, the same three minutes).
+    static let holds: TimeInterval = 180
+    static func stale(until: Date?, now: Date) -> Date { (until.flatMap { $0 > now ? $0 : nil } ?? now).addingTimeInterval(holds) }
+}
+
+// What the ringing page says as it goes, by the Chumby's own note of how the ring ended.
+enum RingEndWords {
+    // `refined`: how long after its first words the page may still say it better; later the new ones couldn't be read.
+    static let shown: TimeInterval = 1.6, asked: TimeInterval = 1.5, refined: TimeInterval = 0.6
+    static let unknown = "The alarm is over"
+    static func say(_ ends: [RingEnd], name: String?, stoppedHere: Date?, now: Date) -> String {
+        if let t = stoppedHere, now.timeIntervalSince(t) < 15 { return "Stopped" }
+        let mine = ends.filter { e in name.map { RingSend.plain($0) == RingSend.plain(e.name) } ?? true }.max { $0.t < $1.t }
+        guard let e = mine, abs(now.timeIntervalSince1970 - e.t) < 60 else { return unknown }
+        switch e.kind {
+        case "stop": return "Stopped on the Chumby"
+        case "played": return "It played to its end"
+        default: return unknown
+        }
+    }
+}
+
+// The ringing card's facts. (Here since 12-25, for the notification extension, which has this file and ends the card too.)
+struct ChumbyRingAttributes: Codable, Hashable {
+    // Plain numbers (seconds since 1970) and words, as the Mac sends them; `problem` is only ever set here on the phone.
+    struct ContentState: Codable, Hashable {
+        var name: String
+        var sound: String
+        var at: Double
+        var snoozed: Bool
+        var until: Double?
+        // How long this alarm's snooze is, in minutes, when the Mac knows: the card can say until when without asking.
+        var snooze: Int?
+        var problem: String?
+        // "Stopping…" or "Snoozing…": a key was pressed and the Chumby hasn't answered yet.
+        var working: String?
+        // 12-16: the Mac's beat while it rings (push.js ringBeat), counted up every 3 s: the octopus swings across with a
+        // rattle at each (RingOctopus). Nil in every real change, so a snooze or a press leaves him still.
+        var beat: Int?
+        // 12-23: the Chumby's backup birdsong is what's playing (its alarm never rang, or its ring was cut). The card
+        // says so and offers Stop only. Sent by the Mac when it starts the card for the birdsong; absent otherwise.
+        var birdsong: Bool?
+        var rang: Date { Date(timeIntervalSince1970: at) }
+        var again: Date? { until.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
+        // "Work", or the time it's for when it has no name of its own.
+        var title: String { name.isEmpty ? "\(rang.formatted(date: .omitted, time: .shortened)) alarm" : name }
+    }
+    var id: String
+}
+#if os(iOS)
+extension ChumbyRingAttributes: ActivityAttributes {}
+#endif

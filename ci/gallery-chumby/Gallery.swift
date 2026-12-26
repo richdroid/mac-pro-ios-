@@ -109,10 +109,12 @@ extension View { func flattened() -> some View { self.colorMultiply(.black).colo
                 accessory(300, 24) { AlarmBody(family: .accessoryInline, entry: e) }
             case 4:
                 // The ringing alarm's Lock Screen card as iOS frames it: ringing, snoozed, a Stop that didn't land, an alarm
-                // with no name, and one nothing has reached in half an hour.
+                // with no name, and one nothing has reached in three minutes.
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 40, snoozed: false))
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 120, snoozed: true, until: Date().timeIntervalSince1970 + 431))
                 ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 40, snoozed: false, problem: "Didn’t stop. Try again."))
+                // 12-25: no way to the Chumby answered a Stop; and a card nothing has reached for three minutes, with its Stop.
+                ringCard(.init(name: "Work", sound: "Pandora: Today’s Hits", at: Date().timeIntervalSince1970 - 40, snoozed: false, problem: "Can’t reach the Chumby. Stop it there.", working: "Stopping…"))
             case 7:
                 // The rest of page 4, so every card is whole on screen: a long name ringing and snoozed, no name, and stale.
                 ringCard(.init(name: "Morning shift at the shop", sound: "Pandora: Today’s Hits Radio", at: Date().timeIntervalSince1970 - 40, snoozed: false))

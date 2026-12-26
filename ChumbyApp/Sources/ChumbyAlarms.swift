@@ -1195,7 +1195,7 @@ struct AlarmsTab: View {
                     openDay(w.key)
                 }
             case "template": openSettings()
-            case "calday": if let k = wake.plan.first?.key { openDay(k) }
+            case "calday", "caldaymissing": if let k = wake.plan.first?.key { openDay(k) }
             case "caldayaside": if let k = wake.plan.first?.key { openDay(k) }
             // The day's row brought on screen; on film, its switch flipped on (the wake rings too) and back off.
             case "calaside", "calasidefilm":
@@ -1261,6 +1261,9 @@ struct AlarmsTab: View {
             case "editornew": edit(nil)
             // For the build's film: a new alarm made and saved (the editor saves it itself), the list taking it in.
             case "newalarmdemo": Task { try? await Task.sleep(nanoseconds: 2_500_000_000); edit(nil) }
+            // For the build's film (12-25): his first alarm opened, moved seven minutes later and saved (the editor does
+            // both itself); its row must show the new time as the editor closes, never the old one first.
+            case "editsavedemo": Task { try? await Task.sleep(nanoseconds: 2_500_000_000); if let a = mine.first { edit(a) } }
             // His own alarms and the nap brought on screen, folded, for their shot.
             case "alarmsmine", "napset": Task { try? await Task.sleep(nanoseconds: 1_500_000_000); scrollTo = "nap" }
             // For the build's film (the mock's livenap scene, whose saves answer after 4 s): the nap brought on screen and
@@ -1899,6 +1902,10 @@ struct AlarmEditor: View {
     @State private var problem: String?
     @State private var loaded = false
     @State private var justOnce = false
+    // The ring the sheet was opened for, kept for as long as it is up (12-25: asked for again on every pass, the sheet's
+    // whole content went, Cancel and Set included, when the Chumby turned unreachable or the ring came within 3 minutes
+    // while he was choosing; the sheet's own Set says why it can't be done then).
+    @State private var onceDue: Date?
     // His no-work alarm (NoWorkDefault, ruling 12-04): rings on days off, stays quiet on shift days, never takes one.
     @State private var noWork = false
     @FocusState private var labelFocused: Bool
@@ -1983,12 +1990,15 @@ struct AlarmEditor: View {
                 .onAppear { if !loaded { load(); loaded = true }; model.editingAlarm = true; posedJustOnce() }
                 .onDisappear { model.editingAlarm = false }
                 .fillCover(isPresented: $justOnce) { justOnceSheet }
+                .onChange(of: justOnce) { _, up in if !up { onceDue = nil } }
             }
     }
     // "Just this once" for this alarm's next ring, presented by the editor itself (the row that opens it sits far down a
     // lazy form, so a sheet of the row's own isn't there until it's been scrolled to).
     @ViewBuilder var justOnceSheet: some View {
-        if let original, case .ok(_, let due, _) = model.justOnceOffer(for: original) { JustOnceSheet(original: original, due: due).environmentObject(model) }
+        if let original, let due = onceDue ?? { if case .ok(_, let d, _) = model.justOnceOffer(for: original) { return d }; return nil }() {
+            JustOnceSheet(original: original, due: due).environmentObject(model)
+        }
     }
     // For the shot: the sheet, and in it Set with the Chumby's one skip already on another alarm.
     func posedJustOnce() {
@@ -2096,7 +2106,7 @@ struct AlarmEditor: View {
                     case .note(let why): Section { Text(why).font(.subheadline).foregroundStyle(.secondary) } header: { SectionHead(icon: "clock.arrow.circlepath", text: "Just this once") }
                     case .ok(_, let due, let warning):
                         Section {
-                            Button { justOnce = true } label: {
+                            Button { onceDue = due; justOnce = true } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Set this ring’s time or sound").foregroundStyle(.tint)
                                     Text("\(dayWord(due)) at \(due.formatted(date: .omitted, time: .shortened)) only. It repeats as usual after.").font(.subheadline).foregroundStyle(.secondary)
@@ -2177,11 +2187,14 @@ struct AlarmEditor: View {
         }
         if calendarTemplate {
             // The saved set if there is one, else how the first calendar alarm rings now.
-            if let t = model.state.calTpl ?? CalendarWake.shared.storedSettings ?? model.state.alarms.first(where: { $0.isCalendar && !$0.isOwn }) { alarm = t }
+            if let t = CalendarWake.shared.sharedSettings(model.state) ?? model.state.alarms.first(where: { $0.isCalendar && !$0.isOwn }) { alarm = t }
         } else if let original { alarm = original }
         // The build's shot of a new alarm being set for a new time, so "Saving turns off …" can be seen.
         if original == nil && !calendarTemplate && ["editornew", "newalarmdemo"].contains(ChumbyModel.pose) { alarm.time = "330"; alarm.when = "weekday" }
         if original == nil && !calendarTemplate && !nap && ChumbyModel.pose == "newalarmdemo" { Task { try? await Task.sleep(nanoseconds: 3_500_000_000); save() } }
+        if original != nil && !calendarTemplate && !nap && ChumbyModel.pose == "editsavedemo" {
+            Task { try? await Task.sleep(nanoseconds: 2_500_000_000); time = time.addingTimeInterval(7 * 60); try? await Task.sleep(nanoseconds: 1_500_000_000); save() }
+        }
         let m = alarm.localMinutes
         time = Calendar.current.date(bySettingHour: m / 60 % 24, minute: m % 60, second: 0, of: Date()) ?? Date()
         if let d = Alarm.dayKeys.firstIndex(of: alarm.when) { day = d; repeatMode = "day" } else { repeatMode = alarm.when }
