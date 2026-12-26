@@ -3875,6 +3875,9 @@ struct SkipCard: View {
     // What the card shows, moved in one explicit transaction so the colour, the heading and the strike change together
     // (left to the model's change, the slab and strike cut in a single frame).
     @State private var shown: Bool?
+    // Skipped, and not a ring moved for once (which stands on a skip of its own): followed as one value, so a moved ring
+    // put back goes straight to the usual one. Followed as the skip alone, the card was "Skipped" for a moment between.
+    private var resting: Bool { skipped != nil && moved == nil }
     // Between a tap and the Chumby's answer: the card shows what was asked for at once (the model does), and a small
     // mark beside the heading says the Chumby is still being told; the controls themselves never turn into a spinner.
     // Undo is there the moment it's skipped, so he never waits to take it back. Taps are sent in the order he made
@@ -4007,7 +4010,7 @@ struct SkipCard: View {
         if model.stateKnown && model.state.skipKnown && !model.dead,
            let next = movedOne.flatMap({ j in j.original.map { (j.at, $0.name) } }) ?? skipped.map({ ($0.date, $0.name) }) ?? model.nextRing().map({ ($0.at, $0.alarm.name) }) {
             // Moved for one ring, the card stays awake: it isn't a skip.
-            let asleep = (shown ?? (skipped != nil)) && moved == nil
+            let asleep = (shown ?? resting) && moved == nil
             let editable = asleep ? nil : changeable
             VStack(alignment: .leading, spacing: 8) {
                 // One slab that only changes colour, night laid over day, so it never thins to the sea between states;
@@ -4061,8 +4064,8 @@ struct SkipCard: View {
                 JustOnceMenu().padding(.leading, 18).transition(.opacity)
             }
             .animation(.easeOut(duration: 0.12), value: pending)
-            .onChange(of: skipped != nil) { _, now in withAnimation(.easeInOut(duration: 0.35)) { shown = now } }
-            .onAppear { shown = skipped != nil }
+            .onChange(of: resting) { _, now in withAnimation(.easeInOut(duration: 0.35)) { shown = now } }
+            .onAppear { shown = resting }
             // For the shot: the ring's sheet open from Home, once the Chumby's list is in (on appearing there's nothing
             // to change yet). "justoncemoved": the same, opened on a ring already moved.
             .task(id: (changeable?.id ?? "") + (model.stateConfirmed ? "!" : "")) {

@@ -100,13 +100,10 @@ jobs:
             shot reskip 2 skipped -pose reskip
           }
           films() {
-            film skiplate 0 livepin$P 68 -pose skiplate
+            # Third run: only the card's own films (the second run has the rest).
             film skipnap 0 live 26 -pose skipnapdemo
             film backusual 0 live 22 -pose backusualdemo
-            film editsave 2 live 32 -pose editsavedemo
             film skipdemo 0 live 16 -pose skipdemo
-            rfilm ringend liveended ringpageend 18
-            rfilm noway livenoway ringpagestop 26
           }
           xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/live -tab 0; sleep 15; xcrun simctl terminate "$DEVICE" local.macpro.Chumby
           for P in openup closed open; do
@@ -118,7 +115,6 @@ jobs:
             sleep 5
             # Films first, in every posture; the stills only open flat (the first run has the other two).
             A=light; say "$P $A"; xcrun simctl ui "$DEVICE" appearance $A; films
-            if [ $P = open ]; then stills; fi
           done
           T 60 xcrun simctl shutdown "$DEVICE" || true
           cp /tmp/chumby-ring-cmds.log dist/ring-cmds.log 2>/dev/null; cp /tmp/chumby-ring-asks.log dist/ring-asks.log 2>/dev/null
