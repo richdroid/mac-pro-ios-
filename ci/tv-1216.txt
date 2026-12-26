@@ -1,0 +1,10 @@
+sweep flick presses widgets upright flat sideways folded
+# Round 38 (12-24), in one job. The widget sheets (every size, light, dark, tinted, clear, the Lock Screen's, StandBy's and the
+# controls') come with "widgets" above; every page's still in every posture, the only pictures of the new look:
+every-still
+# The films, the warden's list and no more.
+flick-upright flick-covered-upright flick-fail-upright flick-lost-upright remote-page-upright search-typing-upright
+stream-throw-sideways throw-medium-sideways
+flick-folded flick-lost-folded search-typing-folded
+# The look's: a page from the Remote left by Back and by the left edge, twice opened, then Settings.
+remote-back-upright remote-back-folded
