@@ -1,6 +1,6 @@
 name: Mac Pro stability films (macpro-stab-ci)
 # Temporary, branch-only: the films the stability fixes are judged by (ci/mp-films.sh POSTURE stab), the app built once,
-# then one job per posture side by side. About a quarter of an hour a posture. Published to the macpro-stab prerelease.
+# then one job per posture side by side. Two postures at a time, about half an hour each. Published to the macpro-stab prerelease.
 on:
   push:
     branches: [macpro-stab-ci]
@@ -61,11 +61,13 @@ jobs:
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     strategy:
       fail-fast: false
+      # Two at a time, upright first: a third waited a quarter of an hour for a machine and was cancelled.
+      max-parallel: 2
       matrix:
         posture: [portrait, folded, open]
     name: films (${{ matrix.posture }})
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 42
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,7 +77,7 @@ jobs:
           name: macpro-sim
       - name: Shots and films
         continue-on-error: true
-        timeout-minutes: 38
+        timeout-minutes: 33
         run: |
           mkdir -p sim-app dist
           ditto -x -k MacPro-sim.zip sim-app
@@ -86,17 +88,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           POSTURE: ${{ matrix.posture }}
         run: |
-          (cd dist && zip -qr ../shots-$POSTURE.zip . -i '*.png' || zip -q ../shots-$POSTURE.zip /dev/null)
-          (cd dist && zip -qr0 ../films-$POSTURE.zip . -i '*.mp4' || zip -q ../films-$POSTURE.zip /dev/null)
+          set +e
           cp dist/PROBLEMS.txt dist/PROBLEMS.log 2>/dev/null
           (cd dist && zip -qr ../logs-$POSTURE.zip . -i '*.log' || zip -q ../logs-$POSTURE.zip /dev/null)
-          # Any touch that failed fails the posture, with what was on screen instead under each one.
-          state=${{ job.status }}; [ -s dist/PROBLEMS.txt ] && state=failure
-          n=$(ls dist/*.png 2>/dev/null | wc -l | tr -d ' '); [ "$n" -lt 4 ] && state=failure
-          { echo "$GITHUB_SHA $state $POSTURE ($n shots, $(ls dist/*.mp4 2>/dev/null | wc -l | tr -d ' ') films)"; cat dist/PROBLEMS.txt 2>/dev/null; } > status-$POSTURE.txt
-          for f in shots-$POSTURE.zip films-$POSTURE.zip logs-$POSTURE.zip status-$POSTURE.txt; do
+          (cd dist && zip -qr ../shots-$POSTURE.zip . -i '*.png' || zip -q ../shots-$POSTURE.zip /dev/null)
+          (cd dist && zip -qr0 ../films-$POSTURE.zip . -i '*.mp4' || zip -q ../films-$POSTURE.zip /dev/null)
+          # Any touch that failed fails the posture, with what was on screen instead under each one; so does a set cut short.
+          state=success; [ -s dist/PROBLEMS.txt ] && state=failure
+          grep -q '^== .* done$' dist/sim.log || state=failure
+          n=$(ls dist/*.png 2>/dev/null | wc -l | tr -d ' ')
+          { echo "$GITHUB_SHA $state $POSTURE ($n shots, $(ls dist/*.mp4 2>/dev/null | wc -l | tr -d ' ') films)"; cat dist/PROBLEMS.txt 2>/dev/null; grep '^== ' dist/sim.log; } > status-$POSTURE.txt
+          for f in status-$POSTURE.txt logs-$POSTURE.zip shots-$POSTURE.zip films-$POSTURE.zip; do
             for i in 1 2 3; do gh release upload macpro-stab "$f" --clobber && break; sleep 15; done
           done
+          true
   status:
     needs: [build, films]
     if: ${{ !cancelled() && needs.build.result != 'skipped' }}

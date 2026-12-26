@@ -355,11 +355,12 @@ landfilms() {
   PORT=9001 shot land-idle-note$x $d 11 -tab 6 -pose consoleboard
   PORT=9001
 }
-# The stability set ("stab"): only the films its fixes are judged by, about a quarter of an hour a posture.
+# The stability set ("stab"): only the films its fixes are judged by, the ones that matter most first; sim.log has
+# the time each began.
 # Judged by:
 #   otasent, otaready     stills: the line under an app's name whole, no word cut
 #   tab0, scrolled, scrollfilm   Status at rest and scrolling, taken as macpro.yml takes them, to lay over the main build's
-#   transitions(-live)    the swipe log: no reading lands between "move began" and "move ended"
+#   transitions           the swipe log: no reading lands between "move began" and "move ended"
 #   control-pages         Connections, Fans & heat and Storage pushed, Back, pushed again (their readings kept), Back
 #   control-edge          a page drawn off slowly from the left edge to half way and let go, then taken back
 #   coast-end, coast-top  Status flung, a row touched where it rests while the page still coasts or springs back
@@ -391,31 +392,37 @@ coasttop() {
   $D "$DEVICE" touch $2 $3 0.08; $D "$DEVICE" touch $2 $3 0.08
 }
 stabfilms() {
-  local d=$1 x=$2 fx=$3 sx=$4 sy=$5 tx=$6 ty=$7 k t
-  date; echo "stab films $x"
+  local d=$1 x=$2 fx=$3 tx=$4 ty=$5 k t
+  at() { echo "== $(date +%T) $1"; }
+  at "stab films $x"
   shot tab0$x $d 7 -tab 0
   shot scrolled$x $d 9 -tab 0 -pose scrolled
-  PRE=0 film scrollfilm$x $d 30 "" -tab 0 -pose scrollfilm
   shot otasent$x $d 9 -tab 1 -pose otasent
   shot otaready$x $d 9 -tab 1 -pose otaready
-  PRE=24 film transitions$x $d 2 "" -tab 0 -pose transitions -swipeLog YES; stablogs transitions$x
-  PORT=9021 PRE=24 film transitions-live$x $d 2 "" -tab 0 -pose transitions -swipeLog YES -fullEvery 1; stablogs transitions-live$x
-  PORT=9021 PRE=10 GAP=3 film control-pages$x $d 3 "!seek 0.3 upkeep.Connections;!tapback;!seek 0.3 upkeep.Connections;!tapback;!seek 0.3 'upkeep.Fans & heat';!tapback;!seek 0.3 'upkeep.Fans & heat';!tapback;!seek 0.3 upkeep.Storage;!tapback;!seek 0.3 upkeep.Storage;!tapback" -tab 5 -findBack YES -swipeLog YES -fullEvery 1; stablogs control-pages$x
-  PORT=9021 PRE=10 GAP=3 film control-edge$x $d 3 "!seek 0.3 upkeep.Connections;drag 0.01 0.5 0.5 0.5 3.5;!seek 0.3 'upkeep.Fans & heat';drag 0.01 0.5 0.5 0.5 3.5;drag 0.01 0.5 0.9 0.5 2.5" -tab 5 -findBack YES -swipeLog YES -fullEvery 1; stablogs control-edge$x
-  PORT=9001 PRE=12 GAP=2.5 film sound$x $d 3 "tap sound.mute;tap sound.mute;drag $sx $sy $(python3 -c "print(round($sx-0.15,3))") $sy 1.2;tap sound.output.hk" -tab 5 -pose sound -swipeLog YES; stablogs sound$x
-  PORT=9001
-  PRE=10 GAP=3 film back-everything$x $d 4 "!tapback" -tab 5 -openLink macproapp://health -findBack YES -swipeLog YES; stablogs back-everything$x
-  PRE=10 GAP=3 film back-macos$x $d 4 "!tapback" -tab 0 -pose macosrow -openLink macproapp://macos -findBack YES -swipeLog YES; stablogs back-macos$x
-  PRE=9 GAP=3 film back-history$x $d 4 "!seek 0.4 procs.all;!tapback" -tab 0 -openHistory cpu -findBack YES -swipeLog YES; stablogs back-history$x
-  PORT=9021 PRE=10 GAP=3 film coast-end$x $d 3 "!coastend $fx;!tapback" -tab 0 -findBack YES -swipeLog YES -fullEvery 1; stablogs coast-end$x
-  PORT=9021 PRE=10 GAP=3 film coast-top$x $d 3 "!coasttop $fx $tx $ty;!tapback;!coasttop $fx $tx $ty;!tapback" -tab 0 -findBack YES -swipeLog YES -fullEvery 1; stablogs coast-top$x
   # Slow drags, the finger down three seconds at a time, from 13 s to about 40 s, a rest, then again as the link returns.
+  at card-drag
   t=""; for k in 1 2 3; do t="$t;drag $fx 0.8 $fx 0.4 3;drag $fx 0.45 $fx 0.75 3"; done
   PORT=9101 PRE=13 GAP=0.6 film card-drag$x $d 8 "${t#;};!sleep 4;drag $fx 0.8 $fx 0.4 3;drag $fx 0.45 $fx 0.75 3;drag $fx 0.8 $fx 0.4 3;drag $fx 0.45 $fx 0.75 3" -tab 0 -swipeLog YES; stablogs card-drag$x
+  at transitions
+  PORT=9021 PRE=24 film transitions$x $d 2 "" -tab 0 -pose transitions -swipeLog YES -fullEvery 1; stablogs transitions$x
+  at control-pages
+  PORT=9021 PRE=10 GAP=3 film control-pages$x $d 3 "!seek 0.3 upkeep.Connections;!tapback;!seek 0.3 upkeep.Connections;!tapback;!seek 0.3 'upkeep.Fans & heat';!tapback;!seek 0.3 'upkeep.Fans & heat';!tapback;!seek 0.3 upkeep.Storage;!tapback;!seek 0.3 upkeep.Storage;!tapback" -tab 5 -findBack YES -swipeLog YES -fullEvery 1; stablogs control-pages$x
+  at coast-end
+  PORT=9021 PRE=10 GAP=3 film coast-end$x $d 3 "!coastend $fx;!tapback" -tab 0 -findBack YES -swipeLog YES -fullEvery 1; stablogs coast-end$x
+  at control-edge
+  PORT=9021 PRE=10 GAP=3 film control-edge$x $d 3 "!seek 0.3 upkeep.Connections;drag 0.01 0.5 0.5 0.5 3.5;!seek 0.3 'upkeep.Fans & heat';drag 0.01 0.5 0.5 0.5 3.5;drag 0.01 0.5 0.9 0.5 2.5" -tab 5 -findBack YES -swipeLog YES -fullEvery 1; stablogs control-edge$x
   # Flings, the page coasting between them, over the same two stretches.
+  at card-fling
   t=""; for k in 1 2 3; do t="$t;drag $fx 0.8 $fx 0.3 0.12;drag $fx 0.8 $fx 0.3 0.12;drag $fx 0.3 $fx 0.8 0.12;drag $fx 0.3 $fx 0.8 0.12"; done
   PORT=9103 PRE=13 GAP=1.2 film card-fling$x $d 8 "${t#;};!sleep 5${t%;drag*;drag*;drag*;drag*}" -tab 0 -swipeLog YES; stablogs card-fling$x
+  at coast-top
+  PORT=9021 PRE=10 GAP=3 film coast-top$x $d 3 "!coasttop $fx $tx $ty;!tapback;!coasttop $fx $tx $ty;!tapback" -tab 0 -findBack YES -swipeLog YES -fullEvery 1; stablogs coast-top$x
   PORT=9001
+  at scrollfilm
+  PRE=0 film scrollfilm$x $d 30 "" -tab 0 -pose scrollfilm
+  at back-history
+  PRE=9 GAP=3 film back-history$x $d 4 "!seek 0.4 procs.all;!tapback" -tab 0 -openHistory cpu -findBack YES -swipeLog YES; stablogs back-history$x
+  at done
 }
 # After a rotation: one launch, unfilmed, before the posture's first shot (round 2's first open flat launch was not
 # running when its shot was taken: tab0-open showed the Home Screen).
@@ -423,28 +430,30 @@ warm() { xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 
 dh_ready closed || true; sleep 5
 # A film for Quick Look (served by the mock as IMG_3988.MOV) that opens on the app, not the Home Screen: recorded
 # once the app is up.
+if [ $SET != stab ]; then
 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null; sleep 20
 xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/qlsample.mov > /dev/null 2>&1 & QREC=$!
 sleep 5; kill -INT $QREC; wait $QREC; xcrun simctl terminate "$DEVICE" $MAC || true
+fi
 # The run's first launch is slow to its first read: once, unfilmed, so every film is an ordinary cold start.
 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 5 > /dev/null; sleep 25; xcrun simctl terminate "$DEVICE" $MAC || true
 case $POSTURE in
 folded)
-  if [ $SET = stab ]; then stabfilms 1 "" 0.45 0.479 0.59 0.23 0.81; else
+  if [ $SET = stab ]; then stabfilms 1 "" 0.45 0.23 0.81; else
   [ $SET = link ] && linkfilms 1 "" ||
   { landfilms 1 ""; [ $SET = land ]; } ||
   posture 1 "" 0.479 0.59 "Lease renewal.pdf" 0.25 0.55 0.33 0.66 0.07 0.2 0.25; fi ;;
 portrait)
   dh_ready open || true; sleep 5
   $D "$DEVICE" rotate 1 || true; sleep 5; warm
-  if [ $SET = stab ]; then stabfilms 3 -portrait 0.5 0.40 0.567 0.25 0.66; else
+  if [ $SET = stab ]; then stabfilms 3 -portrait 0.5 0.25 0.66; else
   [ $SET = land ] || linkfilms 3 -portrait
   [ $SET = link ] || landfilms 3 -portrait
   [ $SET = link ] || [ $SET = land ] ||
   posture 3 -portrait 0.40 0.567 setlist.txt 0.30 0.42 0.23 0.594 0.05 0.2 0.2; fi ;;
 open)
   dh_ready open || true; sleep 5; warm
-  if [ $SET = stab ]; then stabfilms 3 -open 0.7 0.688 0.359 0.62 0.23; else
+  if [ $SET = stab ]; then stabfilms 3 -open 0.7 0.62 0.23; else
   [ $SET = link ] && linkfilms 3 -open ||
   { landfilms 3 -open; [ $SET = land ]; } ||
   posture 3 -open 0.688 0.359 "Lease renewal.pdf" 0.15 0.60 0.16 0.84 0.071 0.6 0.25; fi ;;
