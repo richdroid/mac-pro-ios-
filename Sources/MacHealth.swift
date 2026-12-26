@@ -997,6 +997,8 @@ struct MacHealthView: View {
         do {
             let r = try await model.api.macHealth(fresh: watch.active)
             misses.hit(); away = false
+            // The whole page animates on a new report (below, .animation(value: report)): never while it slides on or off.
+            if report != nil { await NavTransit.shared.atRest() }
             report = r
             HealthSummary.shared.set(r)
             if watch.active, let a = watch.askedAt {

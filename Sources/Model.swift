@@ -90,6 +90,17 @@ final class NavStore: ObservableObject {
     @Published var statusPage: MacPage?
 }
 
+// A reading for a page that is already drawn waits out a push, pop or edge swipe in flight, as the status does (`parks`):
+// landing mid-slide it redrew the moving page on the main thread the slide needs, and sprang its rows about as it went.
+// 2 s at most, so a page held under the finger never goes without its readings. A page's first reading never waits:
+// it would arrive after the slide, into a page that had come in empty.
+extension NavTransit {
+    func atRest() async {
+        let began = Date()
+        while moving(), !Task.isCancelled, Date().timeIntervalSince(began) < 2 { try? await Task.sleep(nanoseconds: 30_000_000) }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     let nav = NavStore()
@@ -398,7 +409,12 @@ final class AppModel: ObservableObject {
     func start() {
         if drawnAt == nil { drawnAt = Date() }
         stop()
-        ScrollHold.onRelease = { [weak self] in self?.releaseHeld() }
+        // Not into a slide: a scroll that comes to rest while a page is pushed or popped leaves what it held to the
+        // slide's own end (onEnd, below). It landed mid-slide, the one path that didn't honour `parks`.
+        ScrollHold.onRelease = { [weak self] in
+            guard !NavTransit.shared.active else { return }
+            self?.releaseHeld()
+        }
         // What waited for a slide lands as it ends, simply there: figures rolling into place on a page that has only just
         // arrived read as the page still settling (Richard's recording, 2026-11-10).
         NavTransit.shared.onEnd = { [weak self] in
@@ -487,6 +503,9 @@ final class AppModel: ObservableObject {
         liveMisses = 0
         // Not while a page is moving under his finger: a row changing height mid-bounce snaps the page back.
         if parks { heldLive = l; return }
+        // What was held is older than this: dropped, so a hold that ran out by itself (ScrollHold's 4 s) never puts an
+        // old figure back over this one when the page is finally let go.
+        heldLive = nil
         if liveStore.live != l { SwipeLog.note("live landed"); liveStore.live = l }
     }
 
@@ -559,6 +578,8 @@ final class AppModel: ObservableObject {
             }
             if parks { SwipeLog.note("status held"); heldStatus = fresh; return }
             SwipeLog.note("status landed")
+            // The newer of the two: a status still held from a hold that ran out is dropped (as the live figures, above).
+            heldStatus = nil
             let t0 = CFAbsoluteTimeGetCurrent()
             apply(fresh)
             if SwipeLog.on { SwipeLog.note(String(format: "status applied %.0f ms", (CFAbsoluteTimeGetCurrent() - t0) * 1000)) }
