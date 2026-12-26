@@ -1135,13 +1135,12 @@ struct TileCover: View {
 }
 
 // Open flat, the hub's hero: Windows 8.1's first section, the screen's full height from its very left edge, drawn as one
-// picture-over-words tile (HeroPanel). The picture is the shown song's own and no other: its artist's photo when that is
-// ready as the song comes up, else its cover whole (HeroRule); the words stand on a solid ground that says whether it is
-// playing, as the now playing tile's does (NowFace.ground).
+// picture-over-words tile (HeroPanel). The picture is the shown song's own cover, whole, and no other (HeroRule: never its
+// artist's photo); the words stand on a solid ground that says whether it is playing, as the now playing tile's does
+// (NowFace.ground).
 @MainActor @Observable final class HeroPick {
     static let shared = HeroPick()
-    // What the panel shows: the song, its photo if it has one, and how far that is darkened under the title (measured once
-    // with the choice, so it never changes under the eye either).
+    // What the panel shows: the song and its ground. (`photo` and `dim` are never set: the panel takes no photo.)
     struct Shown { var song: Scrobble; var photo: ArtRef?; var dim: Double; var ground: Color; var quiet: Double; var playing: Bool }
     private(set) var shown: Shown?
     @ObservationIgnored private var held: HeroRule.Held?
@@ -1159,44 +1158,33 @@ struct TileCover: View {
             return
         }
         job?.cancel(); job = nil
-        let ready = ArtistPhotos.shared.plain(s.artist)
-        let known = ArtistPhotos.shared.known(s.artist)
-        // (The cover's colour is read with it, for the ground: a quarter second at most, as for the photo.)
+        // (The cover's colour is read first, for the ground: a quarter second at most, and the panel changes once.)
         let coloured = !s.nowPlaying || ArtStore.shared.palette(s.art) != nil
-        let wait = shown == nil ? 0 : max(HeroRule.wait(known: known, ready: ready != nil), HeroRule.wait(known: true, ready: coloured))
-        if wait == 0 { set(s, key, ready); return }
-        // A photo kept on the phone: read first, and the panel changes once, with it or without.
+        let wait = shown == nil ? 0 : HeroRule.wait(known: true, ready: coloured)
+        if wait == 0 { set(s, key); return }
         job = Task { [weak self] in
             await withTaskGroup(of: Void.self) { g in
-                g.addTask {
-                    if known, ready == nil { await ArtistPhotos.shared.prepare(s.artist, looks: []) }
-                    if !coloured { _ = await ArtStore.shared.palette(loading: s.art) }
-                }
+                g.addTask { _ = await ArtStore.shared.palette(loading: s.art) }
                 g.addTask { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
                 await g.next(); g.cancelAll()
             }
             guard let self, !Task.isCancelled else { return }
             self.job = nil
-            self.set(s, key, ArtistPhotos.shared.plain(s.artist))
+            self.set(s, key)
         }
     }
-    private func set(_ s: Scrobble, _ key: String, _ ready: ArtRef?) {
+    private func set(_ s: Scrobble, _ key: String) {
         first = shown == nil
-        held = HeroRule.picture(song: key, held: nil, photoReady: ready != nil)
+        held = HeroRule.picture(song: key, held: nil, photoReady: false)
         since = Date()
         let g = Self.ground(s)
-        shown = Shown(song: s, photo: ready, dim: ready.map(measure) ?? 0, ground: g.colour, quiet: g.quiet, playing: s.nowPlaying)
-        if first { Task { await ArtistPhotos.shared.prepare(s.artist, looks: []); _ = await ArtStore.shared.palette(loading: s.art); self.late() } }
-        else if ready == nil { Task { await ArtistPhotos.shared.prepare(s.artist, looks: []) } }
+        shown = Shown(song: s, photo: nil, dim: 0, ground: g.colour, quiet: g.quiet, playing: s.nowPlaying)
+        if first { Task { _ = await ArtStore.shared.palette(loading: s.art); self.late() } }
     }
-    // As the app opens nothing is in memory yet: a photo read back within the first second is still taken.
+    // As the app opens nothing is in memory yet: the cover's colour read back within the first second still sets the ground.
     private func late() {
-        guard first, let h = held, let s = shown?.song, Date().timeIntervalSince(since) < HeroRule.settles else { return }
-        let ready = ArtistPhotos.shared.plain(s.artist)
-        let next = HeroRule.picture(song: h.song, held: h, photoReady: ready != nil, age: Date().timeIntervalSince(since), opening: true)
+        guard first, let s = shown?.song, Date().timeIntervalSince(since) < HeroRule.settles else { return }
         let g = Self.ground(s)
-        held = next
-        if next.photo, shown?.photo == nil, let ready { shown?.photo = ready; shown?.dim = measure(ready) }
         shown?.ground = g.colour; shown?.quiet = g.quiet
     }
     // The words' ground: the now playing tile's (playing: the cover's own colour; else Windows Phone's grey), darkened as
@@ -1212,7 +1200,7 @@ struct TileCover: View {
         return (Color(red: g.colour.0, green: g.colour.1, blue: g.colour.2), g.quiet)
     }
 }
-// A photo filling its box, sharp, cut at the sides.
+// A photo filling its box, cut at the sides. (Not on any path now: the panel takes no photo.)
 private struct HeroFill: View {
     let ref: ArtRef
     var body: some View {

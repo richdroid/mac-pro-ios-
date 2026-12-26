@@ -260,20 +260,19 @@ enum TileStandRule {
 }
 
 // Open flat, the first section of Start: the song that is on or was last, as Windows 8.1's picture-over-words tile
-// (ImageAndText: the picture above, the words right under it on a solid ground). The picture is always the shown song's own:
-// its artist's photo when that is ready as the song comes up, else its cover. It is chosen once a song and the panel changes
-// once: a photo kept on the phone is read first (a quarter of a second at most) and picture, ground and words then change
-// together; one that comes later waits for the next song. Only as the app opens, when nothing is in memory yet, a photo
-// ready within the first second is still taken.
+// (ImageAndText: the picture above, the words right under it on a solid ground). The picture is always the shown song's own
+// cover, whole and square: never its artist's photo. (The photos come as 1000 px squares; the column shows under half of
+// one's width, enlarged about one and a half times: groups, faces off centre and lettering were cut through, soft, and
+// greyed by what the title over them needed.) Picture, ground and words change together, once a song.
 enum HeroRule {
     struct Held: Equatable { let song: String; let photo: Bool }
     static let settles = 1.0
-    // `age`: how long the held song has stood, in seconds; `opening`: it is the first the app has shown since it opened.
+    // The picture for a song: its cover, whether or not a photo is ready, at an opening or later.
     static func picture(song: String, held: Held?, photoReady: Bool, age: Double = .infinity, opening: Bool = false) -> Held {
-        if let held, held.song == song { return opening && !held.photo && photoReady && age < settles ? Held(song: song, photo: true) : held }
-        return Held(song: song, photo: photoReady)
+        Held(song: song, photo: false)
     }
-    // How long a new song's panel is held back for its photo: not at all when the photo is in hand or there is none to read.
+    // How long a new song's panel is held back for something kept on the phone (its cover's colour): not at all when it is in
+    // hand or there is none to read.
     static func wait(known: Bool, ready: Bool) -> Double { ready || !known ? 0 : 0.25 }
 
     // How much even black the photo needs under the white title (4.5:1): none when the stretch the title stands on is dark
