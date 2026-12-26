@@ -1448,6 +1448,8 @@ do {
     // An answer to an older question never goes over a newer one's.
     let q1 = Date(timeIntervalSince1970: 100), q2 = Date(timeIntervalSince1970: 102.5)
     check(AnswerOrder.takes(asked: q2, shown: q1) && !AnswerOrder.takes(asked: q1, shown: q2) && AnswerOrder.takes(asked: q1, shown: nil), "answer order: the older question's answer is not shown over the newer's")
+    // The first turn's landing, come after a second turn began, does not call the second quiet.
+    check(TurnQuiet.speaks(for: 4, now: 4) && !TurnQuiet.speaks(for: 4, now: 5), "turn: a landing speaks for its own turn alone")
     check(!StaleRule.showsDots(waited: 0.9, answered: false) && StaleRule.showsDots(waited: 1, answered: false) && !StaleRule.showsDots(waited: 5, answered: true), "stale: dots from a second without an answer")
     check(!StaleRule.showsAsOf(waited: 7.9, answered: false) && StaleRule.showsAsOf(waited: 8, answered: false) && !StaleRule.showsAsOf(waited: 30, answered: true), "stale: as of, from eight seconds, gone with an answer")
 }

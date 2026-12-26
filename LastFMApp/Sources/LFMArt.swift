@@ -562,7 +562,7 @@ struct ArtView: View {
         if old == nil, under == nil { withAnimation(.linear(duration: W8.fadeIn)) { image = new }; return }
         under = old
         turn += 1
-        withAnimation(old == nil ? .linear(duration: W8.fadeIn) : .easeOut(duration: 0.5)) { image = new } completion: { under = nil }
+        withAnimation(.linear(duration: old == nil ? W8.fadeIn : 0.5)) { image = new } completion: { under = nil }
     }
     struct Stand: View {
         let ref: ArtRef

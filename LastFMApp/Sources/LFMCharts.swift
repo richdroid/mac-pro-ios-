@@ -706,7 +706,7 @@ struct ChartsTab: View {
                 // Never a bare header while the chart is worked out (run 173 review, #90): the list's own shape, its ranks
                 // and cover places, rising in as WP7's list does; the rows take their places when they come.
                 ChartGhost(title: titled ? "top \(m.kind.noun)" : nil)
-                    .transition(.opacity.animation(.linear(duration: 0.22)))
+                    .transition(.opacity.animation(.linear(duration: W8.fadeIn)))
             }
             rows(entries, current: current, titled: titled)
         }

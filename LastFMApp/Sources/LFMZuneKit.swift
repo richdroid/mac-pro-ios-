@@ -516,7 +516,9 @@ struct WPPaging: ScrollTargetBehavior {
     // what follows the scroll).
     var starts: ((CGFloat, Animation) -> Void)?
     var ends: (() -> Void)?
-    static let duration = 0.35
+    // 400 ms for every sideways landing, the panorama's and a pivot's, flicked or by a tapped name
+    // (Windows Phone's panorama was measured at about 400, its pivot at 400 to 500; it was 350 to 380 here).
+    static let duration = 0.40
     var ready: Bool {
         #if canImport(UIKit)
         return scroll != nil
@@ -585,7 +587,7 @@ struct WPPaging: ScrollTargetBehavior {
         let x1 = min(0.6, max(0.17, mean / max(Double(abs(v)), 1)))
         // Slower releases a little longer, so the gentle curve isn't hurried.
         // Capped near WP7's ~0.36-0.39 s (audit item 13: run 89's landings had crept to a 428 ms median).
-        return Curve(x1: x1, duration: min(0.38, T + (x1 - 0.17) * 0.06))
+        return Curve(x1: x1, duration: T)
     }
     #if canImport(UIKit)
     private var pending: (() -> Void)?
@@ -1341,14 +1343,13 @@ struct WPScroll<Content: View>: View {
                 }
                 pulled = 0
             }
-            .onChange(of: PanoPage.shared.landing) { _, l in
-                guard let s = section, let l, l.page != s.index else { return }
-                // The one peeking in beside where it lands moves with the landing; any other is out of sight.
-                if s.index == (l.page + 1) % max(s.count, 1), l.duration > 0 {
-                    withAnimation(.timingCurve(0.17, 1, 0.42, 1, duration: l.duration)) { proxy.scrollTo(WPScrollTop.id, anchor: .top) }
-                } else {
-                    proxy.scrollTo(WPScrollTop.id, anchor: .top)
-                }
+            // The sections he has left go back to their tops once the panorama has come to rest, and not as the finger
+            // lifts: told then, every section was asked for again and three of them scrolled in the landing's first frame
+            // (that frame took 23 to 31 ms on a phone), one of them on a move of its own that
+            // explained nothing. Heard as a notice, so no section is drawn again for it.
+            .onReceive(NotificationCenter.default.publisher(for: PanoPage.rested)) { n in
+                guard let s = section, let page = n.object as? Int, page != s.index else { return }
+                proxy.scrollTo(WPScrollTop.id, anchor: .top)
             }
         }
     }
@@ -1370,12 +1371,21 @@ extension EnvironmentValues {
     var pageKeep: String? { get { self[PageKeepKey.self] } set { self[PageKeepKey.self] = newValue } }
 }
 // Where the panorama is landing: the section and the landing's length (0 for a landing already there).
-@MainActor @Observable final class PanoPage {
+@MainActor final class PanoPage {
     static let shared = PanoPage()
-    struct Landing: Equatable { let page: Int; let duration: Double; let serial: Int }
-    private(set) var landing: Landing?
+    static let rested = Notification.Name("rotation.panoRested")
     private var serial = 0
-    func land(_ page: Int, duration: Double) { serial += 1; landing = Landing(page: page, duration: duration, serial: serial) }
+    // Says where the panorama rests, a moment after its landing ends, unless another landing has begun by then.
+    func land(_ page: Int, duration: Double) {
+        serial += 1
+        let id = serial
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.08) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.serial == id else { return }
+                NotificationCenter.default.post(name: Self.rested, object: page)
+            }
+        }
+    }
 }
 @MainActor @Observable final class ScrollEnds {
     var pull = Pull.none

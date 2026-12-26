@@ -33,6 +33,11 @@ import UIKit
             LaunchLog.mark("tiles handed over: " + why)
             UIView.animate(withDuration: fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { cover.alpha = 0 } completion: { _ in done() }
         }
+        // The picture fades to Start as it now is, and that is all (before, the tiles that had changed were each turned over
+        // from the picture, a door's turn beside the tiles' own, one after another while the app was still loading; and
+        // Start was drawn a second time on the main thread to find them). What follows is kept for the films' comparison
+        // only (-handoverTurns YES).
+        guard UserDefaults.standard.bool(forKey: "handoverTurns") else { leave("faded to Start as it is"); return }
         guard !UIAccessibility.isReduceMotionEnabled, cover.window != nil, let nav = TopBar.navigation(), nav.viewControllers.count == 1,
               let home = nav.topViewController?.view, let win = home.window else { leave("at once"); return }
         if TouchClock.shared.fingers > 0 || moving { leave("at once, he has it"); return }

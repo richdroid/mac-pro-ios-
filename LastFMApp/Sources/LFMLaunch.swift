@@ -113,7 +113,7 @@ import ImageIO
         guard nav.presentedViewController == nil, nav.transitionCoordinator == nil else { return no("a page is on its way") }
         guard let home = nav.topViewController?.view else { return no("no home") }
         if StartLayout.shared.editing { return no("start is being edited") }
-        // (Left within a second of arranging: the picture caught a tile part way to its place, run 238's start-again.)
+        // (Left within a second of arranging: the picture caught a tile part way to its place.)
         if Date().timeIntervalSince(StartLayout.shared.endedAt) < 1 { return no("start's tiles are still coming to their places") }
         if LaunchHandover.up { return no("the last picture is still over it") }
         if PostureStill.shared.isUp { return no("a fold is under way") }

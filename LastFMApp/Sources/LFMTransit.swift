@@ -376,6 +376,8 @@ struct W8TiltBody<L: View>: View {
     func busy() { serial += 1; quietNow = false; whole = false; if grows { grows = false }; if quiet { quiet = false }; if arriving { arriving = false }; if calm { calm = false } }
     func arrive(at t: CFTimeInterval) { arrivingAt = t; if !arriving { arriving = true } }
     // Quiet again once this long has passed (the turn's own remaining time), unless another turn began meanwhile.
+    // Which turn is under way: a landing asked for later speaks only for the turn it belongs to (TurnQuiet).
+    var turn: Int { serial }
     func quiet(after s: Double) {
         let id = serial
         DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in
@@ -384,7 +386,7 @@ struct W8TiltBody<L: View>: View {
             // back as its lists arrived (run 105, tap-artist-portrait 25.60-25.80 s). AfterTurn's own transition fades in what
             // waited.
             MainActor.assumeIsolated {
-                if let self, self.serial == id, !self.quiet { self.quietNow = true; self.quietAt = CACurrentMediaTime(); self.quiet = true }
+                if let self, TurnQuiet.speaks(for: id, now: self.serial), !self.quiet { self.quietNow = true; self.quietAt = CACurrentMediaTime(); self.quiet = true }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                 MainActor.assumeIsolated {
@@ -425,7 +427,7 @@ struct WithTurn<C: View>: View {
     @ViewBuilder let content: () -> C
     @State private var latch = TurnLatch()
     var body: some View {
-        if latch.open() { content().transition(.opacity.animation(.linear(duration: W8.crossFade))) }
+        if latch.open() { content().transition(.opacity.animation(.linear(duration: W8.fadeIn))) }
     }
 }
 
@@ -447,7 +449,7 @@ struct FeatherIn: ViewModifier {
             .animation(on && !still && !plain ? Z.easeOut(0.35).delay(delay) : nil) {
                 $0.rotation3DEffect(.degrees(flat ? 0 : -80), axis: (x: 0, y: 1, z: 0), anchor: UnitPoint(x: -0.2, y: 0.5), perspective: flat ? 0 : 0.55)
             }
-            .animation(on ? .linear(duration: still || plain ? W8.crossFade : 0.01).delay(still ? 0 : delay) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
+            .animation(on ? .linear(duration: still ? W8.crossFade : plain ? W8.fadeIn : 0.01).delay(still ? 0 : delay) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
     }
 }
 
@@ -476,7 +478,9 @@ struct ArrivesLate: ViewModifier {
                     .animation(on ? W8.decelerate(W8.enterContentMove) : nil) { $0.offset(x: on ? 0 : W8.enterContentOffset) }
                     .animation(on ? W8.decelerate(W8.enterContentFade) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
             } else {
-                content.entranceLayer().modifier(FeatherIn(on: on, delay: Double(min(index, 12)) * FeatherIn.step))
+                // (A list that comes after its page is at rest turned in part by part, a second turnstile after the page's
+                // own: it fades in where it stands.)
+                content.entranceLayer().modifier(FeatherIn(on: on, delay: 0, plain: true))
             }
         }
         .onAppear { if entering, !shown { shown = true } }
@@ -550,9 +554,14 @@ struct Enters: ViewModifier {
         let now = CACurrentMediaTime()
         // In a page that comes as one and is still growing: no turn, a fade where it stands, 40 ms after the part before it
         // and none begun later than the grow's end (350 ms: eight steps).
-        if t.whole, !t.quietNow, !w8 {
+        // Folded and upright a page has one entrance, its own (the turn about its edge, or its growing from the row): its
+        // parts take no turn of their own inside it, one after another, as they did (Windows Phone
+        // turned the page or feathered its parts, never both). They are there
+        // with the page, faded in where they stand as it comes; one whose value comes after the page has landed fades in
+        // the same way (250 ms, a straight line).
+        if !w8 {
             plain = true
-            delay = max(0, t.arrivingAt - now) + 0.02 + Double(min(max(0, index), 8)) * FeatherIn.step
+            delay = t.quietNow ? 0 : max(0, t.arrivingAt - now) + 0.02
             shown = true
             return
         }
@@ -1119,10 +1128,15 @@ extension EnvironmentValues {
             if f.goal == nil { f.drop() } else { f.land(at: outStart + plan.landsAt + 0.02, page: v) }
             let land = (begin - CACurrentMediaTime()) + Continuum.inTime
             let cleared = clear
+            // (The landing speaks for this turn alone: asked for at its own time, it called the turn after it landed,
+            // quiet, and what that one held back was built into its moving frames.)
+            let turn = TurnState.shared.turn
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { [weak v] in
                 if let was = cleared { v?.backgroundColor = was }
-                TurnState.shared.grown(); TurnState.shared.quiet(after: 0); BarClock.shared.refresh()
+                if TurnQuiet.speaks(for: turn, now: TurnState.shared.turn) { TurnState.shared.grown() }
+                BarClock.shared.refresh()
             }
+            TurnState.shared.quiet(after: max(0, land))
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, outStart + Continuum.pageOut - CACurrentMediaTime()) + 0.05) { box.removeFromSuperview() }
             TurnState.shared.quiet(after: max(0, land) + 0.6)
             let ms = (now - started) * 1000
@@ -1175,7 +1189,8 @@ extension EnvironmentValues {
             CATransaction.commit()
             CATransaction.flush()
             let land = (begin - CACurrentMediaTime()) + (named ? max(Continuum.backIn, Continuum.backNameIn) : Continuum.backIn)
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { TurnState.shared.quiet(after: 0); BarClock.shared.refresh() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { BarClock.shared.refresh() }
+            TurnState.shared.quiet(after: max(0, land))
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, outStart + Continuum.backOut - CACurrentMediaTime()) + 0.05) { box.removeFromSuperview() }
             TurnState.shared.quiet(after: max(0, land) + 0.6)
             let ms = (now - started) * 1000
@@ -1223,7 +1238,8 @@ extension EnvironmentValues {
             v.layer.add(k, forKey: "inTurn")
             TurnState.shared.arrive(at: begin)
             let land = (begin - CACurrentMediaTime()) + Self.inTime
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { TurnState.shared.quiet(after: 0); BarClock.shared.refresh() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { BarClock.shared.refresh() }
+            TurnState.shared.quiet(after: max(0, land))
         }
         CATransaction.commit()
         CATransaction.flush()

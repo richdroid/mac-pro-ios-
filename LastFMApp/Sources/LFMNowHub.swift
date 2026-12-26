@@ -191,7 +191,7 @@ struct NowFigures: View {
             stats.trackStory.flatMap { st in st.rank.map { ("#\(number($0))", "of your \(number(st.of)) songs") } },
             stats.trackStory?.last.map { (ago($0), "last played") },
         ].compactMap { $0 }, below: true)
-        .animation(.easeOut(duration: 0.2), value: stats.key)
+        .animation(.linear(duration: W8.fadeIn), value: stats.key)
     }
 }
 

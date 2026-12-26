@@ -174,8 +174,8 @@ final class OnceFlag: @unchecked Sendable {
     func first() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
 }
 
-// A question that must not wait on one bad line (what is on, his newest plays; Richard, 12-25: "rotation takes way too long
-// to update": 37 s to the first answer, both first questions unanswered on the one connection every call shared). Asked once;
+// A question that must not wait on one bad line (what is on, the newest plays: on one connection shared
+// by every call, a stalled one left both first questions unanswered for half a minute). Asked once;
 // unanswered after `after` seconds, or failed before then, it is asked a second time beside the first, and the first good
 // answer wins. Both failed, or `limit` seconds gone: it throws.
 enum Hedge {
@@ -216,4 +216,11 @@ enum StaleRule {
     static let dots: TimeInterval = 1, word: TimeInterval = 8
     static func showsDots(waited: TimeInterval, answered: Bool) -> Bool { !answered && waited >= dots }
     static func showsAsOf(waited: TimeInterval, answered: Bool) -> Bool { !answered && waited >= word }
+}
+
+// A turn's landing says "quiet" (what pages held back is built then) for its own turn only. Asked at the landing's own
+// moment it spoke for whichever turn was then under way: a second page opened before the first had landed was called
+// quiet in the middle of its move, and its late parts were built into its moving frames.
+enum TurnQuiet {
+    static func speaks(for turn: Int, now: Int) -> Bool { turn == now }
 }

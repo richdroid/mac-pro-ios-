@@ -16,12 +16,14 @@ films_run() {
     folded) films_folded;;
     open) films_open;;
   esac
+  # A commit tagged [and fresh] films that too, after the posture's own.
+  if [ "$FRESH_TOO" = true ]; then date; films_fresh $1; fi
   date
   films_after $1
 }
 
-# How Start comes up to date (Richard, 12-25, build 238: "rotation takes way too long to update", 37 s on an old Start that
-# looked current). The first line to Last.fm dead (-mockHangFirst): dots a second after opening, the second try's answer
+# How Start comes up to date (an old Start must not look current while no answer
+# comes). The first line to Last.fm dead (-mockHangFirst): dots a second after opening, the second try's answer
 # two and a half seconds after ("fresh answered ... try=2" in the launch log), then left and come back to. No line at all
 # (-mockHangAll): dots, then "as of" where now playing stands from eight seconds, and no words of blame before twenty-five.
 # And as it is on a good line.

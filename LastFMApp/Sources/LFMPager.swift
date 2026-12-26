@@ -326,7 +326,7 @@ struct Pager: View {
                                         .environment(\.pivotPlace, PivotPlace(motion: motion, slot: order.firstIndex(of: slot) ?? 0, width: W))
                                         // WinJS's fade for what comes after its page (167 ms, a straight line); the other pages
                                         // are made off the screen, where it shows nothing.
-                                        .transition(.opacity.animation(.linear(duration: W8.crossFade)))
+                                        .transition(.opacity.animation(.linear(duration: W8.fadeIn)))
                                 } else { Color.clear }
                             }
                             .environment(\.turnstileUntil, born.addingTimeInterval(1.2))
@@ -485,7 +485,7 @@ struct Pager: View {
         let v = motion.releaseVelocity; motion.releaseVelocity = nil
         motion.track(true)
         if !motion.lander.land(to: x, velocity: v, done: { settle(W) }) {
-            withAnimation(Z.easeOut(0.35)) { pos.scrollTo(x: x) } completion: { settle(W) }
+            withAnimation(Z.easeOut(PageLander.duration)) { pos.scrollTo(x: x) } completion: { settle(W) }
         }
     }
 

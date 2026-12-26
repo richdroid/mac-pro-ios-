@@ -439,7 +439,7 @@ struct YearsSection: View {
                         }
                     }
                     .frame(height: g.size.height, alignment: .bottom)
-                    .animation(.easeOut(duration: 0.3), value: reached)
+                    .animation(.linear(duration: W8.fadeIn), value: reached)
                     .holdToScrub { pt in
                         guard let pt else { held = nil; return }
                         let i = Int(pt.x / max(w + gap, 1))

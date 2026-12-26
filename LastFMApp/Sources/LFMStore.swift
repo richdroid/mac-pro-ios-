@@ -90,8 +90,8 @@ struct Profile: Sendable, Equatable {
     @ObservationIgnored private var resumedAt: Date?
     @ObservationIgnored private var launchNoted = false
     // When he last came forward, and whether an answer has come since. Without one, a second on, the dots run; eight
-    // seconds on, Start says how old what it shows is ("as of 3:29 AM") where it says "now playing", until one lands
-    // (Richard, 12-25, build 238: 23 s on an old Start that looked current).
+    // seconds on, Start says how old what it shows is ("as of 9:41 PM") where it says "now playing", until one lands
+    // (an old Start must not look current).
     @ObservationIgnored private var cameAt = Date()
     @ObservationIgnored private var waiting: Task<Void, Never>?
     @ObservationIgnored private var waitDots = false

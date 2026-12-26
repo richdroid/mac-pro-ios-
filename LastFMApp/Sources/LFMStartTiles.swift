@@ -185,12 +185,12 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         if !editing, flat { tiles = shown(flat: true) }
         begunAt = Date()
         tileNote("edit begin \(id)")
-        withAnimation(W8.decelerate(W8.press)) { editing = true; selected = id }
+        withAnimation(W8.decelerate(StartGrid.reposition)) { editing = true; selected = id }
     }
     func end() {
         // Nothing changed after all: each posture has its own first order again.
         if let t = Self.swapped(tiles, from: Self.flatDefaults, to: Self.defaults) { tiles = t; if UserDefaults.standard.data(forKey: Self.key) != nil { save() } }
-        withAnimation(W8.decelerate(W8.press)) { editing = false; selected = nil; drag = .zero }; lifted = nil; swallowNextTap = false
+        withAnimation(W8.decelerate(StartGrid.reposition)) { editing = false; selected = nil; drag = .zero }; lifted = nil; swallowNextTap = false
         endedAt = Date()
         #if canImport(UIKit)
         // The next opening's picture, of Start as it now is.
@@ -199,7 +199,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     }
     func choose(_ id: String) {
         guard Date().timeIntervalSince(begunAt) > 0.4 else { return }
-        withAnimation(W8.decelerate(W8.press)) { selected = selected == id ? nil : id }
+        withAnimation(W8.decelerate(StartGrid.select)) { selected = selected == id ? nil : id }
     }
     func resize(_ s: TileSize) {
         guard let id = selected, let i = tiles.firstIndex(where: { $0.id == id }) else { return }
@@ -321,6 +321,9 @@ struct StartGrid: View {
     @Environment(\.openRoute) private var open
     private var layout: StartLayout { StartLayout.shared }
     nonisolated static let reposition = 0.367
+    // A tile chosen or let go while arranging (Windows 8.1: 300 ms; it was 167, and Start's coming into and out of
+    // arranging 167 beside Home's 367 on the same change: one length each now).
+    nonisolated static let select = 0.3
     var body: some View {
         let u = floor((medium - gap) / 2)
         let tiles = layout.shown(flat: w8)
@@ -616,7 +619,7 @@ struct PinToStart: View {
     var body: some View {
         let pinned = layout.isPinned(pin)
         Button {
-            withAnimation(W8.decelerate(W8.press)) { if pinned { layout.unpin(pin) } else { layout.pin(pin) } }
+            withAnimation(W8.decelerate(StartGrid.reposition)) { if pinned { layout.unpin(pin) } else { layout.pin(pin) } }
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: pinned ? "pin.slash" : "pin")

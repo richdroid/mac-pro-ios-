@@ -300,8 +300,8 @@ actor LastFM {
 
     // MARK: The lines to Last.fm
     // Last.fm speaks HTTP/2 (and offers HTTP/3), so every call of one session rides one connection: when that one stalls,
-    // all of them do, and a question asked again goes onto the same dead line (his phone, 12-25, build 238: no answer for
-    // 23 s after opening, one in 0.4 s after leaving and coming back, when iOS had dropped the app's connections).
+    // all of them do, and a question asked again goes onto the same dead line (no answer until the app
+    // is left and come back to, when iOS drops its connections).
     // What is on and his newest plays have a session of their own, which remembers nothing (no HTTP/3 offer either: it
     // begins on TCP); the rest share another. A second try that wins on a new line means the old ones are dead for
     // everybody: both are replaced, and what was waiting on the old one is asked again on the new.
@@ -321,7 +321,7 @@ actor LastFM {
     // The first questions after he comes forward are written down step by step (asked, connected, answered).
     private var watched = 0
     func watch() { watched = 3 }
-    // -mockHangFirst YES (the build's mock alone): the first line gives no answer, as on his phone, until a second try has won.
+    // -mockHangFirst YES (the build's mock alone): the first line gives no answer until a second try has won.
     private var mockDead = UserDefaults.standard.bool(forKey: "mockHangFirst")
     private static let mockDeadAll = UserDefaults.standard.bool(forKey: "mockHangAll")
     private func renew(urgent b: URLSession) {
@@ -379,8 +379,8 @@ actor LastFM {
 
     private func fetch(_ method: String, _ params: [String: String], _ ck: String?, retry: Bool = true, lane: Lane = .interactive) async throws -> J {
         // What's on now and his newest plays go straight out: they waited in the one queue behind every other call (a
-        // hub's burst of info and chart calls, the history read's pages), so new plays showed late ("updating is too
-        // slow", Richard 11-27). One every 12 s beside a queue paced at 4.5 a second stays under Last.fm's 5.
+        // hub's burst of info and chart calls, the history read's pages), so new plays showed late.
+        // One every 12 s beside a queue paced at 4.5 a second stays under Last.fm's 5.
         let urgent = method == "user.getrecenttracks" && params["page"] == nil && params["from"] == nil && params["user"] == nil && params["to"] == nil
         if mock {
             // The first line dead (-mockHangFirst YES): the same two tries as on the phone, the second winning.

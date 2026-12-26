@@ -446,6 +446,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           POSTURE: ${{ matrix.posture }}
           FRESH: ${{ contains(github.event.head_commit.message, '[fresh films]') }}
+          FRESH_TOO: ${{ contains(github.event.head_commit.message, '[and fresh]') }}
         run: |
           set +e
           mkdir -p dist
