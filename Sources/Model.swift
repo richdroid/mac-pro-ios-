@@ -90,6 +90,17 @@ final class NavStore: ObservableObject {
     @Published var statusPage: MacPage?
 }
 
+// A reading for a page that is already drawn waits out a push, pop or edge swipe in flight, as the status does (`parks`):
+// landing mid-slide it redrew the moving page on the main thread the slide needs, and sprang its rows about as it went.
+// 2 s at most, so a page held under the finger never goes without its readings. A page's first reading never waits:
+// it would arrive after the slide, into a page that had come in empty.
+extension NavTransit {
+    func atRest() async {
+        let began = Date()
+        while moving(), !Task.isCancelled, Date().timeIntervalSince(began) < 2 { try? await Task.sleep(nanoseconds: 30_000_000) }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     let nav = NavStore()
@@ -398,7 +409,12 @@ final class AppModel: ObservableObject {
     func start() {
         if drawnAt == nil { drawnAt = Date() }
         stop()
-        ScrollHold.onRelease = { [weak self] in self?.releaseHeld() }
+        // Not into a slide: a scroll that comes to rest while a page is pushed or popped leaves what it held to the
+        // slide's own end (onEnd, below). It landed mid-slide, the one path that didn't honour `parks`.
+        ScrollHold.onRelease = { [weak self] in
+            guard !NavTransit.shared.active else { return }
+            self?.releaseHeld()
+        }
         // What waited for a slide lands as it ends, simply there: figures rolling into place on a page that has only just
         // arrived read as the page still settling (Richard's recording, 2026-11-10).
         NavTransit.shared.onEnd = { [weak self] in
@@ -439,21 +455,42 @@ final class AppModel: ObservableObject {
         switch s {
         case .live:
             // Anything the Mac answered puts it back within reach. Its readings being late is a matter for the readings.
-            guard problem != nil, notice.why != .slow else { return }
-            withAnimation(Motion.quick) { problem = nil }
+            guard problemMeant != nil, notice.why != .slow else { return }
+            showProblem(nil)
             Task { await refresh() }
         case .waiting, .slow: break
         case .busy, .restarting, .stranger, .offline, .away: say(s, s.words)
         }
     }
     private func say(_ s: LinkState, _ words: String) {
-        guard problem != words else { return }
+        guard problemMeant != words else { return }
         // A new run of misses says it again, whatever was put away before; a change of reason within one doesn't.
         if problem == nil { problemPutAway = false }
         notice.why = s
         // The card arrives in one animated move, as it leaves: put in at once, the whole page under it dropped by the
         // card's height in one frame, and rose again when the Mac answered.
-        withAnimation(Motion.quick) { problem = words }
+        showProblem(words)
+    }
+    // The card at the top of every tab comes and goes only with the page at rest (12-25): put in the moment the link
+    // changed, it moved the page by its own height under a finger that was scrolling it, or in the middle of a push or
+    // a pop. It waits for the scroll or the slide to end, 2 s at most, then makes its one animated move as before. What
+    // it will say is the latest asked for: a card asked for and taken back while it waited never shows.
+    private var problemWaits: (words: String?, task: Task<Void, Never>)?
+    // What the card says, or is about to.
+    private var problemMeant: String? { problemWaits.map(\.words) ?? problem }
+    private static var pageMoving: Bool { ScrollHold.holding || NavTransit.shared.moving() }
+    private func showProblem(_ words: String?) {
+        if let w = problemWaits { problemWaits = (words, w.task); return }
+        guard problem != words else { return }
+        guard Self.pageMoving else { withAnimation(Motion.quick) { problem = words }; return }
+        let task = Task { @MainActor [weak self] in
+            let began = Date()
+            while Self.pageMoving, Date().timeIntervalSince(began) < 2 { try? await Task.sleep(nanoseconds: 30_000_000) }
+            guard let self, let w = self.problemWaits else { return }
+            self.problemWaits = nil
+            if self.problem != w.words { withAnimation(Motion.quick) { self.problem = w.words } }
+        }
+        problemWaits = (words, task)
     }
     // The Mac is there (its live figures or another page's reading land) but the full status hasn't come for a minute:
     // what's on screen is not now, and no longer passes for it.
@@ -487,6 +524,9 @@ final class AppModel: ObservableObject {
         liveMisses = 0
         // Not while a page is moving under his finger: a row changing height mid-bounce snaps the page back.
         if parks { heldLive = l; return }
+        // What was held is older than this: dropped, so a hold that ran out by itself (ScrollHold's 4 s) never puts an
+        // old figure back over this one when the page is finally let go.
+        heldLive = nil
         if liveStore.live != l { SwipeLog.note("live landed"); liveStore.live = l }
     }
 
@@ -513,7 +553,7 @@ final class AppModel: ObservableObject {
             // while the page scrolls (status-smooth-1129); the next answer at rest beats it.
             // (Readings that land while the page moves wait for it to settle; see `parks`.)
             statusMisses.hit()
-            if problem != nil, pose != "unreachable" { withAnimation(Motion.quick) { problem = nil } }
+            if problemMeant != nil, pose != "unreachable" { showProblem(nil) }
             if needsSignIn { withAnimation(Motion.quick) { needsSignIn = false } }
             func markFresh() { unread = 0; pulse.lastFresh = pose == "unreachable" ? Date().addingTimeInterval(-25) : Date(); if !ScrollHold.holding { pulse.beats &+= 1 }; if !gotFresh { gotFresh = true; prefetchDashboard() }; if unreadable != (pose == "unreadable") { withAnimation(Motion.quick) { unreadable = pose == "unreadable" } } }
             // The build's shot of the Admin key row, in place well before the picture is taken.
@@ -559,6 +599,8 @@ final class AppModel: ObservableObject {
             }
             if parks { SwipeLog.note("status held"); heldStatus = fresh; return }
             SwipeLog.note("status landed")
+            // The newer of the two: a status still held from a hold that ran out is dropped (as the live figures, above).
+            heldStatus = nil
             let t0 = CFAbsoluteTimeGetCurrent()
             apply(fresh)
             if SwipeLog.on { SwipeLog.note(String(format: "status applied %.0f ms", (CFAbsoluteTimeGetCurrent() - t0) * 1000)) }

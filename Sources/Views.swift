@@ -3670,8 +3670,14 @@ struct SeedSection: View {
                     AppIcon(app: a, size: 58)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a.name).font(.headline)
-                        Text(l.0).font(.subheadline).foregroundStyle(l.1).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                            .contentTransition(.numericText()).animation(Motion.fade, value: l.0)
+                        // On one line where it fits; folded, beside a capsule, on two, whole: shrunk to four fifths on one
+                        // line it was still cut, "Build 12 sent to this i…" (12-23).
+                        ViewThatFits(in: .horizontal) {
+                            Text(l.0).lineLimit(1)
+                            Text(l.0).lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(.subheadline).foregroundStyle(l.1).monospacedDigit()
+                        .contentTransition(.numericText()).animation(Motion.fade, value: l.0)
                         if a.testFlight { if !a.message.isEmpty { Text(a.message).font(.footnote).foregroundStyle(.secondary).lineLimit(3) } }
                         else if a.own { InstallNote(app: a, stand: a.stand(in: seed)) }
                     }

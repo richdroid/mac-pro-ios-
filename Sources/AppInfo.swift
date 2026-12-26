@@ -318,6 +318,8 @@ struct AppInfoView: View {
         while !Task.isCancelled {
             do {
                 let got = try await model.api.ipaInfo(file)
+                // The page is drawn from what was kept: the Mac's answer moves its rows once the slide is over.
+                if answer != nil { await NavTransit.shared.atRest() }
                 if got != answer { withAnimation(Motion.quick) { answer = got } }
                 Self.keep(file, got)
                 tries += 1

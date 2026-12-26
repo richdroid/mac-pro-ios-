@@ -128,19 +128,24 @@ struct SessionTerminal: View {
     }
     func load() async {
         do {
-            show(try await model.api.termScreen(key)); misses.hit(); lastRead = Date()
+            let t = try await model.api.termScreen(key)
+            // A screen already drawn (TermCache) takes its next lines once the page is at rest, never mid-slide.
+            if loaded { await NavTransit.shared.atRest() }
+            show(t); misses.hit(); lastRead = Date()
             // The build's shots: the screen two minutes old, and a message that didn't get through, back in the box.
             if model.pose == "sessionstale" { stale = true; lastRead = Date().addingTimeInterval(-130); return }
             if model.pose == "sessionfail", sendFailed == nil { message = "run the tests again and tell me what fails"; sendFailed = "Not sent: \(Phrase.macAway) Your message is back in the box." }
             if stale { withAnimation(Motion.quick) { stale = false } }
-            if unheard { unheard = false; note = nil }
+            // The note goes as it came, in one move (its capsule slides up from the foot): cut here, where every other
+            // change of it is animated.
+            if unheard { unheard = false; withAnimation(Motion.quick) { note = nil } }
         }
         catch is CancellationError {}
         catch is DecodingError { misses.hit() }
         // Only after 8 s without an answer (MissClock): one missed screen said it at once.
         catch {
             guard misses.miss() else { return }
-            if loaded { if !stale { withAnimation(Motion.quick) { stale = true } } } else { unheard = true; note = Reach.shared.why.words }
+            if loaded { if !stale { withAnimation(Motion.quick) { stale = true } } } else { unheard = true; withAnimation(Motion.quick) { note = Reach.shared.why.words } }
         }
     }
     // One after another, in the order pressed: ↓ then Enter must never reach the Mac as Enter then ↓.

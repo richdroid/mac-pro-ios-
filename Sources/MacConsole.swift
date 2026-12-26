@@ -285,6 +285,9 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
         seq += 1; let mine = seq
         do {
             let v: T? = try await api.macFeed(path + query)
+            // Not into a page mid-slide (NavTransit.atRest): with last time's reading kept, the fresh one came 0.1 to
+            // 0.3 s into every push, and sprang the rows of a page still sliding on.
+            if value != nil { await NavTransit.shared.atRest() }
             guard mine > applied else { return true }
             applied = mine
             misses.hit(); missed = false; away = false

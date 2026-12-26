@@ -1,6 +1,34 @@
 import Foundation
 import Security
 
+// A list from the Mac read row by row: a row this build can't read is left out and the rest stand. Read whole, one app
+// with no version, or one alert with a field missing, took the list with it: every app gone from the Apps tab, or no
+// alert at all under a green chip; in a part no tab can do without it took the whole status (12-25).
+struct Rows<T: Decodable>: Decodable {
+    var all: [T] = []
+    private struct Skip: Decodable { init(from d: Decoder) throws {} }
+    init(from d: Decoder) throws {
+        var c = try d.unkeyedContainer()
+        while !c.isAtEnd {
+            let at = c.currentIndex
+            if let v = try? c.decode(T.self) { all.append(v) }
+            else if (try? c.decodeNil()) != true { _ = try? c.decode(Skip.self) }
+            // Whatever the row was, it is passed: never asked again for good.
+            if c.currentIndex == at { break }
+        }
+    }
+}
+extension KeyedDecodingContainer {
+    // Words, or a number said as words (a package whose build is written as a number); nil when it's neither.
+    func words(_ k: Key) -> String? {
+        if let s = (try? decodeIfPresent(String.self, forKey: k)) ?? nil { return s }
+        if let n = (try? decodeIfPresent(Int.self, forKey: k)) ?? nil { return String(n) }
+        if let n = (try? decodeIfPresent(Double.self, forKey: k)) ?? nil { return String(n) }
+        return nil
+    }
+    func rows<T: Decodable>(_ k: Key) -> [T] { ((try? decodeIfPresent(Rows<T>.self, forKey: k)) ?? nil)?.all ?? [] }
+}
+
 // Mirrors the dashboard's /api/status. Fields are optional where the Mac may not have an answer yet.
 struct Status: Decodable {
     struct CPU: Decodable { let total: Int; let per: [Int] }
@@ -95,10 +123,11 @@ struct Status: Decodable {
         private enum CodingKeys: String, CodingKey { case reachable, via, checkedAt, seeding, fetch, apps, apple }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            self.init(reachable: try c.decode(Bool.self, forKey: .reachable), via: try c.decode(String.self, forKey: .via),
-                      checkedAt: try c.decode(Double.self, forKey: .checkedAt), seeding: try c.decode(String.self, forKey: .seeding),
-                      fetch: try c.decodeIfPresent(Fetch.self, forKey: .fetch), apps: try c.decode([SeedApp].self, forKey: .apps),
-                      apple: (try? c.decodeIfPresent(Apple.self, forKey: .apple)) ?? nil)
+            // Only the list itself is needed; a row it can't read is left out (Rows), and the rest fall back to "can't
+            // see the phone, nothing under way".
+            func opt<T: Decodable>(_ k: CodingKeys) -> T? { (try? c.decodeIfPresent(T.self, forKey: k)) ?? nil }
+            self.init(reachable: opt(.reachable) ?? false, via: opt(.via) ?? "", checkedAt: opt(.checkedAt) ?? 0, seeding: opt(.seeding) ?? "",
+                      fetch: opt(.fetch), apps: try c.decode(Rows<SeedApp>.self, forKey: .apps).all, apple: opt(.apple))
         }
         // One row per app, whatever put it on the phone (Richard, 2026-11-25: Rotation listed twice, "Build 45" from a
         // sideloaded copy and "Build 39 is ready · Update" for an older one). The Mac reports a copy under another bundle
@@ -218,9 +247,9 @@ struct Status: Decodable {
         build = opt(.build) ?? ""; uptime = try c.decode(Double.self, forKey: .uptime); load = opt(.load) ?? []; cpuModel = opt(.cpuModel) ?? ""
         cpu = try c.decode(CPU.self, forKey: .cpu); mem = try c.decode(Memory.self, forKey: .mem); disk = try c.decode(Disk.self, forKey: .disk)
         net = try c.decode(Network.self, forKey: .net); hist = try c.decode(History.self, forKey: .hist)
-        apps = try c.decode([App].self, forKey: .apps); tailscale = try c.decode(Tailscale.self, forKey: .tailscale)
+        apps = try c.decode(Rows<App>.self, forKey: .apps).all; tailscale = try c.decode(Tailscale.self, forKey: .tailscale)
         claude = try c.decode(Claude.self, forKey: .claude)
-        installed = opt(.installed) ?? []; procs = opt(.procs) ?? []
+        installed = opt(.installed) ?? []; procs = c.rows(.procs)
         let none = Tally(input: 0, output: 0, cache: 0, messages: 0, models: [:])
         usage = opt(.usage) ?? Usage(plan: nil, fiveHours: none, day: none, week: none, hours: [], scanning: false)
         upgrade = opt(.upgrade) ?? Upgrade(installed: false, status: "", state: [:], log: "")
@@ -229,8 +258,43 @@ struct Status: Decodable {
         publicUrl = opt(.publicUrl) ?? ""; typing = opt(.typing) ?? ""; iphone = opt(.iphone) ?? false; iloader = opt(.iloader) ?? false
         macLogin = opt(.macLogin) ?? false; screen = opt(.screen) ?? ""; agentStale = opt(.agentStale) ?? false
         ios = opt(.ios) ?? IOSStatus(hasPhone: false, signedIn: true, ready: false, installedAt: 0, nextDue: 0, lastResult: "", resigning: false, job: IOSJob(state: "", message: ""))
-        displayOn = opt(.displayOn); gpu = opt(.gpu); macNotifications = opt(.macNotifications); temps = opt(.temps); heat = opt(.heat); services = opt(.services); iosApps = opt(.iosApps); alerts = opt(.alerts)
+        displayOn = opt(.displayOn); gpu = opt(.gpu); macNotifications = opt(.macNotifications); temps = opt(.temps); heat = opt(.heat); services = opt(.services); iosApps = opt(.iosApps); alerts = (opt(.alerts) as Rows<Alert>?)?.all
         apiUsage = opt(.apiUsage); publicUp = opt(.publicUp); healthBad = opt(.healthBad); healthAt = opt(.healthAt)
+    }
+}
+
+// Read field by field (12-25). A package can lack a version, write its build as a number, or be an app on the phone the
+// Mac knows only by its bundle: its row is read with what there is. Only a row with neither a file nor a name is no row.
+extension Status.SeedApp {
+    private enum K: String, CodingKey { case file, name, version, build, phoneBuild, installedAt, expires, state, message, own, ota, notes, builtAt, icon, tfBuild, sign, sentAt, picked, removable }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        func opt<T: Decodable>(_ k: K) -> T? { (try? c.decodeIfPresent(T.self, forKey: k)) ?? nil }
+        let file = c.words(.file) ?? "", name = c.words(.name) ?? ""
+        guard !file.isEmpty || !name.isEmpty else { throw DecodingError.dataCorruptedError(forKey: .name, in: c, debugDescription: "an app with no file and no name") }
+        let own: Bool = opt(.own) ?? !file.isEmpty
+        self.init(file: file, name: name.isEmpty ? String(file.dropLast(file.hasSuffix(".ipa") ? 4 : 0)) : name, version: c.words(.version) ?? "", build: c.words(.build) ?? "",
+                  phoneBuild: c.words(.phoneBuild) ?? "", installedAt: opt(.installedAt) ?? 0, expires: opt(.expires) ?? 0,
+                  // What the Mac didn't say isn't guessed at: no update is offered for it, and nothing is said to be current.
+                  state: c.words(.state) ?? (own ? "" : "external"), message: c.words(.message) ?? "", own: own,
+                  ota: opt(.ota), notes: opt(.notes), builtAt: opt(.builtAt), icon: opt(.icon), tfBuild: c.words(.tfBuild), sign: opt(.sign),
+                  sentAt: opt(.sentAt), picked: opt(.picked), removable: opt(.removable))
+    }
+}
+extension Status.Tailscale {
+    private enum K: String, CodingKey { case state, name, peers }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        self.init(state: c.words(.state) ?? "Unavailable", name: c.words(.name), peers: c.rows(.peers))
+    }
+}
+extension Status.Claude {
+    private enum K: String, CodingKey { case remoteControl, desktop, version, keepAlive, service, sessions, auth }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        func opt<T: Decodable>(_ k: K) -> T? { (try? c.decodeIfPresent(T.self, forKey: k)) ?? nil }
+        self.init(remoteControl: opt(.remoteControl) ?? false, desktop: opt(.desktop) ?? false, version: c.words(.version) ?? "", keepAlive: opt(.keepAlive) ?? false,
+                  service: c.words(.service), sessions: c.rows(.sessions), auth: opt(.auth))
     }
 }
 
