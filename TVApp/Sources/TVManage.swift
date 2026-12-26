@@ -206,7 +206,7 @@ struct SettingsAction: View {
                     sending = false
                     Haptic.fire(.fail)
                     model.say("The TV didn’t get that")
-                    withAnimation(.easeOut(duration: 0.2)) { note = nil }
+                    withAnimation(.easeOut(duration: 0.25)) { note = nil }
                 }
             }
         // In the row's own words' place, so the row keeps its one line and its height.

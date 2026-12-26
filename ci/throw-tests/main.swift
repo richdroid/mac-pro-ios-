@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 // The throw's arithmetic, run on its own (warden, 12-23, call 5b): TVApp/Sources/TVThrow.swift and TVLanding.swift compiled with this
-// file alone, on the Mac that builds the app.   swiftc TVApp/Sources/TVThrow.swift TVApp/Sources/TVLanding.swift ci/throw-tests/main.swift -o /tmp/throw-tests
+// file alone, on the Mac that builds the app.   swiftc -swift-version 5 TVApp/Sources/TVThrow.swift TVApp/Sources/TVLanding.swift TVApp/Sources/TVShared.swift ci/throw-tests/main.swift -o /tmp/throw-tests
 // What it proves: the flight's length over 400 to 4,000 pt/s (never longer when he throws faster, held to 0.16 and
 // 0.45 s, the whole card past the top edge, worked out the same every time it is asked), and the finger's speed as the
 // sampler reads it at 2,000 pt/s. What it cannot: his own thumb, and how the flight is drawn.
@@ -168,7 +168,7 @@ do {
     check(says(.lastStart(token: nil, at: thrown + 3200, startingNow: false)) == .readFirst, "an ending with no token: the TV is asked")
     check(says(.lastStart(token: "s4", at: thrown + 3200, startingNow: false), "") == .readFirst, "a pick's ending names a token this phone never had: the TV is asked")
 }
-// Heard long after the throw (the phone back out of his pocket): never a landing.
+// Heard long after the throw (the phone back out of a pocket): never a landing.
 do {
     let thrown = 1_000_000.0, hours = thrown + 3 * 3_600_000
     let words: [LandRule.Word] = [.line, .reading, .again(stepped: true), .again(stepped: false), .lastStart(token: "s0", at: thrown + 3200, startingNow: false)]
@@ -225,6 +225,87 @@ for (row, card) in [(CGSize(width: 387, height: 60), CGSize(width: 169, height: 
                     (CGSize(width: 340, height: 60), CGSize(width: 180, height: 101)), (CGSize(width: 340, height: 60), .zero)] {
     let k = ThrowRules.cardFrom(row: row, card: card)
     check(k >= 0.5 && k <= 1 && (card.height == 0 || k == 1 || card.height * k >= row.height * 1.6 - 0.01), "a \(Int(row.width)) pt row leaves as a card \(k) of its size")
+}
+// A key's line (12-25): the first press after hours in a pocket goes on a dead connection, fails at once, and was said lost.
+do {
+    func again(_ code: Int?, tries: Int = 1, repeating: Bool = false, waited: Double = 0.05) -> Bool { KeyRule.again(code, tries: tries, repeating: repeating, waited: waited) }
+    check(again(URLError.networkConnectionLost.rawValue), "a key whose line was lost at once goes once more")
+    check(again(URLError.cannotConnectToHost.rawValue) && again(URLError.notConnectedToInternet.rawValue) && again(URLError.secureConnectionFailed.rawValue), "and one that never left")
+    check(!again(URLError.networkConnectionLost.rawValue, tries: 2), "once only")
+    check(!again(URLError.timedOut.rawValue), "never after waiting out its ten seconds")
+    check(!again(URLError.networkConnectionLost.rawValue, waited: 2.5), "nor seconds after the press")
+    check(!again(URLError.networkConnectionLost.rawValue, repeating: true), "nor a held key's repeats")
+    check(!again(nil) && !again(URLError.cancelled.rawValue) && !again(URLError.badURL.rawValue), "nor for anything else")
+    func took(_ status: Int?, _ body: String?) -> Bool { KeyRule.took(status: status, body: body.map { Data($0.utf8) }) }
+    check(took(200, #"{"ok":true}"#) && took(200, #"{"ok":true,"dup":true}"#), "played, or played already under that number: taken")
+    check(!took(200, #"{"ok":false,"late":true}"#), "too late for its place in the order: not taken, and said")
+    check(took(200, "") && took(200, nil) && took(200, #"{"ok":true,"r":"x"}"#), "a plain 200 is a yes")
+    check(!took(502, #"{"error":"The TV did not answer"}"#) && !took(nil, nil), "anything but a 200 is not")
+}
+// The key's carry itself (KeyLine.carry, the loop TVModel.key and .post run), against a stand-in line and a stand-in Mac
+// that plays each number once, as the bridge does.
+do {
+    final class Mac { var played: [Int] = [], seen = Set<Int>(); func take(_ n: Int) -> String { if seen.insert(n).inserted { played.append(n); return #"{"ok":true}"# }; return #"{"ok":true,"dup":true}"# } }
+    // `lines`: what each send in turn meets. dead: fails at once, the Mac never had it. cut: the Mac had it, the answer was lost.
+    // slow: ten seconds and no answer. fine: answered. late: answered as too late.
+    func carry(_ lines: [String], repeating: Bool = false, mac: Mac = Mac(), number: Int = 7) async -> (KeyLine.Outcome, Mac, Double) {
+        var now = 0.0, at = 0, paused = 0.0
+        let o = await KeyLine.carry(repeating: repeating, clock: { now }, pause: { now += $0; paused += $0 }) {
+            let l = at < lines.count ? lines[at] : "dead"; at += 1
+            switch l {
+            case "dead": now += 0.02; return .failed(code: URLError.networkConnectionLost.rawValue)
+            case "cut": now += 0.05; _ = mac.take(number); return .failed(code: URLError.networkConnectionLost.rawValue)
+            case "slow": now += repeating ? 3 : 10; return .failed(code: URLError.timedOut.rawValue)
+            case "late": now += 0.4; return .answered(status: 200, body: Data(#"{"ok":false,"late":true}"#.utf8))
+            case "down": now += 0.1; return .answered(status: 502, body: Data(#"{"error":"The TV did not answer"}"#.utf8))
+            default: now += 0.1; return .answered(status: 200, body: Data(mac.take(number).utf8))
+            }
+        }
+        return (o, mac, paused)
+    }
+    var (o, mac, paused) = await carry(["dead", "fine"])
+    check(o.took && o.sends == 2 && mac.played == [7] && paused == KeyRule.pause, "the first line dead at once, the second fine: one key played, 0.3 s on")
+    (o, mac, _) = await carry(["cut", "fine"])
+    check(o.took && o.sends == 2 && mac.played == [7], "the Mac had it and the answer was lost: sent again, still played once")
+    (o, mac, _) = await carry(["fine"])
+    check(o.took && o.sends == 1 && mac.played == [7], "a good line: one send")
+    (o, mac, _) = await carry(["slow", "fine"])
+    check(!o.took && o.unanswered && o.sends == 1 && mac.played.isEmpty, "ten seconds and no answer: never a second key")
+    (o, mac, _) = await carry(["dead", "slow", "fine"])
+    check(!o.took && o.unanswered && o.sends == 2, "dead, then slow: no third")
+    (o, mac, _) = await carry(["dead", "dead", "fine"])
+    check(!o.took && !o.unanswered && o.unheard && o.sends == 2 && mac.played.isEmpty, "dead twice: given up, said, never a third")
+    (o, mac, _) = await carry(["dead", "fine"], repeating: true)
+    check(!o.took && o.sends == 1 && mac.played.isEmpty, "a held key's repeat on a dead line: never sent again")
+    (o, mac, _) = await carry(["slow", "fine"], repeating: true)
+    check(!o.took && o.sends == 1, "nor after its three seconds")
+    (o, mac, _) = await carry(["late"])
+    check(!o.took && o.late && o.sends == 1 && !o.unheard, "too late by the Mac's word: not taken, and known as late")
+    (o, mac, _) = await carry(["down"])
+    check(!o.took && !o.late && o.status == 502 && o.sends == 1, "the TV down: not taken, not sent again, not called late")
+    (o, mac, _) = await carry(["dead", "late"])
+    check(!o.took && o.late && o.sends == 2, "the second send answered as late: late")
+    // Two keys, each on a dead first line, as a quick double press after a pocket: both played, once each, in order.
+    let both = Mac()
+    _ = await carry(["dead", "fine"], mac: both, number: 1); _ = await carry(["cut", "fine"], mac: both, number: 2)
+    check(both.played == [1, 2], "two presses on a dead line: each played once")
+}
+// The late note: once for a stretch of bad line.
+do {
+    var n = LateNotes()
+    check(n.say(at: 100), "the first late key is said")
+    check(!n.say(at: 100.4) && !n.say(at: 103) && !n.say(at: 112.9), "the ones after it, each within ten seconds of the last, are not")
+    check(n.say(at: 123.5), "quiet for over ten seconds, then late again: a new stretch, said")
+    check(!n.say(at: 124), "and once again only")
+    var m = LateNotes(); _ = m.say(at: 5)
+    check(!m.say(at: 15), "ten seconds exactly is still the stretch")
+}
+// An edit or typed words that didn't go through: no answer is not a no.
+do {
+    check(LostWords.end(status: nil) == .unknown && LostWords.end(status: 502) == .refused && LostWords.end(status: 409) == .refused, "no answer: unknown; any answer but yes: refused")
+    check(LostWords.words(.refused, mint: true) == "Mint didn’t get that" && LostWords.words(.refused, mint: false) == "The TV didn’t get that", "a no is said as a no")
+    check(LostWords.words(.unknown, mint: true) == "That may not have reached Mint" && LostWords.words(.unknown, mint: false) == "That may not have reached the TV", "unknown is said as unknown")
+    check(![true, false].contains { LostWords.words(.unknown, mint: $0).contains("didn’t") }, "never \"didn’t\" over something that may have got there")
 }
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

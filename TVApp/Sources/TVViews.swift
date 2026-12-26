@@ -140,10 +140,10 @@ struct RootView: View {
             model.tab = 2
             Task {
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { QueueStore.shared.showing.on = true }
+                withAnimation(MusicTab.queueSpring) { QueueStore.shared.showing.on = true }
                 guard pose == "queue" else { return }
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { QueueStore.shared.showing.on = false }
+                withAnimation(MusicTab.queueSpring) { QueueStore.shared.showing.on = false }
             }
             return
         }

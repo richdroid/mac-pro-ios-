@@ -1300,7 +1300,7 @@ struct HandOverlay: View {
         .task {
             for _ in 0..<10 {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                guard let art = BrowseStore.shared(.stremio).rows.first?.items.first?.art, !art.isEmpty, ImageStore.shared.cached(URL(string: art)!) != nil else { continue }
+                guard let art = BrowseStore.shared(.stremio).rows.first?.items.first?.art, let u = URL(string: art), ImageStore.shared.cached(u) != nil else { continue }
                 Hand.shared.warm("card", .init(id: "warm card", art: art, wide: false, rect: CGRect(x: 0, y: 0, width: 126, height: 189)))
                 return
             }

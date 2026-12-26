@@ -30,7 +30,7 @@ enum LandRule {
         case readFirst
         // Not about this throw.
         case ignore
-        // About this throw, and heard long after it (the phone was in his pocket): nothing is felt for it. The start is over
+        // About this throw, and heard long after it (the phone was in a pocket): nothing is felt for it. The start is over
         // and what the TV shows now is what is said.
         case old
     }
@@ -137,5 +137,34 @@ enum PrepareRule {
     static func mayLeave(out: Bool, failed: Bool, unheard: Bool, clearSince: Bool) -> Bool {
         if unheard { return clearSince }
         return !out || failed
+    }
+}
+
+// A key the Mac says came too late is a fact about the line, not about that key: on a bad stretch every other key of a
+// quick run is late, and a note for each stood one over the other for as long as keys were pressed. Said once per stretch; a
+// stretch ends when no key has been late for a while.
+struct LateNotes {
+    static let quiet = 10.0
+    private(set) var last: Double?
+    // `now`: seconds, running. Whether this late key is said.
+    mutating func say(at now: Double) -> Bool {
+        defer { last = now }
+        guard let last else { return true }
+        return now - last > Self.quiet
+    }
+}
+// What is said of an edit to Mint's queue, or of typed words, that didn't go through. The Mac answering no is a fact; a line
+// that failed or ran out of time says nothing about whether it got there, and "didn’t get that" over an edit the TV had
+// taken was a lie (the list then showed it done).
+enum LostWords {
+    enum End: Equatable { case refused, unknown }
+    // `status`: the Mac's answer, nil when none came.
+    static func end(status: Int?) -> End { status == nil ? .unknown : .refused }
+    // `mint`: an edit to Mint's queue; else something sent to the TV.
+    static func words(_ e: End, mint: Bool) -> String {
+        switch e {
+        case .refused: return mint ? "Mint didn’t get that" : "The TV didn’t get that"
+        case .unknown: return mint ? "That may not have reached Mint" : "That may not have reached the TV"
+        }
     }
 }

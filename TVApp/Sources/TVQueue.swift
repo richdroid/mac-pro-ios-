@@ -73,7 +73,7 @@ final class QueueStore: ObservableObject {
             let n = seen[id, default: 0]; seen[id] = n + 1
             return QueueItem(uid: "\(id)#\(n)", qid: id, title: title, artist: x["artist"] as? String ?? "", art: x["art"] as? String ?? "")
         }
-        if next != items { if animated { withAnimation(.snappy(duration: 0.25)) { items = next } } else { items = next } }
+        if next != items { if animated { withAnimation(QueueMotion.list) { items = next } } else { items = next } }
         let t = max((j["total"] as? NSNumber)?.intValue ?? 0, next.count)
         if t != total { total = t }
         if let s = (j["shuffle"] as? NSNumber)?.intValue, (s == 1) != shuffle { shuffle = s == 1 }
@@ -87,19 +87,19 @@ final class QueueStore: ObservableObject {
     private struct Before { let items: [QueueItem], total: Int, shuffle: Bool, repeatMode: Int }
     private var before: Before { Before(items: items, total: total, shuffle: shuffle, repeatMode: repeatMode) }
     private func putBack(_ b: Before) {
-        withAnimation(.snappy(duration: 0.25)) { items = b.items; total = b.total; shuffle = b.shuffle; repeatMode = b.repeatMode }
+        withAnimation(QueueMotion.list) { items = b.items; total = b.total; shuffle = b.shuffle; repeatMode = b.repeatMode }
     }
     func move(_ from: Int, to: Int) {
         guard items.indices.contains(from), from != to else { return }
         let to = min(max(to, 0), items.count - 1)
         let item = items[from], was = before
-        withAnimation(.snappy(duration: 0.22)) { items.remove(at: from); items.insert(item, at: to) }
+        withAnimation(QueueMotion.list) { items.remove(at: from); items.insert(item, at: to) }
         send(["op": "move", "id": item.qid, "from": from, "to": to], was)
     }
     func remove(_ i: Int) {
         guard items.indices.contains(i) else { return }
         let item = items[i], was = before
-        withAnimation(.snappy(duration: 0.22)) { items.remove(at: i); total = max(0, total - 1) }
+        withAnimation(QueueMotion.list) { items.remove(at: i); total = max(0, total - 1) }
         Haptic.fire(.tap)
         send(["op": "remove", "id": item.qid, "at": i], was)
     }
@@ -107,7 +107,7 @@ final class QueueStore: ObservableObject {
     func jump(_ i: Int) {
         guard items.indices.contains(i) else { return }
         let item = items[i], was = before
-        withAnimation(.snappy(duration: 0.25)) { items.removeFirst(i + 1); total = max(0, total - i - 1) }
+        withAnimation(QueueMotion.list) { items.removeFirst(i + 1); total = max(0, total - i - 1) }
         send(["op": "jump", "id": item.qid, "at": i], was) { Task { try? await Task.sleep(nanoseconds: 500_000_000); MusicDetailStore.shared.moved() } }
     }
     func moveToTop(_ i: Int) { move(i, to: 0) }
@@ -165,7 +165,9 @@ final class QueueStore: ObservableObject {
                 // before this one, and read again. Never under a row in his hand: that lands first.
                 failed = true
                 adding = nil
-                Haptic.fire(.warn); TVModel.current?.say("Mint didn’t get that")
+                // A line that failed or ran out of time doesn't say whether Mint has the edit: said as that, and the reading
+                // below shows which it was (LostWords).
+                Haptic.fire(.warn); TVModel.current?.say(LostWords.words(error is URLError ? .unknown : .refused, mint: true))
                 while holding { try? await Task.sleep(nanoseconds: 100_000_000) }
                 pending.removeAll()
                 putBack(edit.was)
@@ -177,6 +179,18 @@ final class QueueStore: ObservableObject {
         // the queue is laid out again), so those are read after it has.
         if failed { await read() } else { try? await Task.sleep(nanoseconds: slow ? 2_500_000_000 : 600_000_000); await read() }
     }
+}
+
+// The queue's three moves, each one length wherever it is asked for. The list took a new order in 0.22 s by the hand that
+// changed it and in 0.25 s by the list's own rule for the same change, both at once; a row slid shut in 0.2 or 0.22 s by
+// which key shut it (12-25).
+enum QueueMotion {
+    // The list takes a new order: a move, a removal, a jump, what Mint says, a failed edit put back, Reorder on and off.
+    static let list = Animation.snappy(duration: 0.25)
+    // A row slides under a finger: open on Remove, shut, or away.
+    static let row = Animation.snappy(duration: 0.22)
+    // The rows make room for the one carried past them.
+    static let place = Animation.snappy(duration: 0.2)
 }
 
 // The rows, one height each so the handle's travel is plain arithmetic. The handle drags a row through the others (a tick at each
@@ -204,7 +218,7 @@ struct QueueRows: View {
     private var from: Int { items.firstIndex { $0.uid == dragging } ?? 0 }
     private func retarget(_ i: Int) {
         let t = min(max(i + Int((shift / rowHeight).rounded()), 0), items.count - 1)
-        if t != target { withAnimation(.snappy(duration: 0.2)) { target = t }; Haptic.fire(.tick) }
+        if t != target { withAnimation(QueueMotion.place) { target = t }; Haptic.fire(.tick) }
     }
     private func release() { dragging = nil; dy = 0; auto = 0; QueueStore.shared.holding = false }
     private func offset(_ i: Int) -> CGFloat {
@@ -232,14 +246,14 @@ struct QueueRows: View {
                                 let f = i, t = target
                                 QueueStore.shared.holding = false
                                 // The list takes its new order and the rows their rest in one move, so nothing jumps a row and back.
-                                withAnimation(.snappy(duration: 0.22)) { release(); if t != f { move(f, t) } }
+                                withAnimation(QueueMotion.list) { release(); if t != f { move(f, t) } }
                             }))
                     .offset(y: offset(i))
                     .zIndex(dragging == item.uid ? 1 : 0)
-                    .animation(dragging == item.uid ? nil : .snappy(duration: 0.2), value: target)
+                    .animation(dragging == item.uid ? nil : QueueMotion.place, value: target)
             }
         }
-        .animation(.snappy(duration: 0.25), value: items.map(\.uid))
+        .animation(QueueMotion.list, value: items.map(\.uid))
         // The list changed so that the row in the hand is gone: let it go.
         .onChange(of: items.map(\.uid)) { _, now in
             if let d = dragging, !now.contains(d) { release() }
@@ -282,13 +296,13 @@ private struct QueueRow: View {
     static let reveal: CGFloat = 88
     var body: some View {
         ZStack(alignment: .trailing) {
-            Button(role: .destructive) { withAnimation(.snappy(duration: 0.2)) { x = 0 }; remove() } label: {
+            Button(role: .destructive) { withAnimation(QueueMotion.row) { x = 0 }; remove() } label: {
                 Text("Remove").font(.footnote.weight(.semibold)).foregroundStyle(.white)
                     .frame(width: Self.reveal - 12, height: 34).background(Color.red.opacity(0.85), in: Capsule())
             }
             .buttonStyle(.plain).padding(.trailing, 6).opacity(min(1, -x / 40)).allowsHitTesting(x < -20)
             HStack(spacing: 0) {
-                Button { if x < -1 { withAnimation(.snappy(duration: 0.2)) { x = 0 } } else { Haptic.fire(.tap); jump() } } label: {
+                Button { if x < -1 { withAnimation(QueueMotion.row) { x = 0 } } else { Haptic.fire(.tap); jump() } } label: {
                     HStack(spacing: 12) {
                         Art(url: URL(string: item.art)) { $0.resizable().scaledToFill() } placeholder: {
                             ZStack { Color.white.opacity(0.08); Image(systemName: "music.note").font(.system(size: 16)).foregroundStyle(.secondary) }
@@ -312,9 +326,9 @@ private struct QueueRow: View {
                         guard swiping else { return }
                         swiping = false
                         let end = v.predictedEndTranslation.width
-                        if x < -190 || end < -300 { withAnimation(.snappy(duration: 0.2)) { x = -400 }; remove() }
-                        else if x < -44 { withAnimation(.snappy(duration: 0.22)) { x = -Self.reveal } }
-                        else { withAnimation(.snappy(duration: 0.22)) { x = 0 } }
+                        if x < -190 || end < -300 { withAnimation(QueueMotion.row) { x = -400 }; remove() }
+                        else if x < -44 { withAnimation(QueueMotion.row) { x = -Self.reveal } }
+                        else { withAnimation(QueueMotion.row) { x = 0 } }
                     })
                 // The handle, only while reordering: a touch on it takes the row at once, and the finger carries it.
                 if arranging {
@@ -345,7 +359,7 @@ private struct QueueRow: View {
         .accessibilityAction(named: "Move down") { down?() }
         .contextMenu {
             if let toTop { Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") { Haptic.fire(.tap); toTop() } }
-            if !arranging { Button("Reorder", systemImage: "arrow.up.arrow.down") { Haptic.fire(.tap); withAnimation(.snappy(duration: 0.25)) { QueueStore.shared.arranging = true } } }
+            if !arranging { Button("Reorder", systemImage: "arrow.up.arrow.down") { Haptic.fire(.tap); withAnimation(QueueMotion.list) { QueueStore.shared.arranging = true } } }
             Button("Remove from queue", systemImage: "minus.circle", role: .destructive) { remove() }
         }
     }
@@ -518,7 +532,7 @@ struct PaneFoot: ViewModifier {
 struct ArrangeButton: View {
     @ObservedObject private var queue = QueueStore.shared
     var body: some View {
-        Button { Haptic.fire(.tap); withAnimation(.snappy(duration: 0.25)) { queue.arranging.toggle() } } label: {
+        Button { Haptic.fire(.tap); withAnimation(QueueMotion.list) { queue.arranging.toggle() } } label: {
             Text(queue.arranging ? "Done" : "Edit").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }

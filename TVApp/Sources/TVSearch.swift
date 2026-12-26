@@ -1293,7 +1293,7 @@ struct TitleFacts: View {
         .task(id: imdb) {
             if let c = TitleInfoStore.cached(type, imdb) { info = c; return }
             let i = await TitleInfoStore.load(type, imdb)
-            withAnimation(.easeOut(duration: 0.2)) { info = i }
+            withAnimation(.easeOut(duration: 0.25)) { info = i }
         }
     }
     func fact(_ label: String, _ value: String) -> some View {

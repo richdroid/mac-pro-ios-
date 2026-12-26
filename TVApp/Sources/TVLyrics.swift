@@ -280,7 +280,7 @@ struct MusicExtras: View {
                             HStack(spacing: 18) {
                                 if queue.loaded, !queue.items.isEmpty { ArrangeButton() }
                                 if upNextTotal > shown {
-                                    Button { Haptic.fire(.tap); withAnimation(.easeOut(duration: 0.25)) { QueueStore.shared.showing.on = true } } label: {
+                                    Button { Haptic.fire(.tap); withAnimation(MusicTab.queueSpring) { QueueStore.shared.showing.on = true } } label: {
                                         Text("Show all \(upNextTotal)").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
                                             .frame(minHeight: 44).contentShape(Rectangle())
                                     }

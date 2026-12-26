@@ -208,7 +208,7 @@ struct TitleInfoPage: View {
             StreamCache.shared.prefetch(item)
             if ref.type == "series" {
                 seriesInfo = SeriesInfo.cached(ref.imdb)
-                Task { let i = await SeriesInfo.load(ref.imdb); withAnimation(.easeOut(duration: 0.2)) { seriesInfo = i } }
+                Task { let i = await SeriesInfo.load(ref.imdb); withAnimation(.easeOut(duration: 0.25)) { seriesInfo = i } }
                 // Where he is in it: Stremio's Continue watching, once in.
                 let home = BrowseStore.shared(.stremio)
                 if home.rows.isEmpty { await home.load() }

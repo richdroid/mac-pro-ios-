@@ -389,7 +389,7 @@ final class TVModel {
         // TV's word wins, and the dimmed poster with "Choose another" goes (2026-11-08: a film playing under a failed start).
         guard let st = starting, !st.landed else { return }
         let verdict = judged(word)
-        // Heard long after the throw (the phone back out of his pocket): no landing, no "Sending…" either. What the TV has on
+        // Heard long after the throw (the phone back out of a pocket): no landing, no "Sending…" either. What the TV has on
         // now is read and said (gate B on r33, N5).
         if verdict == .old {
             HandLog.note("the start is old news: over, no landing felt")
@@ -757,7 +757,7 @@ final class TVModel {
     // Called off from the Remote (holding ⏯), or done with after a failure.
     func clearStart() {
         shelfStart?.cancel(); shelfStart = nil; startOpen = false; landingDue = nil; landWait = nil
-        whenLanded { [self] in startEndedAt = Date(); withAnimation(.easeOut(duration: 0.25)) { starting = nil } }
+        whenLanded { [self] in startEndedAt = Date(); withAnimation(.easeOut(duration: 0.3)) { starting = nil } }
     }
     // When a start last ended: the Remote keeps the bar's and episode line's places for a while after, until the TV's own
     // reading of what's on has caught up, so nothing drops out and back in at playing (r24: the pad jumped 10 pt).
@@ -1221,7 +1221,7 @@ final class TVModel {
         }
         // Open with what was last known; the live state replaces it moments later. A small file, read before the first
         // frame on purpose, so the app opens showing what it knew rather than empty.
-        if let d = try? Data(contentsOf: Self.cacheFile) { status = try? JSONDecoder().decode(TVStatus.self, from: d) }
+        if let d = try? Data(contentsOf: Self.cacheFile) { status = TVStatus.read(d) }
         keptAt = (try? FileManager.default.attributesOfItem(atPath: Self.cacheFile.path)[.modificationDate]) as? Date
         // The show on and its episodes, kept with it, so the Remote's episodes panel has its rows from the first frame.
         NextUp.shared.seed(from: status)
@@ -1406,7 +1406,7 @@ final class TVModel {
         // again at all, and nothing below publishes unless something changed.
         let s: TVStatus, unchanged = d == lastStatusBytes && status != nil
         if unchanged, let same = status { s = same } else {
-            guard let fresh = await Task.detached(priority: .userInitiated, operation: { try? JSONDecoder().decode(TVStatus.self, from: d) }).value else {
+            guard let fresh = await Task.detached(priority: .userInitiated, operation: { TVStatus.read(d) }).value else {
                 // The Mac answered; only this reading didn't parse. Not a reason to say it can't be reached.
                 return
             }
@@ -1916,8 +1916,7 @@ final class TVModel {
         let skip = !long && !repeating && (name == "next" || name == "previous") ? holdSkip() : nil
         let play = ["play", "pause", "resume"].contains(name) ? playHeld?.at : nil
         let power = name == "sleep" || name == "wake" ? powerAsk?.at : nil
-        keySeq += 1
-        guard var r = request("key", ["key": name, "long": long, "repeat": repeating, "seq": keySeq, "session": Self.keySession]) else { return }
+        guard var r = request("key", ["key": name, "long": long, "repeat": repeating, "seq": TVBridge.keyNumber(), "session": TVBridge.keySession]) else { return }
         // Waited for as long as an answer can still come: at 3 s it said "The TV didn’t get that" over keys the TV had taken
         // and was slow to say so (r31, later 1). A held key's repeats go one behind the other, so each has 3 s, as before.
         r.timeoutInterval = repeating ? 3 : 10
@@ -1928,9 +1927,16 @@ final class TVModel {
         Task { [weak self] in
             await typing?.value
             defer { if repeating { self?.repeatPending = false } }
-            var result: (Data, URLResponse)?, unanswered = false
-            do { result = try await URLSession.shared.data(for: r) } catch { unanswered = (error as? URLError)?.code == .timedOut }
-            let ok = (result?.1 as? HTTPURLResponse)?.statusCode == 200
+            // A line that fails at once is no verdict (KeyRule): the phone back from a pocket has its old connections to the
+            // Mac dead, and the first press on one was lost and said "The TV didn’t get that". It goes once more, under the
+            // same number, so the Mac plays it once whichever of the two got through (KeyLine.carry, run in ci/throw-tests).
+            let line = r
+            let out = await KeyLine.carry(repeating: repeating, clock: { CACurrentMediaTime() }, pause: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
+                do { let (d, resp) = try await URLSession.shared.data(for: line); return .answered(status: (resp as? HTTPURLResponse)?.statusCode, body: d) }
+                catch { return .failed(code: (error as? URLError)?.code.rawValue) }
+            }
+            let ok = out.took, unanswered = out.unanswered
+            if out.sends > 1 { KeyClock.note(name + " again", ms: (CACurrentMediaTime() - pressedAt) * 1000, ok: ok, repeating: repeating) }
             KeyClock.note(name, ms: (CACurrentMediaTime() - pressedAt) * 1000, ok: ok, repeating: repeating)
             if !ok, unanswered, !repeating, let self {
                 // No answer at all, 10 s on. Next, Power and the play key have each said what the TV did by their own clocks (or
@@ -1949,7 +1955,8 @@ final class TVModel {
                 if let play, self.playHeld?.at == play { self.playHeld = nil }
                 if let skip { self.undoSkip(skip) }
                 if let power, self.powerAsk?.at == power { self.powerAsk = nil }
-                self.say("The TV didn’t get that"); Haptic.fire(.warn)
+                // Too late for its place, by the Mac's word: said once for a stretch of them (LateNotes), not once a key.
+                if !out.late || self.lateNotes.say(at: CACurrentMediaTime()) { self.say("The TV didn’t get that"); Haptic.fire(.warn) }
                 // An answer that only came too late still shows: what the TV really did is read straight away.
                 if play != nil || skip != nil || power != nil { await self.load() }
             }
@@ -1977,14 +1984,15 @@ final class TVModel {
             for case var r? in sends {
                 r.timeoutInterval = 6
                 let result = try? await URLSession.shared.data(for: r)
-                if (result?.1 as? HTTPURLResponse)?.statusCode != 200 { self?.say("The TV didn’t get that"); return }
+                let status = (result?.1 as? HTTPURLResponse)?.statusCode
+                // No answer is not a no: the words may be in the TV's box all the same (LostWords).
+                if status != 200 { self?.say(LostWords.words(LostWords.end(status: status), mint: false)); Haptic.fire(.warn); return }
             }
         }
     }
     @ObservationIgnored private var repeatPending = false
+    @ObservationIgnored private var lateNotes = LateNotes()
     // The order keys were pressed in, and which launch of the app they came from, so the Mac can put them back in order.
-    @ObservationIgnored private var keySeq = 0
-    private static let keySession = UUID().uuidString.prefix(8).description
     @ObservationIgnored private var mirrorSoon: Task<Void, Never>?
     // Nothing is said when it works: what changes on the TV, or on the button pressed, says that. Only a failure is told.
     func post(_ path: String, _ body: [String: Any] = [:]) {
@@ -1995,8 +2003,14 @@ final class TVModel {
         let ask = path == "tv-on" ? powerAsk?.at : nil
         if ask != nil { r.timeoutInterval = 8 }
         Task {
-            let result = try? await URLSession.shared.data(for: r)
-            if (result?.1 as? HTTPURLResponse)?.statusCode != 200 {
+            // What goes through here can be asked twice and done once (open this app, bring the television on, stop what
+            // plays, show the song): a line that fails at once, as the first after a pocket does, goes once more (KeyRule).
+            let line = r
+            let out = await KeyLine.carry(repeating: false, clock: { CACurrentMediaTime() }, pause: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
+                do { let (d, resp) = try await URLSession.shared.data(for: line); return .answered(status: (resp as? HTTPURLResponse)?.statusCode, body: d) }
+                catch { return .failed(code: (error as? URLError)?.code.rawValue) }
+            }
+            if out.status != 200 {
                 // An app that didn't open doesn't keep the ring.
                 if path == "open" { openingApp = nil }
                 if let ask {
