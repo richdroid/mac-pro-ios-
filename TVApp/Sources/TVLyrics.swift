@@ -349,8 +349,9 @@ struct MusicExtras: View {
         // Coming to the page (or back to it): the sung line is where the song is from the first frame.
         .onAppear { appearedAt = Date(); store.settle(fresh: true) }
         // And coming back to the app with this page up, which is no appearance: the same, so the words don't glide
-        // across everything sung while it was away.
-        .onChange(of: phase) { was, now in if now == .active, was == .background { appearedAt = Date(); store.settle(fresh: true) } }
+        // across everything sung while it was away. (Back from the background the app is first inactive, then active: the
+        // leaving of the background is what counts.)
+        .onChange(of: phase) { was, _ in if was == .background { appearedAt = Date(); store.settle(fresh: true) } }
     }
 }
 
