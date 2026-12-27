@@ -2909,20 +2909,12 @@ struct SoundsTab: View {
             picked[key] = nil
         }
     }
-    static let fades = [(-1, "Chumby default"), (0, "Off"), (5, "5 seconds"), (15, "15 seconds"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes")]
     // The alarm (his own, or the calendar's) a chooser was opened for.
     func alarm(for id: String) -> Alarm? { mine.first { $0.key == id } ?? calendarSound.flatMap { $0.key == id ? $0 : nil } }
     // The page a value opens: Tones, Radio, Pandora, Silent, a check on the current one.
     @ViewBuilder func chooserPage(_ c: SoundChooser) -> some View {
         let back = { choosing = nil }
-        if c.id == "fade" {
-            SoundListPage(name: "Fade in", sections: [PickSection(title: nil, options: Self.fades.map { PickOption(tag: "\($0.0)", label: $0.1) })],
-                          current: "\(model.state.fade)", pick: { t in
-                guard let v = Int(t), v != model.state.fade else { return }
-                picked["fade"] = Self.fades.first { $0.0 == v }?.1
-                MenuClose.then { model.change(.fade(v)); release("fade") { model.state.fade == v } }
-            }, done: back)
-        } else if let a = alarm(for: c.id) {
+        if let a = alarm(for: c.id) {
             let tag = a.soundTag(streams: model.state.streams)
             SoundListPage(name: c.title, sections: soundSections(a, tag: tag),
                           current: tag, pick: { t in chooseSound(a, t, mark: c.calendar ? nil : a.key) }, done: back)
@@ -2995,23 +2987,6 @@ struct SoundsTab: View {
                     .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
                     // For the build (the mock's fail scene): an alarm's sound, the alarm volume and the fade each turned
                     // down, so their notes are seen under their rows (soundsfail).
-                    // For the build's film: Fade in's list page pushed, and back (here, on a card always drawn: the row itself
-                    // is off screen folded until scrolled to).
-                    .task {
-                        // For the build's timings of the push: Fade in's page opened, taken back and opened again
-                        // twice, so the first open and the later ones are each timed in the swipe log.
-                        if ChumbyModel.pose == "fadepushes" {
-                            try? await Task.sleep(nanoseconds: 7_000_000_000)
-                            for i in 0..<3 {
-                                SwipeLog.note("push \(i + 1) asked"); choosing = SoundChooser(id: "fade", title: "Fade in")
-                                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                                if i < 2 { SwipeLog.note("pop \(i + 1) asked"); choosing = nil; try? await Task.sleep(nanoseconds: 2_500_000_000) }
-                            }
-                        }
-                        guard ChumbyModel.pose == "fadepage" else { return }
-                        try? await Task.sleep(nanoseconds: 6_000_000_000); choosing = SoundChooser(id: "fade", title: "Fade in")
-                        try? await Task.sleep(nanoseconds: 4_000_000_000); choosing = nil
-                    }
                     // For the build's film (-pose tonetry, 12-23): the first alarm's sound page pushed, its first tone tried
                     // (a wheel, then Stop), and Stop pressed 4 s later (a wheel, then ▶︎; on the mock's tonefail scene Stop
                     // comes back with its note, and goes by itself when the tone is over). In a task of its own: the
@@ -3103,34 +3078,6 @@ struct SoundsTab: View {
                     }
                 }
                 if mine.isEmpty && calendarSound == nil { Text("No alarms yet.").foregroundStyle(.secondary) }
-                // How loud they ring: saved the careful way, and marked here if it doesn't reach the Chumby.
-                // Named in words, so it's never mistaken for the music's volume under Now.
-                // Only once the Chumby has said how loud: a slider at a guessed value would save the guess.
-                if model.state.volume >= 0 {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Alarm volume").font(.subheadline.weight(.semibold))
-                    VolumeSlider(level: model.state.volume, step: 5, label: "Alarm volume", bubble: "alarmVolume",
-                                 commit: { model.change(.volume($0)) }) { _ in
-                        Image(systemName: "alarm.waves.left.and.right.fill").frame(width: 26)
-                    }
-                }
-                MarkNote(mark: "alarmVolume").noteRow(lead: 0)
-                }
-                // Fade in opens its list page, so it's a navigation row: name, value, › (Richard, 12-14).
-                Button { choosing = SoundChooser(id: "fade", title: "Fade in") } label: {
-                    HStack(spacing: 12) {
-                        Text("Fade in").font(.body.weight(.semibold))
-                        Spacer(minLength: 8)
-                        Text(picked["fade"] ?? Self.fades.first { $0.0 == model.state.fade }?.1 ?? "\(model.state.fade) seconds")
-                            .foregroundStyle(.secondary).multilineTextAlignment(.trailing).transaction { $0.animation = nil }
-                        NavChevron()
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 34).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Fade in, \(picked["fade"] ?? Self.fades.first { $0.0 == model.state.fade }?.1 ?? "\(model.state.fade) seconds")")
-                .accessibilityHint("Opens the fade lengths")
-                MarkNote(mark: "fade").noteRow(lead: 0)
             } header: { SectionHead(icon: "alarm", text: "Alarms play", color: ChumbyPalette.sub(dark)) }
             .animation(.snappy, value: mine.map(\.key))
             Section {
@@ -3360,13 +3307,9 @@ struct TinkerTab: View {
         ScrollViewReader { scroll in
             TwoPane(rightTitled: pinsPane) {
                 PageTitle("Enjoy tinkering?")
-                // CI's still of the Backup words (-pose backup): it comes first, in view without a scroll
-                if ChumbyModel.pose == "backup" { BackupAlarmSettings() }
                 ReachRow()
                 PinnedSection(reading: $reading)
                 NightSettings()
-                NotifySettings()
-                if ChumbyModel.pose != "backup" { BackupAlarmSettings() }
                 if !wide { xWidget(scroll) }
                 } right: {
                 if pinsPane {

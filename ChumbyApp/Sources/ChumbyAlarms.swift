@@ -326,6 +326,9 @@ struct AlarmRow<Notes: View>: View {
     var tile: AnyView?
     // One line, shrinking a touch before it would wrap: "6:00 PM · 2 h 40 min before" never breaks mid-phrase.
     var oneLine = false
+    // When a calendar day's event starts, always whole (12-27: it was the end of the title, where a long name cut it off): beside the
+    // detail where there's room, on a line of its own where there isn't.
+    var starts: String?
     // The switch held still while its change is with the Chumby (the nap's cancel).
     var locked = false
     let tap: () -> Void
@@ -343,7 +346,15 @@ struct AlarmRow<Notes: View>: View {
                         }
                         .opacity(on ? 1 : 0.5)
                         Text(title).font(.body.weight(.semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true).opacity(on ? 1 : 0.6)
-                        Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(oneLine ? 1 : 2).minimumScaleFactor(oneLine ? 0.85 : 1).opacity(on ? 1 : 0.7)
+                        if let starts {
+                            ViewThatFits(in: .horizontal) {
+                                (Text(starts).fontWeight(.medium) + Text(" · " + detail).foregroundColor(.secondary)).lineLimit(1).fixedSize()
+                                VStack(alignment: .leading, spacing: 1) { Text(starts).fontWeight(.medium); Text(detail).foregroundStyle(.secondary) }.lineLimit(1)
+                            }
+                            .font(.subheadline).opacity(on ? 1 : 0.6)
+                        } else {
+                            Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(oneLine ? 1 : 2).minimumScaleFactor(oneLine ? 0.85 : 1).opacity(on ? 1 : 0.7)
+                        }
                         notes()
                     }
                 }
@@ -1142,11 +1153,15 @@ struct AlarmsTab: View {
                 } footer: { SectionFoot(missedWhy) }
             }
             yours
+            // Open flat, under his alarms; folded and upright, after the nap, so the alarms themselves come first.
+            if wide { AlarmRingSettings() }
         } right: {
             // The nap keeps one place, under the calendar's, open or folded, whatever the calendar's doing: it used to
             // cross panes whenever the calendar had nothing listed, so it was never in one place.
             calendar
             nap
+            if !wide { AlarmRingSettings() }
+            PhoneRingSettings()
         }
         .seaList()
         // A nap set or called off moves anything it touches (the next alarm, the chip) in one spring, never in one frame.
@@ -1174,7 +1189,9 @@ struct AlarmsTab: View {
             switch ChumbyModel.pose {
             // A moment late: on the first appearance the posture isn't read yet (PaneReader starts wide), and open
             // upright the pose opened the pane that isn't shown there instead of pushing the page.
-            case "calsettings", "shifts": Task { try? await Task.sleep(nanoseconds: 1_200_000_000); openSettings() }
+            case "calsettings": Task { try? await Task.sleep(nanoseconds: 1_200_000_000); openSettings() }
+            case "shifts": Task { try? await Task.sleep(nanoseconds: 1_500_000_000); scrollTo = "shifts" }
+            case "whenring", "backup": Task { try? await Task.sleep(nanoseconds: 1_500_000_000); scrollTo = "whenring" }
             // For the build's timings of the push: once the launch has settled, Calendar settings opened, taken back and
             // opened again twice, so the first open and the later ones are each timed in the swipe log.
             case "calpushes":
@@ -1583,12 +1600,12 @@ struct AlarmsTab: View {
                 ForEach(wake.plan) { item in
                     // Only against a recent reading, and never in the build's sample, which has no Chumby behind it.
                     let status = model.stateConfirmed && !CalendarWake.sample ? wake.onDevice(item, in: model.deviceState) : .set
-                    // The event's own time with its name ("Shift at 6:00 PM"), and how far ahead the wake is under it (11-24).
-                    AlarmRow(clock: clockParts(item.wake), title: "\(item.shown) at \(item.start.formatted(date: .omitted, time: .shortened))",
+                    // The event's name, then its own time, never cut (11-24, 12-27), and how far ahead the wake is.
+                    AlarmRow(clock: clockParts(item.wake), title: WakePlanner.shortTitle(item.shown),
                              detail: item.exact ? "Set for this day · \(leadText(item.lead)) before" : "\(leadText(item.lead)) before",
                              on: !item.skipped && item.standsAside == nil,
                              tile: AnyView(AlarmTile(calendarDay: item.wake, on: !item.skipped && item.standsAside == nil)),
-                             oneLine: true,
+                             oneLine: true, starts: "Starts \(item.start.formatted(date: .omitted, time: .shortened))",
                              tap: { openDay(item.key) },
                              // A day his own earlier alarm has taken reads as off; switching it on brings the wake back.
                              toggle: Binding(get: { !item.skipped && item.standsAside == nil }, set: { on in model.tick(); wake.setRings(item, on, in: model.state) })) {
@@ -1654,6 +1671,8 @@ struct AlarmsTab: View {
             }
             if let f = model.failed("stray") { FailNote(text: f) }
             if wake.denied { OpenSettingsButton() }
+            // The week's work schedule goes in where its days are listed (12-27: it was inside Calendar settings, under two other cards).
+            if ShiftImport.macKnown { ShiftImportRows(place: .card).id("shifts") }
         } header: {
             SectionHead(icon: "calendar", text: "Calendar", color: ChumbyPalette.cal(scheme == .dark))
         } footer: {
@@ -1661,6 +1680,37 @@ struct AlarmsTab: View {
             // this message abt it ringing when my phone isnt on esp not twice").
             if let n = wake.note { SectionFoot(n) }
         }
+    }
+}
+// How every alarm rings (12-27): the alarms' own volume and fade were on Sounds, and what
+// this iPhone does when one rings was on Tinker. All of it is on Alarms now, after the alarms themselves.
+struct AlarmRingSettings: View {
+    @EnvironmentObject var model: ChumbyModel
+    static let fades = [(-1, "Chumby default"), (0, "Off"), (5, "5 seconds"), (15, "15 seconds"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes")]
+    var fades: [(Int, String)] { Self.fades.contains { $0.0 == model.state.fade } ? Self.fades : Self.fades + [(model.state.fade, "\(model.state.fade) seconds")] }
+    var body: some View {
+        // Only once the Chumby has said how loud: a slider at a guessed value would save the guess.
+        if model.state.volume >= 0 {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Alarm volume")
+                    VolumeSlider(level: model.state.volume, step: 5, label: "Alarm volume", bubble: "alarmVolume", commit: { model.change(.volume($0)) }) { _ in
+                        Image(systemName: "alarm.waves.left.and.right.fill").frame(width: 26)
+                    }
+                }
+                .id("whenring")
+                MarkNote(mark: "alarmVolume").noteRow(lead: 0)
+                MenuRow(title: "Fade in", note: nil, selection: Binding(get: { model.state.fade }, set: { v in if v != model.state.fade { model.change(.fade(v)) } })) {
+                    ForEach(fades, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                MarkNote(mark: "fade").noteRow(lead: 0)
+            } header: { SectionHead(icon: "alarm.waves.left.and.right", text: "When they ring") }
+        }
+    }
+}
+struct PhoneRingSettings: View {
+    var body: some View {
+        Section { NotifySettings(); BackupAlarmSettings() } header: { SectionHead(icon: "iphone", text: "On this iPhone") }
     }
 }
 // Every section's heading, in every tab and sheet: a glyph and the words in the quiet sub colour. Colour only where it

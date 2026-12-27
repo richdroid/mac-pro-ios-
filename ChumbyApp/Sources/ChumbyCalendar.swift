@@ -71,7 +71,7 @@ final class CalendarWake: ObservableObject {
             w.ruleLead = work ? rules.workLead : rules.otherLead + rules.travelExtra
             return w
         }
-        samplePlan = [shift(1, 18, "Shift", work: true, lead: 160), shift(2, 13, "Dentist", work: false, lead: 120), shift(3, 18, "Shift", work: true, lead: 160)]
+        samplePlan = [shift(1, 18, "Shift", work: true, lead: 160), shift(2, 13, "Dentist", work: false, lead: 120), shift(3, 14, "Shift: Front desk / Evening lead", work: true, lead: 155)]
         // The build's "after his alarm" shot: today's shift, its wake 40 minutes off, his alarm already rung (the mock's
         // precedencepast list holds the calendar alarm off at that minute, 30 minutes ago).
         if ChumbyModel.pose == "caldaypast" {
@@ -461,7 +461,7 @@ extension CalendarWake {
     // wake time alone left him working out when the thing itself starts). Nil when the plan doesn't have that day.
     func eventLine(name: String, at: Date) -> String? {
         guard name.hasPrefix(Alarm.calendarPrefix), let d = plan.first(where: { Self.alarmName($0) == name && abs($0.wake.timeIntervalSince(at)) < 60 }) else { return nil }
-        return "\(d.shown) at \(d.start.formatted(date: .omitted, time: .shortened))"
+        return "\(WakePlanner.shortTitle(d.shown)) at \(d.start.formatted(date: .omitted, time: .shortened))"
     }
     // The times days' own times have put on the Chumby ("minutes" + name), with `wanted`'s added, kept two days past.
     static func notePlaced(_ wanted: [PlannedWake], now: Date = Date()) -> Set<String> {
@@ -573,8 +573,6 @@ struct CalendarSettingsSections: View {
             // 12-16 (Richard: "the calendar sync via chumby doesnt really work rn"): what the Chumby holds from the calendar,
             // when it was last checked, and a way to send it now. The day rows on Alarms say which wake is missing.
             if wake.rules.enabled && wake.allowed { Section { CalendarSyncRow() } }
-            // His job's weekly spreadsheet, put on his Calendar by the Mac (12-11).
-            ShiftImportSection()
             Section {
                 leadRow("Work", $wake.rules.workLead, WakeRules().workLead)
                 leadRow("Anything else", $wake.rules.otherLead, WakeRules().otherLead)
@@ -595,11 +593,6 @@ struct CalendarSettingsSections: View {
                     if let f = model.failed("calover") { FailNote(text: f) }
                 } header: { SectionHead(icon: "bell.slash.fill", text: "Skipping other alarms") }
             }
-            Section {
-                WordsGroup(title: "Counts as work", words: $wake.rules.workWords)
-                WordsGroup(title: "Never wake for", words: $wake.rules.ignoreWords)
-                WordsGroup(title: "Days off", words: $wake.rules.offWords)
-            } header: { SectionHead(icon: "text.quote", text: "Words in titles") }
             if !calendars.isEmpty {
                 Section {
                     // Closed to begin with: it's set once and rarely looked at again.
@@ -620,6 +613,11 @@ struct CalendarSettingsSections: View {
                     }
                 } footer: { if showCalendars { SectionFoot("Tap Work on a calendar to count everything in it as work.") } }
             }
+            Section {
+                WordsGroup(title: "Counts as work", words: $wake.rules.workWords)
+                WordsGroup(title: "Never wake for", words: $wake.rules.ignoreWords)
+                WordsGroup(title: "Days off", words: $wake.rules.offWords)
+            } header: { SectionHead(icon: "text.quote", text: "Words in titles") }
         }
     }
 }

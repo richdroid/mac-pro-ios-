@@ -95,6 +95,13 @@ enum WakePlanner {
     static func minutes(_ d: Date) -> String { String(Int(d.timeIntervalSince1970 / 60)) }
     // A day's own label, when it has one, names its alarm on the Chumby in place of the event's title.
     static func alarmName(_ w: PlannedWake) -> String { alarmName(title: w.shown) }
+    // What an event is called in a list of days (12-27): "Shift: Front desk / Evening lead" is "Front desk / Evening lead", since
+    // every shift says the same first word and a long name pushed its start time off the row. Any other title is left whole.
+    static func shortTitle(_ title: String) -> String {
+        guard let r = title.range(of: ": "), title[..<r.lowerBound].lowercased().hasSuffix("shift") else { return title }
+        let rest = title[r.upperBound...].trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? title : rest
+    }
     static func alarmName(title: String) -> String { Alarm.calendarPrefix + String(title.prefix(30)) }
     // The rules a wake's time comes from, as one string, without the per-day choices (skips, a day's own time): when
     // this differs from the last update's, the user changed a rule by hand.
@@ -524,5 +531,33 @@ extension ChumbyState {
             if let free = alarms.firstIndex(where: { $0.isPlaceholder }) { alarms[free] = a } else { alarms.append(a) }
         }
         return permit
+    }
+}
+
+// MARK: - A week's work schedule onto the calendar
+// What a sent schedule changes among the shifts already in the calendar for its week (12-27), by start time: a shift still at its
+// start is brought up to date where it is, the same event, so a wake-up skipped or moved for that day stays as it was set; one the
+// schedule no longer has goes (it stayed, and would have rung for a shift that wasn't there); a second one on the same start goes too.
+enum ShiftWeek {
+    struct Change: Equatable { var update: [Int: Int] = [:], remove: [Int] = [], add: [Int] = [] }   // old index: new index
+    static func change(old: [Date], new: [Date]) -> Change {
+        var c = Change(), taken = Set<Int>()
+        for (i, o) in old.enumerated() {
+            if let n = new.indices.first(where: { !taken.contains($0) && abs(new[$0].timeIntervalSince(o)) < 60 }) { taken.insert(n); c.update[i] = n } else { c.remove.append(i) }
+        }
+        c.add = new.indices.filter { !taken.contains($0) }
+        return c
+    }
+    // The days a schedule speaks for: the week the Mac read off it, if that is a week and holds every shift on it. Without one (an
+    // older Mac), only the days it has shifts on.
+    static func windows(week: [Double]?, starts: [Date], cal: Calendar = .current) -> [DateInterval] {
+        if let w = week, w.count == 2 {
+            let a = Date(timeIntervalSince1970: w[0]), b = Date(timeIntervalSince1970: w[1]), days = b.timeIntervalSince(a) / 86400
+            if days > 6.9, days < 7.1, starts.allSatisfy({ $0 >= a && $0 < b }) { return [DateInterval(start: a, end: b)] }
+        }
+        return Set(starts.map { cal.startOfDay(for: $0) }).sorted().compactMap { d in cal.date(byAdding: .day, value: 1, to: d).map { DateInterval(start: d, end: $0) } }
+    }
+    static func said(shifts: Int, removed: Int) -> String {
+        "\(shifts) shift\(shifts == 1 ? "" : "s") in your Calendar." + (removed == 0 ? "" : removed == 1 ? " One that’s off the schedule was removed." : " \(removed) that are off the schedule were removed.")
     }
 }

@@ -4,7 +4,7 @@ import EventKit
 
 // His job's weekly schedule onto his Calendar, by the Mac (Richard, 12-11): the .xlsx he's sent is handed to the Mac as it
 // is (mac-dash shifts-import.js, POST /api/shifts/import), which finds his rows and adds each shift to his iCloud Calendar,
-// with no Claude in the loop. Chosen from Calendar settings ("Add work schedule"), or opened in the app from Files, Mail or
+// with no Claude in the loop. Chosen from Alarms, under Calendar ("Add work schedule"), or opened in the app from Files, Mail or
 // the share sheet; the Mac's own sentence is the answer, with the shifts it added under it.
 @MainActor final class ShiftImport: ObservableObject {
     static let shared = ShiftImport()
@@ -77,7 +77,8 @@ import EventKit
         let url = dir.appendingPathComponent("shifts-log.txt"), text = "\(Date().timeIntervalSince1970) \(line)\n"
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() } else { try? Data(text.utf8).write(to: url) }
     }
-    struct Answer: Decodable { var ok: Bool?, say: String?, shifts: [String]?, events: [Shift]? }
+    // `week`: the first moment of the week the sheet covers and of the one after (12-27).
+    struct Answer: Decodable { var ok: Bool?, say: String?, shifts: [String]?, events: [Shift]?, week: [Double]? }
     // One shift as the Mac read it (12-16, shifts-import.js ?events=1): epoch seconds, the title, place and notes.
     struct Shift: Decodable { var start: Double, end: Double, title: String, location: String?, notes: String? }
     // 12-16 (the coordinator: "it may never have worked from his phone"): the Mac's own way into Calendar is AppleScript,
@@ -85,18 +86,28 @@ import EventKit
     // and timed out. Now the Mac only reads the sheet and the phone writes the shifts itself, with the calendar access
     // the app already has for its wake-ups. Without that access, the Mac is asked to add them as before.
     nonisolated static func post(_ data: Data) async -> Phase {
-        let own = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+        var own = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+        // 12-27: without the calendar the shifts were handed to the Mac, whose own way in was never allowed, so that always failed after a
+        // wait. The calendar is asked for here instead, and a refusal says where to allow it.
+        if !own && ChumbyModelPose.current.isEmpty {
+            own = (try? await EKEventStore().requestFullAccessToEvents()) ?? false
+            guard own else { return .failed("Chumby can’t add to your Calendar. Allow Calendars for Chumby in Settings, then try again.", retry: true) }
+            await MainActor.run { CalendarWake.shared.allowed = true }
+        }
         let first = await send(data, events: own)
-        guard own, case .read(_, let list, let shifts) = first else {
+        guard own, case .read(let week, let list, let shifts) = first else {
             if case .done(let p) = first { return p }
             return .failed("The Mac answered with an error.", retry: true)
         }
-        if let why = await ShiftWriter.add(shifts) { note("calendar refused: \(why)"); return .failed(why, retry: true) }
-        note("added \(shifts.count) on the phone")
-        await MainActor.run { CalendarWake.shared.soon(2) }
-        return .added("Added \(shifts.count) shift\(shifts.count == 1 ? "" : "s") to your Calendar.", list)
+        switch await ShiftWriter.write(shifts, week: week) {
+        case .failure(let why): note("calendar refused: \(why.say)"); return .failed(why.say, retry: true)
+        case .success(let removed):
+            note("wrote \(shifts.count) on the phone, removed \(removed)")
+            await MainActor.run { CalendarWake.shared.soon(2) }
+            return .added(ShiftWeek.said(shifts: shifts.count, removed: removed), list)
+        }
     }
-    enum Sent { case done(Phase), read(String, [String], [Shift]) }
+    enum Sent { case done(Phase), read([Double]?, [String], [Shift]) }
     nonisolated static func send(_ data: Data, events: Bool) async -> Sent {
         let address = await MainActor.run { MacMusic.address }
         guard let base = URL(string: address), let host = base.host,
@@ -118,7 +129,7 @@ import EventKit
         if code == 200, a?.ok == true {
             let list = a?.shifts ?? []
             // Read for the phone to add; a Mac from before 12-16 has added them itself and sends no events.
-            if events, let evs = a?.events, !evs.isEmpty { return .read(a?.say ?? "", list, evs) }
+            if events, let evs = a?.events, !evs.isEmpty { return .read(a?.week, list, evs) }
             return .done(.added(a?.say ?? "Added \(list.count) shift\(list.count == 1 ? "" : "s") to your Calendar.", list))
         }
         // Shifts read but not added is Calendar's refusal (its permission, or Calendar not answering): worth sending again.
@@ -154,9 +165,13 @@ import EventKit
 // The rows: the action, then what the Mac said. Each row keeps one identity whatever the phase, so the answer comes in as
 // one list spring while the action row changes in place.
 struct ShiftImportRows: View {
-    // In the sheet, Done puts the answer away: no second ✕ beside it.
-    var inSheet = false
+    // In the sheet, Done puts the answer away: no second ✕ beside it. In Alarms' Calendar card the days themselves are listed just
+    // above, so the answer is its one line, not the shifts over again.
+    enum Place { case sheet, card }
+    var place = Place.card
+    var inSheet: Bool { place == .sheet }
     @ObservedObject private var store = ShiftImport.shared
+    @Environment(\.colorScheme) private var scheme
     @State private var picking = false
     var sending: Bool { store.phase == .sending }
     var added: (say: String, shifts: [String])? { if case .added(let say, let list) = store.phase { return (say, list) }; return nil }
@@ -168,15 +183,19 @@ struct ShiftImportRows: View {
         // Dimmed by the phase itself, not .disabled: in the List the disabled look stayed on for 0.45 s after the answer and
         // then snapped back (gate 3's film).
         Button { if !sending { picking = true } } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    // An action, tinted as the app's other actions are.
-                    Text("Add work schedule").foregroundStyle(.tint)
-                    Text(sending ? "Adding the shifts…" : "Your Mac reads it; the shifts go in your Calendar.").font(.subheadline).foregroundStyle(.secondary)
-                }
+            // As "Add alarm" above it: the plus in the icon column, the action's words in the accent.
+            HStack(spacing: 8) {
+                Label {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Add work schedule").font(.body.weight(.semibold))
+                        Text(sending ? "Adding the shifts…" : "From the week’s spreadsheet").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } icon: { Image(systemName: "plus.circle.fill").font(.body.weight(.semibold)) }
+                    .foregroundStyle(ChumbyPalette.acc(scheme == .dark))
                 Spacer(minLength: 8)
-                if sending { ProgressView() } else { Image(systemName: "tablecells.badge.ellipsis").foregroundStyle(.tint).imageScale(.large) }
+                if sending { ProgressView() }
             }
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             .opacity(sending ? 0.45 : 1)
             .contentShape(Rectangle())
             // The row's own words switch at once, never cross-faded under the rows springing in below.
@@ -200,7 +219,7 @@ struct ShiftImportRows: View {
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             .opacity(store.hidden ? 0 : 1)
-            ForEach(Array(added.shifts.enumerated()), id: \.offset) { _, line in
+            if inSheet { ForEach(Array(added.shifts.enumerated()), id: \.offset) { _, line in
                 let s = ShiftImport.split(line)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(s.what)
@@ -208,7 +227,7 @@ struct ShiftImportRows: View {
                 }
                 .accessibilityElement(children: .combine)
                 .opacity(store.hidden ? 0 : 1)
-            }
+            } }
         }
         if let failure { FailNote(text: failure.say, dismiss: inSheet ? nil : { store.clear() }, retry: failure.retry ? { store.retry() } : nil).opacity(store.hidden ? 0 : 1) }
     }
@@ -228,22 +247,13 @@ struct ShiftDismiss: View {
     }
 }
 
-// The section in Calendar settings.
-struct ShiftImportSection: View {
-    var body: some View {
-        if ShiftImport.macKnown {
-            Section { ShiftImportRows() } header: { SectionHead(icon: "briefcase.fill", text: "Work schedule") }
-        }
-    }
-}
-
 // A schedule opened from Files, Mail or the share sheet: the same rows in a sheet over whatever was showing.
 struct ShiftImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         NavigationStack {
-            List { ShiftImportRows(inSheet: true).listRowBackground(GlassRow()) }
+            List { ShiftImportRows(place: .sheet).listRowBackground(GlassRow()) }
                 .seaList()
                 .contentMargins(.top, 8, for: .scrollContent).background { SeaBackground().ignoresSafeArea() }
                 .navigationTitle("Work schedule").navigationBarTitleDisplayMode(.inline)
@@ -256,43 +266,41 @@ struct ShiftImportSheet: View {
 }
 
 // The build's shots (-pose shifts / shiftsopen): a stand-in schedule sent through the real upload to the stand-in Mac.
-// The shifts into his iCloud calendar "Calendar", where his earlier weeks are (as ~/code/Tools/shifts/add-shifts does on
-// the Mac): each replaces any "CR Shift" already at the same start, so sending a week twice never doubles it, and each
-// gets a reminder two hours before. Nil when all were added, else what to say.
+// The shifts into his iCloud calendar "Calendar", where his earlier weeks are (as the Mac's add-shifts does): the schedule speaks
+// for its whole week (ShiftWeek), so a shift it no longer has goes, and one still there is brought up to date in place. Each has a
+// reminder two hours before. All of it in one commit, or none.
 enum ShiftWriter {
+    struct Refused: Error { var say: String }
     static func target(_ store: EKEventStore) -> EKCalendar? {
         let cals = store.calendars(for: .event).filter { $0.allowsContentModifications }
         return cals.first { $0.title == "Calendar" && $0.source.sourceType == .calDAV } ?? cals.first { $0.title == "Calendar" } ?? store.defaultCalendarForNewEvents
     }
-    static func add(_ shifts: [ShiftImport.Shift]) async -> String? {
+    static func write(_ shifts: [ShiftImport.Shift], week: [Double]?) async -> Result<Int, Refused> {
         let store = EKEventStore()
-        guard let cal = target(store) else { return "There’s no calendar here to add the shifts to." }
+        guard let cal = target(store) else { return .failure(Refused(say: "There’s no calendar here to add the shifts to.")) }
+        let starts = shifts.map { Date(timeIntervalSince1970: $0.start) }
+        var old: [EKEvent] = []
+        for w in ShiftWeek.windows(week: week, starts: starts) {
+            old += store.events(matching: store.predicateForEvents(withStart: w.start, end: w.end, calendars: [cal]))
+                .filter { ($0.title ?? "").hasPrefix("CR Shift") && $0.startDate >= w.start && $0.startDate < w.end }
+        }
+        let c = ShiftWeek.change(old: old.map { $0.startDate }, new: starts)
         do {
-            // The schedule speaks for each day it has a shift on: every "CR Shift" starting that day goes first, so a shift
-            // moved to a new time doesn't leave the old one beside it (gate 12-16), and two on one day (Sat's overtime and
-            // its 6 PM) both stand.
-            let cal0 = Calendar.current
-            for day in Set(shifts.map { cal0.startOfDay(for: Date(timeIntervalSince1970: $0.start)) }) {
-                guard let next = cal0.date(byAdding: .day, value: 1, to: day) else { continue }
-                for old in store.events(matching: store.predicateForEvents(withStart: day, end: next, calendars: [cal]))
-                where (old.title ?? "").hasPrefix("CR Shift") && old.startDate >= day && old.startDate < next {
-                    try store.remove(old, span: .thisEvent, commit: false)
-                }
-            }
-            for x in shifts {
-                let start = Date(timeIntervalSince1970: x.start), end = Date(timeIntervalSince1970: x.end)
-                let e = EKEvent(eventStore: store)
-                e.calendar = cal; e.title = x.title; e.startDate = start; e.endDate = end
-                if let l = x.location, !l.isEmpty { e.location = l }
-                if let n = x.notes, !n.isEmpty { e.notes = n }
-                e.addAlarm(EKAlarm(relativeOffset: -2 * 3600))
-                try store.save(e, span: .thisEvent, commit: false)
+            for i in c.remove { try store.remove(old[i], span: .thisEvent, commit: false) }
+            for (event, n) in c.update.map({ (old[$0.key], $0.value) }) + c.add.map({ (EKEvent(eventStore: store), $0) }) {
+                let x = shifts[n]
+                if event.calendar == nil { event.calendar = cal }
+                event.title = x.title; event.startDate = starts[n]; event.endDate = Date(timeIntervalSince1970: x.end)
+                if let l = x.location, !l.isEmpty { event.location = l }
+                if let t = x.notes, !t.isEmpty { event.notes = t }
+                if (event.alarms ?? []).isEmpty { event.addAlarm(EKAlarm(relativeOffset: -2 * 3600)) }
+                try store.save(event, span: .thisEvent, commit: false)
             }
             try store.commit()
-            return nil
+            return .success(c.remove.filter { i in !starts.contains { abs($0.timeIntervalSince(old[i].startDate)) < 60 } }.count)
         } catch {
             store.reset()
-            return "Calendar didn’t take the shifts: \(error.localizedDescription)"
+            return .failure(Refused(say: "Calendar didn’t take the shifts: \(error.localizedDescription)"))
         }
     }
 }

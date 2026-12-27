@@ -2398,5 +2398,24 @@ do {
     plain.skipped = nil
 }
 
+section("a week's schedule onto the calendar")
+do {
+    let sun = at(2026, 12, 27, 18), wed = at(2026, 12, 30, 22), thu = at(2026, 12, 31, 14), fri = at(2027, 1, 1, 18)
+    expect(ShiftWeek.change(old: [], new: [sun, wed]) == ShiftWeek.Change(update: [:], remove: [], add: [0, 1]), "a first week is added")
+    expect(ShiftWeek.change(old: [wed, sun], new: [sun, wed]) == ShiftWeek.Change(update: [0: 1, 1: 0], remove: [], add: []), "the same week again changes the same events, none new")
+    expect(ShiftWeek.change(old: [sun, thu, fri], new: [sun, wed, fri]) == ShiftWeek.Change(update: [0: 0, 2: 2], remove: [1], add: [1]), "a shift taken off goes, a new one comes, the rest stay the same events")
+    expect(ShiftWeek.change(old: [sun, sun], new: [sun]) == ShiftWeek.Change(update: [0: 0], remove: [1], add: []), "two on one start become one")
+    let a = at(2026, 12, 27, 0).timeIntervalSince1970, b = at(2027, 1, 3, 0).timeIntervalSince1970
+    expect(ShiftWeek.windows(week: [a, b], starts: [sun, fri]).count == 1, "the whole week is the schedule's")
+    expect(ShiftWeek.windows(week: nil, starts: [sun, fri]).count == 2, "without a week, only its own days")
+    expect(ShiftWeek.windows(week: [a, a + 86400 * 40], starts: [sun]).count == 1 && ShiftWeek.windows(week: [a, a + 86400 * 40], starts: [sun])[0].duration <= 90000, "a week that isn't one is not believed")
+    expect(ShiftWeek.windows(week: [a, b], starts: [at(2027, 1, 4, 18)])[0].start == at(2027, 1, 4, 0), "nor one that doesn't hold its shifts")
+    let m = at(2027, 3, 14, 0).timeIntervalSince1970
+    expect(ShiftWeek.windows(week: [m, at(2027, 3, 21, 0).timeIntervalSince1970], starts: [at(2027, 3, 15, 18), at(2027, 3, 17, 18)]).count == 1, "the week the clocks change is a week")
+    expect(ShiftWeek.said(shifts: 5, removed: 0) == "5 shifts in your Calendar.", "said plainly")
+    expect(WakePlanner.shortTitle("Shift: Front desk / Evening lead") == "Front desk / Evening lead", "a shift is called by its role")
+    expect(WakePlanner.shortTitle("Dentist: cleaning") == "Dentist: cleaning" && WakePlanner.shortTitle("Shift: ") == "Shift: " && WakePlanner.shortTitle("Shift") == "Shift", "any other title is left whole")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

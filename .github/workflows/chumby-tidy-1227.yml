@@ -1,0 +1,116 @@
+name: Chumby options in place, shots and films (chumby-tidy-1227)
+# Branch-only (12-27): the alarm rules, then on the Duo in three postures: Alarms with its calendar, the schedule sent and turned
+# away, how alarms ring, Calendar settings, Sounds and Tinker. Published to chumby-tidy-1227-shots. Removed before the branch merges.
+on:
+  push:
+    branches: [chumby-tidy-1227]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: chumby-tidy-1227-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Alarm rules
+        run: |
+          mkdir -p dist
+          set -o pipefail
+          bash ci/chumby-tests.sh 2>&1 | tee dist/chumby-tests.txt
+      - name: Draw the Chumby launch sea and wordmark
+        run: swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          grep -E "error:" dist/build.log | sort -u | head -40 > dist/build-notes.txt || true
+      - name: Build notes on a failure
+        if: failure()
+        run: grep -E "error:" dist/build.log | sort -u | head -40 | tee dist/build-notes.txt || true
+      - name: Shots
+        continue-on-error: true
+        timeout-minutes: 62
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          M=http://127.0.0.1:9000
+          node ci/mock-chumby.js &
+          sleep 2
+          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
+          say() { echo "== $(date -u +%H:%M:%S) $*"; }
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+          T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app || true
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+          shot() { # name, tab, scene, launch args...
+            local n=$1 tab=$2 sc=$3; shift 3
+            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/$sc -tab $tab "$@" || true
+            sleep 14
+            T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$n-$A-$P.png || true
+            T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+          }
+          film() { # name, tab, scene, seconds, launch args...
+            local n=$1 tab=$2 sc=$3 secs=$4; shift 4
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$n-$P.mp4 > /dev/null 2>&1 & REC=$!
+            sleep 4
+            T 60 xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/$sc -tab $tab "$@" || true
+            sleep $secs
+            kill -INT $REC; wait $REC; say "film $n-$P exit $?"
+            T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+          }
+          stills() {
+            shot home 0 live
+            shot calendar 2 live -pose calendar -mac $M/macshifts
+            shot whenring 2 live -pose whenring -mac $M/macshifts
+            shot shifts 2 live -pose shifts -mac $M/macshifts
+            shot shiftsfail 2 live -pose shifts -mac $M/macshiftsfail
+            shot calsettings 2 live -pose calsettings
+            shot calday 2 live -pose calday
+            shot sounds 3 live
+            shot tinker 4 live
+          }
+          films() {
+            film shifts 2 live 18 -pose shifts -mac $M/macshifts
+            film alarmsdemo 2 live 34 -pose alarmsdemo
+          }
+          xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/live -tab 0; sleep 15; xcrun simctl terminate "$DEVICE" local.macpro.Chumby
+          for P in openup closed open; do
+            case $P in
+              openup) $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; d=3 ;;
+              closed) $D "$DEVICE" rotate 3 || true; sleep 5; $D "$DEVICE" pose closed || true; d=1 ;;
+              open) $D "$DEVICE" pose open || true; d=3 ;;
+            esac
+            sleep 5
+            A=light; say "$P $A"; xcrun simctl ui "$DEVICE" appearance $A; stills; films
+            if [ $P = openup ]; then A=dark; say "$P $A"; xcrun simctl ui "$DEVICE" appearance $A; stills; fi
+          done
+          T 60 xcrun simctl shutdown "$DEVICE" || true
+          cp /tmp/chumby-ring-cmds.log dist/ring-cmds.log 2>/dev/null; cp /tmp/chumby-ring-asks.log dist/ring-asks.log 2>/dev/null
+          ls dist
+      - name: Publish
+        if: always()
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.mp4' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view chumby-tidy-1227-shots >/dev/null 2>&1 || T 300 gh release create chumby-tidy-1227-shots --target "$GITHUB_SHA" --prerelease --title "Chumby alarm fixes (chumby-tidy-1227)" --notes "Branch chumby-tidy-1227: the alarm fixes on the Duo in three postures, shots and films."
+          for f in shots.zip status.txt; do
+            for i in 1 2 3; do T 600 gh release upload chumby-tidy-1227-shots "$f" --clobber && break; sleep 15; done
+          done

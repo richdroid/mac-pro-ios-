@@ -485,7 +485,7 @@ struct NotifySettings: View {
         #endif
     }
     var body: some View {
-        Section {
+        Group {
             // What it sends, said in the row (it was the footer, under a one-row capsule: designer, 11-11).
             Toggle(isOn: $enabled) { TwoLine("Notify this iPhone", "When an alarm rings, was missed or may not ring.") }
                 .padding(.trailing, 2)
@@ -494,14 +494,13 @@ struct NotifySettings: View {
                     ChumbyNotify.shared.share()
                     RingPlanner.replan()
                 }
-                .soloCard(on: !askSettings)
+                .task { denied = await ChumbyNotify.shared.isDenied() }
             #if canImport(UIKit)
             if askSettings, let u = URL(string: UIApplication.openSettingsURLString) {
                 Link("Allow notifications in Settings", destination: u)
             }
             #endif
-        } header: { SectionHead(icon: "bell.fill", text: "Notifications") }
-        .task { denied = await ChumbyNotify.shared.isDenied() }
+        }
     }
 }
 
