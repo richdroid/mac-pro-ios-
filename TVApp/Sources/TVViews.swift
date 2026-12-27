@@ -1187,7 +1187,7 @@ struct ConnectionView: View {
         // A glass section of the app's own, not a Form's one-row capsule (gate 276).
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                PageHeading("Connection").padding(.horizontal, 4)
+                PageHeading("Connection")
                 // One row, so its note is its second line rather than a footer under a lone capsule (the designer's cure
                 // for one-row sections, 2026-11-11).
                 GlassSection(header: "Mac Pro address") {

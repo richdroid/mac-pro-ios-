@@ -161,7 +161,7 @@ struct TVSettingsPage: View {
     // How far the list has gone up: the heading fades as it nears the lip, so it is whole or gone, never cut through by
     // the lip at the scroll's end (gate 3, folded).
     @State private var scrollY: CGFloat = 0
-    var heading: some View { PageHeading("Settings").padding(.horizontal, 4).opacity(Double(max(0, 1 - max(0, scrollY) / 30))) }
+    var heading: some View { PageHeading("Settings").opacity(Double(max(0, 1 - max(0, scrollY) / 30))) }
     func page(_ content: some View, follows: Bool = true) -> some View {
         ScrollView { VStack(alignment: .leading, spacing: 26) { content }.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
@@ -175,7 +175,7 @@ struct TVSettingsPage: View {
                 FoldSplit {
                     page(Group { heading; BoxRow(); TVManageSections(level: true).shotSpot("tvrow", pose: "settingsnav") })
                 } right: {
-                    page(Group { PageHeading(" ").padding(.horizontal, 4).hidden(); TVActionSections() }, follows: false)
+                    page(Group { PageHeading(" ").hidden(); TVActionSections() }, follows: false)
                 }
             } else {
                 page(Group { heading; BoxRow(); TVManageSections().shotSpot("tvrow", pose: "settingsnav"); TVActionSections() })

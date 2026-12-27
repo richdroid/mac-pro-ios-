@@ -121,6 +121,9 @@ struct MusicTab: View {
     // the list's rows at part strength (stab films: showall upright 51.053 s, folded 45.583 s).
     @State private var column = false
     @State private var wordsOut = false
+    // The list in its slot, made ready but unseen, until the words have gone: it lies where they stand (run of 12-27: the
+    // list was drawn through the words for a tenth of a second, upright and folded).
+    @State private var listWaits = false
     // Open flat, Up next's pane: the words' strength and the list's place, one at a time (paneStep).
     @State private var paneWords = true
     @State private var paneList = false
@@ -162,6 +165,7 @@ struct MusicTab: View {
                         if q || listKept {
                             QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }, foot: pageFoot.covered)
                                 .modifier(FootFade(on: queueFades))
+                                .opacity(listWaits ? 0 : 1)
                         }
                     }
                     .allowsHitTesting(q)
@@ -272,7 +276,7 @@ struct MusicTab: View {
     // the page on Up next's spring. Closing, the page at once on the same spring; the words come back by their own
     // transition once it has settled (underPlayer).
     func columnStep(_ on: Bool) {
-        guard !panes else { column = on; wordsOut = false; return }
+        guard !panes else { column = on; wordsOut = false; listWaits = false; return }
         if !on {
             withAnimation(Self.queueSpring) { column = false }
             var t = Transaction(); t.disablesAnimations = true
@@ -280,10 +284,13 @@ struct MusicTab: View {
             return
         }
         if QueueOpen.wordsFirst(atTop: atTop) {
-            withAnimation(.easeOut(duration: QueueOpen.wordsOut)) { wordsOut = true }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(QueueOpen.wordsOut * 1_000_000_000))
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { listWaits = true }
+            // By the words' own fade having ended on the screen, not by a clock: the list being made ready can hold the
+            // first frames, and a clock would bring it in over words still at full strength.
+            withAnimation(.easeOut(duration: QueueOpen.wordsOut)) { wordsOut = true } completion: {
                 guard showing.on && hasSong else { wordsOut = false; return }
+                withAnimation(.easeOut(duration: 0.15)) { listWaits = false }
                 withAnimation(Self.queueSpring) { column = true }
             }
         } else {
@@ -415,14 +422,14 @@ struct MusicTab: View {
             }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 700_000_000)
-                if !(showing.on && hasSong) { listKept = false; clipLifted = false }
+                if !(showing.on && hasSong) { listKept = false; clipLifted = false; listWaits = false }
             }
         }
         // Leaving the tab closes Up next, so Music opens on the player next time.
         .onDisappear { showing.on = false }
         // A fold or unfold with Up next open or shut: the pane shows its state at once.
-        .onAppear { paneList = showing.on && hasSong; paneWords = !paneList; column = paneList; wordsOut = false; if paneList { listKept = true } }
-        .onChange(of: panes) { _, _ in paneList = showing.on && hasSong; paneWords = !paneList; column = paneList; wordsOut = false }
+        .onAppear { paneList = showing.on && hasSong; paneWords = !paneList; column = paneList; wordsOut = false; listWaits = false; if paneList { listKept = true } }
+        .onChange(of: panes) { _, _ in paneList = showing.on && hasSong; paneWords = !paneList; column = paneList; wordsOut = false; listWaits = false }
     }
 }
 

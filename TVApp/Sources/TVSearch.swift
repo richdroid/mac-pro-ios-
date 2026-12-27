@@ -555,8 +555,10 @@ struct SearchPage: View {
     @ObservedObject private var store = SearchStore.shared
     @FocusState private var focused: Bool
     @State private var barAway = false
-    // The system's keyboard is up, or has said it is starting up.
+    // The system's keyboard is up.
     @State private var keysComing = false
+    // iOS has said the keyboard is on its way (it stands once keysComing is set).
+    @State private var keysOnWay = false
     // The keyboard takes no room from this page (TabPage): each list keeps clear of it at its foot.
     private var keys: SearchKeys { SearchKeys.shared }
     var body: some View {
@@ -640,26 +642,31 @@ struct SearchPage: View {
                 // And it goes with the keyboard, not with the tap: the first keyboard of a launch holds the main thread for
                 // up to a second before it comes, and everything that made room for it at the tap stood half done
                 // meanwhile (gate A on r33). iOS says when it starts up; a focus it says nothing about (a keyboard that is
-                // up already) is taken at its word after 0.6 s.
+                // up already) is taken at its word after 1.2 s.
                 #if os(iOS)
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                     guard !KeyboardWarm.warming else { return }
                     KeyboardMove.began(for: 2)
-                    // On the next turn: iOS lays the window out inside the keyboard's own animation, and a new layout
-                    // made in this one can be carried along on the keyboard's curve piece by piece.
-                    Task { @MainActor in
-                        keysComing = true
-                        if focused { barAway = true }
-                    }
+                    keysOnWay = true
                 }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5); keysComing = false }
+                // The page makes its room once the keyboard stands, not as it rises: iOS lays the window out inside the
+                // keyboard's own animation, and a new layout taken in there moved the field on the keyboard's curve while
+                // the page was drawn back whole: the field stood 60 pt low, on the list's first heading (run of 12-27,
+                // search-typing folded; asking a turn later did not help).
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    guard !KeyboardWarm.warming else { return }
+                    KeyboardMove.began(for: 1)
+                    keysComing = true
+                    if focused { barAway = true }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5); keysComing = false; keysOnWay = false }
                 #endif
                 .onChange(of: focused) { _, on in
                     // Long enough for a launch's first keyboard, which holds the main thread for a second before the page can move.
                     KeyboardMove.began(for: on ? 3 : 1.5)
                     if on {
                         if keysComing { barAway = true }
-                        else { Task { try? await Task.sleep(nanoseconds: 600_000_000); if focused { barAway = true } } }
+                        else { Task { try? await Task.sleep(nanoseconds: 1_200_000_000); if focused, !keysOnWay { barAway = true } } }
                         return
                     }
                     Task { try? await Task.sleep(nanoseconds: 400_000_000); if !focused { barAway = false } }
