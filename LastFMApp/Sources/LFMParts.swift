@@ -942,22 +942,30 @@ struct StripMask: View {
 
 // Pages run under the side strip (Richard 12-16, "Every page under strip"), but nothing is drawn under its clock, Wi-Fi and
 // Back: the scroll is cut out of the strip's keep-out box (the strip's width plus 8 pt, from the screen's top to Back's
-// foot plus 8 pt), hard-edged as WP cut at the screen's edge. A plain even-odd shape mask, not the old faded blend
-// (12-10: the blend's offscreen pass cost every frame of folds and turns). Run 157 lfm-bio: the first paragraph under Back.
+// foot plus 8 pt). Run 157 lfm-bio: the first paragraph under Back.
+// Its two edges fade over 20 pt, half in the box's own slack: cut hard, a graph scrolled up beside Back had a square bitten
+// out of it (run 246, hub-reopen folded). Plain gradients side by side in the mask, not the old blend (12-10: that one's
+// second offscreen pass cost every frame of folds and turns).
 struct StripKeepOut: ViewModifier {
+    static let fade: CGFloat = 20
     let strip: CGFloat
     func body(content: Content) -> some View {
         if strip > 0 {
             content.mask {
                 GeometryReader { m in
-                    let f = m.frame(in: .global), w = Win.bounds.width
-                    let box = CGRect(x: w - strip - 8, y: -2000, width: strip + 2008, height: 2000 + StripBox.bottom)
-                        .offsetBy(dx: -f.minX, dy: -f.minY)
-                    Path { p in
-                        p.addRect(CGRect(x: -4000, y: -4000, width: m.size.width + 8000, height: m.size.height + 8000))
-                        p.addRect(box)
+                    let f = m.frame(in: .global), w = Win.bounds.width, d = Self.fade, big: CGFloat = 4000
+                    // Where the page is whole left of the box, and where it is whole again under it, in the page's own space.
+                    let x = (w - strip - 8 - d / 2).rounded() - f.minX, y = (StripBox.bottom - d / 2).rounded() - f.minY
+                    ZStack(alignment: .topLeading) {
+                        Rectangle().frame(width: big + x, height: m.size.height + 2 * big).offset(x: -big, y: -big)
+                        Rectangle().frame(width: big, height: m.size.height + big).offset(x: x, y: y + d)
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: d, height: big + y).offset(x: x, y: -big)
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                            .frame(width: big, height: d).offset(x: x + d, y: y)
+                        RadialGradient(colors: [.clear, .black], center: .topTrailing, startRadius: 0, endRadius: d)
+                            .frame(width: d, height: d).offset(x: x, y: y)
                     }
-                    .fill(style: FillStyle(eoFill: true))
                 }
             }
         } else { content }
