@@ -89,24 +89,10 @@ jobs:
             esac
             sleep 5; say "$P"
             for l in health control/startup control/restart control/actions control/files macos control/fans control/storage control/updates; do shot ${l##*/} -tab 5 -openLink macproapp://$l; done
-            shot settings -tab 0 -openLink macproapp://settings -openLinkDelay 0
             shot settingslate -tab 5 -openLink macproapp://settings
             shot processes -tab 0 -openProcesses cpu
             shot versions -tab 1 -pose versions
-            shot history -tab 0 -openHistory cpu
             shot tab0 -tab 0
-            for A in light dark; do
-              xcrun simctl ui "$DEVICE" appearance $A; sleep 1
-              T 60 xcrun simctl launch "$DEVICE" $CHU -tab 0 -pose launchcheck || true; sleep 9
-              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/launch-$A-$P-1.png || true; sleep 9
-              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/launch-$A-$P-2.png || true
-              T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
-            done
-            xcrun simctl ui "$DEVICE" appearance dark
-            # Away and back: the background where it was left.
-            start chumby-return; xcrun simctl launch "$DEVICE" $CHU -tab 2; sleep 14
-            xcrun simctl launch "$DEVICE" com.apple.Preferences; sleep 9; xcrun simctl launch "$DEVICE" $CHU -tab 2; sleep 6
-            stop chumby-return "$CHU"
           done
           T 60 xcrun simctl shutdown "$DEVICE" || true
           ls dist
