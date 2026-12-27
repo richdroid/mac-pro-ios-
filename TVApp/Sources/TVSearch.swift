@@ -648,16 +648,18 @@ struct SearchPage: View {
                     guard !KeyboardWarm.warming else { return }
                     KeyboardMove.began(for: 2)
                     keysOnWay = true
-                }
-                // The page makes its room once the keyboard stands, not as it rises: iOS lays the window out inside the
-                // keyboard's own animation, and a new layout taken in there moved the field on the keyboard's curve while
-                // the page was drawn back whole: the field stood 60 pt low, on the list's first heading (run of 12-27,
-                // search-typing folded; asking a turn later did not help).
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                    guard !KeyboardWarm.warming else { return }
-                    KeyboardMove.began(for: 1)
-                    keysComing = true
-                    if focused { barAway = true }
+                    // The page makes its room once the keyboard stands, not as it rises: a new layout taken in while iOS
+                    // moves the keyboard slid the glass field to its new place on the keyboard's curve while the page was
+                    // drawn back whole: the field stood 60 pt low, on the list's first heading (runs of 12-27,
+                    // search-typing folded). iOS's own word that the keyboard is up came while it was still rising, so it is
+                    // counted here: half a second, in ten turns the main thread was free for.
+                    Task { @MainActor in
+                        for _ in 0..<10 { try? await Task.sleep(nanoseconds: 50_000_000) }
+                        guard keysOnWay, !keysComing else { return }
+                        KeyboardMove.began(for: 1)
+                        keysComing = true
+                        if focused { barAway = true }
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5); keysComing = false; keysOnWay = false }
                 #endif

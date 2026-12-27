@@ -357,11 +357,7 @@ jobs:
               reorder_film reorder-main-$p $d
               xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/TV.app
             fi
-            [ "$UPRIGHT" = 1 ] && flickfilm flick-$p fnormal $d
-            STEPS=showall_steps film showall-$p $d 9 $M/rmint -tab 2
             film search-typing-$p $d 14 $M -tab 6 -pose searchtype-sponge
-            shot settings-$p $d 9 $M -tab 9
-            shot search-heat-$p $d 13 $M -tab 6 -pose searchtype
           }
           dh_pose open; sleep 5
           dh_rot 1; sleep 5
