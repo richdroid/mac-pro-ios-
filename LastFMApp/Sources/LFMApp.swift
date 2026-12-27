@@ -273,7 +273,6 @@ struct RootView: View {
         return PaneReader { SidewaysPane {
             NavigationStack(path: $path) {
                 HomeView()
-                    .restsWhileMoving("home")
                     .navigationDestination(for: Nav.self) { n in
                         Group {
                             switch n {
@@ -500,9 +499,6 @@ struct HubView: View {
         .environment(\.hubName, hub == .nowPlaying ? nil : hub.word)
         .onAppear { if !offscreen { FilmReady.mark("hub-\(hub.rawValue)") } }
         .background { if hub == .nowPlaying { NowBackdrop(song: Store.shared.shown) } else { Backdrop(ref: Ground.hubs.pick?.ref) } }
-        // Under the edge swipe UIKit re-insets the page in every frame, and both pages were laid out again and their type
-        // redrawn each frame of the drag (profile films: 41-48 fps through the swipe). Held at rest size while it moves.
-        .restsWhileMoving("hub")
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
     }

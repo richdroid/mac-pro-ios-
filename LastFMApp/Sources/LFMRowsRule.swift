@@ -225,6 +225,20 @@ enum TurnQuiet {
     static func speaks(for turn: Int, now: Int) -> Bool { turn == now }
 }
 
+// A page's side insets are held from the first layout of a swipe from the edge until 0.35 s after the move is said to be
+// over. A move whose end is never said holds no longer than `unsaid` past the last time the finger was seen.
+enum RestHoldRule {
+    static let grace = 0.35, unsaid = 1.5
+    static func holds(finger: Bool, seen: Bool, now: Double, until: Double) -> Bool { finger || (seen && now < until) }
+    // After the hold a page is laid out again only when what it was last given differs from what it is drawn with, or when it
+    // was first seen under the swipe and has nothing of its own yet.
+    static func again(kept: [Double]?, given: [Double]?) -> Bool {
+        guard let given else { return false }
+        guard let kept else { return true }
+        return zip(kept, given).contains { abs($0 - $1) > 0.5 }
+    }
+}
+
 // A tile's face while its picture is on its way, and when none ever comes: never black, never empty, never without its name. In
 // order: the picture it has (the one before stays until the next is here); else the record's cover, when that is in hand; else
 // the tile's own colour with its sign, as a tile with no picture stands. A record with no address for a picture has its name on

@@ -663,7 +663,6 @@ struct Page<C: View>: View {
     var keep: String? = nil
     @ViewBuilder let content: () -> C
     @Environment(\.paneLayout) private var paned
-    @Environment(\.restSide) private var restSide
     @State private var restBox = RestInsets()
     // A plain page of its own (search, a report, tags, the date picker, a biography) cuts what scrolls under Back's row
     // itself; a page that says `scrolled` is cut by whoever holds it (PageLayout, the any-time page), over both its panes.
@@ -677,7 +676,7 @@ struct Page<C: View>: View {
             // As a pivot's page does: the scroll runs on under the side bars (the rail open flat, the side tabs folded),
             // the content padded clear of them, and the bleed said, so a strip reaches the screen's edge. Inside the safe
             // area the scroll clipped it at an invisible line short of the rail (run 49 gate: comebacks on Discover).
-            let rest = restBox.read(g.safeAreaInsets, held: restSide)
+            let rest = restBox.read(g.safeAreaInsets)
             let side = (leading: rest.leading, trailing: rest.trailing)
             // Folded and upright (WP7) the page runs under the side strip; open flat and sideways (W8, the strip a narrow
             // column beside two panes) it stays clear of it: there Back sat over the right pane's figures (run 129, open flat).

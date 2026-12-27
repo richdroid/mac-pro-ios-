@@ -1450,6 +1450,10 @@ do {
     check(AnswerOrder.takes(asked: q2, shown: q1) && !AnswerOrder.takes(asked: q1, shown: q2) && AnswerOrder.takes(asked: q1, shown: nil), "answer order: the older question's answer is not shown over the newer's")
     // The first turn's landing, come after a second turn began, does not call the second quiet.
     check(TurnQuiet.speaks(for: 4, now: 4) && !TurnQuiet.speaks(for: 4, now: 5), "turn: a landing speaks for its own turn alone")
+    check(RestHoldRule.holds(finger: true, seen: false, now: 0, until: 0) && RestHoldRule.holds(finger: false, seen: true, now: 1, until: 1.2), "swipe: held under the finger and until the page has settled")
+    check(!RestHoldRule.holds(finger: false, seen: false, now: 1, until: 2) && !RestHoldRule.holds(finger: false, seen: true, now: 2, until: 2), "swipe: never held without one, nor for good")
+    check(!RestHoldRule.again(kept: [0, 0, 34, 84], given: [0, 0, 34, 84]) && !RestHoldRule.again(kept: [0, 0, 34, 84], given: nil), "swipe: a page that came to rest as it was is not laid out again")
+    check(RestHoldRule.again(kept: [0, 0, 34, 84], given: [0, 0, 34, 0]) && RestHoldRule.again(kept: nil, given: [0, 0, 34, 84]), "swipe: a page at rest on other insets is")
     check(!StaleRule.showsDots(waited: 0.9, answered: false) && StaleRule.showsDots(waited: 1, answered: false) && !StaleRule.showsDots(waited: 5, answered: true), "stale: dots from a second without an answer")
     check(!StaleRule.showsAsOf(waited: 7.9, answered: false) && StaleRule.showsAsOf(waited: 8, answered: false) && !StaleRule.showsAsOf(waited: 30, answered: true), "stale: as of, from eight seconds, gone with an answer")
 }

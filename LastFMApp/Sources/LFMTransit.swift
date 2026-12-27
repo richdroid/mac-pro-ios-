@@ -13,13 +13,8 @@ import UIKit
 // wrapped, the right column 84 pt in; edge-back-pivot 28.2 s, home-swipe 32.6 s). His words, 2026-11-09: "when u swipe a
 // page off screen the elements compact as u do so". The shared hold (Duo's HoldsWhileMoving) pads the safe area it read
 // at rest on top of what the system still hands down, so it could not stop it. Here a page keeps the side insets it had
-// at rest, handed down as `restSide`, and every reader of the side insets (the pivot, a page, the panorama, the W8 hub,
-// the application bar) takes them instead of the live ones while a swipe moves it. A page first seen under the swipe
-// (home built deep) takes the window's.
-private struct RestSideKey: EnvironmentKey { static let defaultValue: EdgeInsets? = nil }
-extension EnvironmentValues {
-    var restSide: EdgeInsets? { get { self[RestSideKey.self] } set { self[RestSideKey.self] = newValue } }
-}
+// at rest: every reader of the side insets (the pivot, a page, the panorama, the W8 hub, the application bar) takes them
+// instead of the live ones while a swipe moves it. A page first seen under the swipe (home built deep) takes the window's.
 extension EdgeInsets {
     // These insets with the sides taken from the page's rest, when it is held.
     func sides(_ rest: EdgeInsets?) -> EdgeInsets {
@@ -28,78 +23,75 @@ extension EdgeInsets {
     }
 }
 
-// Held while the edge swipe moves the page (`restSide` set, as the window's insets, a fallback only). Each reader keeps
-// the insets it read last at rest (RestInsets) and lays out from those while held: run 93 showed a reading taken from a
-// view that ignores the safe area is all zeros, and the window's own insets aren't every reader's (a pane open flat).
-struct RestsWhileMoving: ViewModifier {
-    let name: String
-    private var transit = NavTransit.shared
-    // Held on for 0.35 s after the move ends (run 104, edge-back-open: let go the moment the move reported done, every page
-    // that reads the sides was rebuilt on the main thread (530-785 ms) right while UIKit finished the slide, so the page
-    // vanished in one frame, and the hub took the not-yet-settled insets for six frames, its title 45 pt off, then snapped).
-    @State private var grace = false
-    // The whole safe area held, not only what the readers make of it (run 217, back-swipe-slow 28.9-42.9 and edge-back-pivot
-    // 20-31: 38 to 52 frames of 60 for as long as the finger drags a page). The readers below lay out from the insets they
-    // kept, so nothing moves, but they are still asked in every frame: the system hands the sliding page and the one under
-    // it new insets each frame, and each page's whole description is worked out again to arrive at the same picture. Held
-    // this way the page takes no notice of the system's insets while it moves: it runs to its container's edges and is given
-    // the insets it had at rest as its own, so what its readers are told does not change and nothing is asked again.
-    // Off unless -holdSafe YES: written from the films' numbers and the code, not yet from a sample of the drag or a film
-    // of itself. The film back-swipe-held has it on; "laid" on the hitch log's lines counts the pages laid out a second.
-    static let holdsSafe = UserDefaults.standard.string(forKey: "holdSafe") == "YES"
-    init(name: String) { self.name = name }
-    func body(content: Content) -> some View {
-        let held = transit.active && transit.underFinger
-        // Decided once a launch: with the switch off a page is made exactly as it was before it existed.
-        Group { if Self.holdsSafe { content.modifier(SafeHeld(on: held || grace)) } else { content } }
-            .environment(\.restSide, held || grace ? Win.insets : nil)
-            .onChange(of: held) { _, h in
-                guard !h else { return }
-                grace = true
-                Task { @MainActor in try? await Task.sleep(nanoseconds: 350_000_000); grace = false }
-            }
+// Whether a finger is moving the page from the edge, asked of UIKit by each reader as it is laid out and never observed.
+// It was handed down as a value of the environment: set as the swipe began and unset 0.35 s after it ended, it had every
+// reader on both pages worked out again at those two moments, on the phone the swipe's two worst frames (28-31 ms at the
+// touch, 26-47 ms once the page had come to rest).
+// Held on for 0.35 s after the move ends: let go at once, pages took insets UIKit had not finished settling.
+@MainActor final class RestHold {
+    static let shared = RestHold()
+    private var seen = false
+    private var until: CFTimeInterval = 0
+    private let readers = NSHashTable<RestInsets>.weakObjects()
+    #if canImport(UIKit)
+    private weak var nav: UINavigationController?
+    private var swiping: Bool {
+        if nav?.viewIfLoaded?.window == nil { nav = TopBar.navigation() }
+        return nav?.transitionCoordinator?.initiallyInteractive == true
     }
-}
-// A page's own safe area as it last was at rest, and the window it was read in: nothing under a finger, no turn in flight,
-// no fold or turn of the phone, and the page in a window (taken out of one, its insets are all nothing).
-@MainActor final class RestSafe {
-    private var kept: EdgeInsets?
-    private var size: CGSize = .zero
-    func read(_ i: EdgeInsets) {
-        guard !NavTransit.shared.active, TurnState.shared.quietNow, PostureHold.shared.window == nil else { return }
-        guard i.top + i.bottom + i.leading + i.trailing > 0 else { return }
-        kept = i; size = Win.bounds.size
+    #else
+    private var swiping: Bool { false }
+    #endif
+    private init() {
+        NotificationCenter.default.addObserver(forName: NavTransit.ended, object: nil, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.ended() }
+        }
     }
-    // Only for the window it was read in: a page last at rest in another shape is left to the system.
-    func kept(for s: CGSize) -> EdgeInsets? { size == s ? kept : nil }
-}
-private struct SafeHeld: ViewModifier {
-    let on: Bool
-    @State private var safe = RestSafe()
-    func body(content: Content) -> some View {
-        let frozen = on ? safe.kept(for: Win.bounds.size) : nil
-        content
-            .safeAreaPadding(frozen ?? EdgeInsets())
-            .ignoresSafeArea(.container, edges: frozen != nil ? .all : [])
-            .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe.read($0) }
+    func holds(_ r: RestInsets) -> Bool {
+        let now = CACurrentMediaTime(), finger = swiping
+        if finger { seen = true; until = now + RestHoldRule.unsaid }
+        guard RestHoldRule.holds(finger: finger, seen: seen, now: now, until: until) else { return false }
+        readers.add(r)
+        return true
+    }
+    private func ended() {
+        guard seen else { return }
+        until = CACurrentMediaTime() + RestHoldRule.grace
+        DispatchQueue.main.asyncAfter(deadline: .now() + RestHoldRule.grace + 0.02) { [weak self] in MainActor.assumeIsolated { self?.letGo() } }
+    }
+    private func letGo() {
+        // Another swipe begun meanwhile lets go at its own end.
+        guard !swiping, CACurrentMediaTime() >= until else { return }
+        seen = false
+        let all = readers.allObjects
+        readers.removeAllObjects()
+        for r in all { r.settle() }
     }
 }
 // How many times a page's readers were asked for its layout (RestInsets.read), for the hitch log's line a second ("laid"):
 // at rest and in a move nothing is asked; a number near the frames drawn is a page laid out again in every frame.
 enum LaidCount { nonisolated(unsafe) static var n = 0 }
-@MainActor final class RestInsets {
-    private var kept: EdgeInsets?
+@MainActor @Observable final class RestInsets {
+    @ObservationIgnored private var kept: EdgeInsets?
+    // The insets the system last gave while the page was held.
+    @ObservationIgnored private var given: EdgeInsets?
+    private var tick = 0
     // The insets to lay out from: the live ones at rest (kept), the kept ones while held.
-    func read(_ live: EdgeInsets, held: EdgeInsets?) -> EdgeInsets {
+    func read(_ live: EdgeInsets) -> EdgeInsets {
         LaidCount.n += 1
+        _ = tick
         // Through a fold or a turn too, while the page is still laid out in the old shape (PostureHold).
         if PostureHold.shared.window != nil, let kept { return kept }
-        guard let held else { kept = live; return live }
-        return kept ?? live.sides(held)
+        guard RestHold.shared.holds(self) else { kept = live; given = nil; return live }
+        given = live
+        return kept ?? live.sides(Win.insets)
     }
-}
-extension View {
-    func restsWhileMoving(_ name: String) -> some View { modifier(RestsWhileMoving(name: name)) }
+    // The hold is over: laid out again only if the page came to rest on other insets than it is drawn with.
+    func settle() {
+        if RestHoldRule.again(kept: kept.map(Self.four), given: given.map(Self.four)) { tick += 1 }
+        given = nil
+    }
+    private static func four(_ e: EdgeInsets) -> [Double] { [e.top, e.leading, e.bottom, e.trailing].map { Double($0) } }
 }
 
 extension Win {

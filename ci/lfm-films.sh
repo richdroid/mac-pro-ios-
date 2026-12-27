@@ -241,10 +241,7 @@ films_folded() {
   # A tile pressed near its corner and held a third of a second: it tips toward the finger from the frame after the touch
   # (WP7's tilt; at its middle, as home-tap presses it, a tile only sinks), and its hub then opens.
   STEPS="shot:4 aimpress=tile-profile-corner,0.1,0.72:2 shot:1 shot:2" film press-tile 1 12 -hub home
-  STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-slow 1 20 -tab 1 -kind 0
-  # The same drag with the page's whole safe area held while it moves (-holdSafe YES, RestsWhileMoving): the two films' DRAG
-  # lines in lands.txt say what it is worth, and this film's frames whether anything on either page moves as it is dragged.
-  STEPS="aim=row1,0.4,0.75:7 shot:3 edgeslow:1 shot:1 shot:3" film back-swipe-held 1 20 -tab 1 -kind 0 -holdSafe YES
+  STEPS="aim=row1,0.4,0.75:7 shot:3 edge:1 shot:1 shot:3" film back-swipe-slow 1 20 -tab 1 -kind 0
   STEPS="aimpress=row1,0.4,0.75:7 shot:3" film press-artist 1 13 -tab 1 -kind 0
   STEPS="shot:6 tap=0.55,0.11:1 shot:2" film pivot-name 1 12 -tab 1
   STEPS="shot:4 landscape:6 shot:2 portrait:6 shot:2" film posture-home 1 24 -hub home

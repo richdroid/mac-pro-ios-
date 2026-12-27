@@ -113,7 +113,6 @@ struct HomeView: View {
 // scaled to the screen's height.
 private struct MetroHub: View {
     let go: (String, Hub, Int?) -> Void
-    @Environment(\.restSide) private var restSide
     @State private var rest = RestInsets()
     // Where the hub is panned: put back at its start on a fold, an unfold or a turn (see below).
     @State private var pan = ScrollPosition(edge: .leading)
@@ -148,7 +147,7 @@ private struct MetroHub: View {
     }
     var body: some View {
         GeometryReader { out in
-            let insets = rest.read(out.safeAreaInsets, held: restSide)
+            let insets = rest.read(out.safeAreaInsets)
             GeometryReader { g in
                 let H = max(g.size.height, 1)
                 let u = min(1.15, max(0.8, H / 768))
@@ -749,12 +748,11 @@ private struct HomePanorama: View {
     @Environment(\.zoomSpace) private var space
     @Environment(\.turnstileArrived) private var arrived
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
-    @Environment(\.restSide) private var restSide
     @State private var rest = RestInsets()
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { out in
-            let insets = rest.read(out.safeAreaInsets, held: restSide)
+            let insets = rest.read(out.safeAreaInsets)
             GeometryReader { g in
                 let side = (leading: insets.leading, trailing: insets.trailing)
                 // Home first made under a Back swipe is offered no size for a while (run 93: built 10 s into the drag): it takes
@@ -1675,7 +1673,6 @@ struct W8Hub: View {
     var width: (Int) -> CGFloat = { _ in 480 }
     // The section it opens on (Discover's "friends" from its tile, or the page he was on before unfolding), at the hub's margin.
     var start: Int? = nil
-    @Environment(\.restSide) private var restSide
     @State private var rest = RestInsets()
     // The strip's foot read again once the push has placed the bar's buttons (read in the first body it was often unread).
     @State private var stripFoot: CGFloat?
@@ -1713,7 +1710,7 @@ struct W8Hub: View {
     }
     var body: some View {
         GeometryReader { out in
-            let insets = rest.read(out.safeAreaInsets, held: restSide)
+            let insets = rest.read(out.safeAreaInsets)
             GeometryReader { g in
                 let H = max(g.size.height, 1)
                 let u = min(1.15, max(0.8, H / 768))

@@ -1068,7 +1068,6 @@ struct AppBar<Buttons: View>: View {
     // WP7's minimised bar (ApplicationBar Mode="Minimized"): a 30 px strip with only "•••" until raised, then the whole bar
     // with its buttons' names (Richard's answer, 12-02: home gets the mini bar, with refresh).
     var mini = false
-    @Environment(\.restSide) private var restSide
     @State private var rest = RestInsets()
     @ViewBuilder let buttons: () -> Buttons
     static var band: CGFloat { 64 }
@@ -1076,7 +1075,7 @@ struct AppBar<Buttons: View>: View {
     static var miniBand: CGFloat { 27 }
     var body: some View {
         GeometryReader { g in
-            let i = rest.read(g.safeAreaInsets, held: restSide)
+            let i = rest.read(g.safeAreaInsets)
             let l = i.leading, t = i.trailing
             // The buttons centred on the screen (half the side strip's width the other way), and WP7's "•••" at the bar's
             // own right edge, in the strip's foot when there is one (the strip's status sits at its top): kept inside the
