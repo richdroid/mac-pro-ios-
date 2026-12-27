@@ -190,3 +190,15 @@ enum QueueOpen {
     static let wordsOut = 0.1
     static func wordsFirst(atTop: Bool) -> Bool { !atTop }
 }
+
+// A queue row swiped to the left. The row is under the finger: as far as the finger has gone, measured on the screen.
+// Not in the row's own space: that moves with the row. Let go far enough or fast enough it is removed, once; part
+// way it rests open on Remove; else shut. The lift that ends a swipe is not a tap on the row.
+enum SwipeRule {
+    enum End: Equatable { case remove, open, shut }
+    static let far = -190.0, fast = -300.0, part = -44.0, stop = -300.0
+    static func sideways(dx: Double, dy: Double) -> Bool { abs(dx) > abs(dy) * 1.6 }
+    static func follow(base: Double, travel: Double) -> Double { min(0, max(base + travel, stop)) }
+    static func end(x: Double, predicted: Double) -> End { x < far || predicted < fast ? .remove : x < part ? .open : .shut }
+    static func tapCounts(since swipeEnded: Double) -> Bool { swipeEnded > 0.35 }
+}

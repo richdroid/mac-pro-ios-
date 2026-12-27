@@ -240,6 +240,7 @@ struct QueueRows: View {
                                 if dragging == nil { dragging = item.uid; target = i; dy = 0; auto = 0; QueueStore.shared.holding = true; Haptic.fire(.snap) }
                                 dy = d.dy; fingerY = d.y
                                 retarget(i)
+                                HandLog.note(String(format: "row carry finger=%.1f dy=%.1f auto=%.1f target=%d from=%d", d.y, d.dy, auto, target, i))
                             },
                             ended: {
                                 guard dragging == item.uid else { return }
@@ -248,6 +249,8 @@ struct QueueRows: View {
                                 // The list takes its new order and the rows their rest in one move, so nothing jumps a row and back.
                                 withAnimation(QueueMotion.list) { release(); if t != f { move(f, t) } }
                             }))
+                    // The build's films: where the row in the hand is drawn, beside where the finger is (the lines above).
+                    .background { if HandLog.on, dragging == item.uid { RowPlace() } }
                     .offset(y: offset(i))
                     .zIndex(dragging == item.uid ? 1 : 0)
                     .animation(dragging == item.uid ? nil : QueueMotion.place, value: target)
@@ -277,6 +280,13 @@ struct QueueRows: View {
 
 struct HandleDrag: Equatable { let dy: CGFloat; let y: CGFloat }
 
+// The build's films only: the carried row's place on the screen as it is drawn, into the hand log.
+private struct RowPlace: View {
+    var body: some View {
+        Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: { y in HandLog.note(String(format: "row drawn at %.1f", y)) }
+    }
+}
+
 private struct QueueRow: View {
     struct Drag { let changed: (HandleDrag) -> Void; let ended: () -> Void }
     let item: QueueItem
@@ -292,8 +302,11 @@ private struct QueueRow: View {
     @State private var x: CGFloat = 0
     @GestureState private var handle: HandleDrag? = nil
     @State private var swiping = false
+    @State private var swipedAt = Date.distantPast
     @State private var base: CGFloat = 0
     static let reveal: CGFloat = 88
+    // "-swipeAsWas YES": the swipe read as it was, in the row's own space and its lift taken as a tap (the build's before film).
+    static let asWas = UserDefaults.standard.bool(forKey: "swipeAsWas")
     var body: some View {
         ZStack(alignment: .trailing) {
             Button(role: .destructive) { withAnimation(QueueMotion.row) { x = 0 }; remove() } label: {
@@ -302,7 +315,12 @@ private struct QueueRow: View {
             }
             .buttonStyle(.plain).padding(.trailing, 6).opacity(min(1, -x / 40)).allowsHitTesting(x < -20)
             HStack(spacing: 0) {
-                Button { if x < -1 { withAnimation(QueueMotion.row) { x = 0 } } else { Haptic.fire(.tap); jump() } } label: {
+                Button {
+                    // The lift that ends a swipe is not a tap: it shut the row the swipe had just opened, or played the song.
+                    guard Self.asWas || (!swiping && SwipeRule.tapCounts(since: Date().timeIntervalSince(swipedAt))) else { HandLog.note("row tap: the end of a swipe, nothing"); return }
+                    HandLog.note(String(format: "row tap x=%.0f", x))
+                    if x < -1 { withAnimation(QueueMotion.row) { x = 0 } } else { Haptic.fire(.tap); jump() }
+                } label: {
                     HStack(spacing: 12) {
                         Art(url: URL(string: item.art)) { $0.resizable().scaledToFill() } placeholder: {
                             ZStack { Color.white.opacity(0.08); Image(systemName: "music.note").font(.system(size: 16)).foregroundStyle(.secondary) }
@@ -317,18 +335,24 @@ private struct QueueRow: View {
                     .frame(height: height).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .simultaneousGesture(DragGesture(minimumDistance: 12)
+                // Measured on the screen, not in the row: the row moves under the finger by this very gesture and its own
+                // space moves with it, so a reading there can answer to the row itself (SwipeRule).
+                .simultaneousGesture(DragGesture(minimumDistance: 12, coordinateSpace: Self.asWas ? .local : .global)
                     .onChanged { v in
-                        if !swiping { guard abs(v.translation.width) > abs(v.translation.height) * 1.6 else { return }; swiping = true; base = x }
-                        x = min(0, max(base + v.translation.width, -300))
+                        if !swiping { guard SwipeRule.sideways(dx: v.translation.width, dy: v.translation.height) else { return }; swiping = true; base = x }
+                        x = SwipeRule.follow(base: base, travel: v.translation.width)
+                        HandLog.note(String(format: "row swipe finger=%.1f travel=%.1f x=%.1f", v.location.x, v.translation.width, x))
                     }
                     .onEnded { v in
                         guard swiping else { return }
-                        swiping = false
-                        let end = v.predictedEndTranslation.width
-                        if x < -190 || end < -300 { withAnimation(QueueMotion.row) { x = -400 }; remove() }
-                        else if x < -44 { withAnimation(QueueMotion.row) { x = -Self.reveal } }
-                        else { withAnimation(QueueMotion.row) { x = 0 } }
+                        swiping = false; swipedAt = Date()
+                        let end = SwipeRule.end(x: x, predicted: v.predictedEndTranslation.width)
+                        HandLog.note(String(format: "row swipe ended travel=%.1f predicted=%.1f x=%.1f: %@", v.translation.width, v.predictedEndTranslation.width, x, "\(end)"))
+                        switch end {
+                        case .remove: withAnimation(QueueMotion.row) { x = -400 }; remove()
+                        case .open: withAnimation(QueueMotion.row) { x = -Self.reveal }
+                        case .shut: withAnimation(QueueMotion.row) { x = 0 }
+                        }
                     })
                 // The handle, only while reordering: a touch on it takes the row at once, and the finger carries it.
                 if arranging {
