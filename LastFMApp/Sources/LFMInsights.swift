@@ -497,7 +497,7 @@ struct CarryCard: View {
                 SectionHead(text: "carried over")
                 VStack(alignment: .leading, spacing: S.inner) {
                     HStack(alignment: .top, spacing: S.figures) {
-                        Figure(value: "\(Int((mean * 100).rounded()))%", label: "of a year's top 50 stays the next", size: WP.pt(30))
+                        Figure(value: "\(Int((mean * 100).rounded()))%", label: "of a year’s top 50 stays the next", size: WP.pt(30))
                         Spacer(minLength: 0)
                     }
                     Chart {

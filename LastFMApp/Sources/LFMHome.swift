@@ -1510,7 +1510,7 @@ struct MenuWords: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("search").font(.zuneLower(size: size)).tracking(-1.2).foregroundStyle(.white)
                                 .lineLimit(1).fixedSize().padding(.leading, -3)
-                            Text("everything you've played").font(.zune(size: WP.pt(17))).foregroundStyle(Z.subtle).lineLimit(1)
+                            Text("everything you’ve played").font(.zune(size: WP.pt(17))).foregroundStyle(Z.subtle).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, minHeight: size * 1.3, alignment: .leading)
                         .contentShape(Rectangle())

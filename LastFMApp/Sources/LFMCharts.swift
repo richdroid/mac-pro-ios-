@@ -1079,7 +1079,7 @@ struct WorldChart: View {
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             SectionHead(text: Self.name(kind), restatesHub: true).padding(.bottom, w8 ? 0 : S.head)
-            if list.isEmpty { if loaded { Text("Last.fm's chart isn't answering.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle) } else { WPDots() } }
+            if list.isEmpty { if loaded { Text("Last.fm’s chart isn’t answering.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle) } else { WPDots() } }
             ForEach(list) { e in 
                 // His plays once (run 198: "you: 16,700" stood over "16,700 plays" on every row).
                 EntryRow(e: e, context: "world", trailing: e.plays > 0 ? "you: \(number(e.plays))" : strip > 0 ? " " : "–", under: reach[e.id].map { "\(compact($0)) listeners" }, counted: true)

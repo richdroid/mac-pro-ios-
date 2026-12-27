@@ -23,7 +23,7 @@ private struct WaitingNote: View {
             Text("not set up").font(.zuneLower(size: WP.pt(42.667))).foregroundStyle(.white)
             // Plain words for him, never the build's (run 172 review: "in this copy of the app"; run 173: "build", "key").
             // Only a build signed without Last.fm's secret shows it (CI's); his signed builds have it.
-            Text("Rotation can't send your plays to Last.fm yet, so nothing goes from this phone. Your history still comes in from Last.fm as always.")
+            Text("Rotation can’t send your plays to Last.fm yet, so nothing goes from this phone. Your history still comes in from Last.fm as always.")
                 .font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, S.margin)
@@ -197,7 +197,7 @@ private struct ConnectBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: S.inner) {
             Text("connect").font(.zuneLower(size: WP.pt(42.667))).foregroundStyle(.white)
-            Text("Scrobble what you play in Apple Music: live while the app is open, and caught up from your library's play counts when it opens again.")
+            Text("Scrobble what you play in Apple Music: live while the app is open, and caught up from your library’s play counts when it opens again.")
                 .font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             Button { account.connect() } label: {
                 Text(account.busy ? "connecting…" : account.state == .waiting ? "finish in safari, then come back" : "connect last.fm")

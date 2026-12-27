@@ -443,7 +443,7 @@ struct LibraryResults: View {
                 WPDots().padding(.horizontal, S.margin).padding(.top, S.head)
             } else if groups.isEmpty {
                 // Words only, as WP said it (F18: no SF glyph on the page).
-                Text("nothing you've played matches").font(.zune(.title3, .light)).foregroundStyle(Z.subtle)
+                Text("nothing you’ve played matches").font(.zune(.title3, .light)).foregroundStyle(Z.subtle)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, S.margin).padding(.top, S.head)
                     .transition(.found())
             }

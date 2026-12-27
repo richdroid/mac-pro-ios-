@@ -442,7 +442,7 @@ struct HistoryHub: View {
                     let today = Array(store.today.reversed())
                     if !today.isEmpty {
                         VStack(alignment: .leading, spacing: S.head) {
-                            SectionHead(text: "today's songs", trailing: "\(today.count)")
+                            SectionHead(text: "today’s songs", trailing: "\(today.count)")
                             LazyVStack(spacing: 0) { ForEach(today.prefix(40)) { s in TrackRow(s: s) } }
                         }
                         .padding(.horizontal, S.margin)

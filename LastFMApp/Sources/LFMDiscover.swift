@@ -280,7 +280,7 @@ struct TrackRec: View {
                 HStack(spacing: S.gap) {
                     ArtView(s.art, px: 156, corner: 0).frame(width: ListItem.art(w8)).zoomSource("try|\(s.id)")
                     VStack(alignment: .leading, spacing: S.pair / 2) {
-                        Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).fliesName(s.title, size: w8 ? 22 : ListItem.titleSize)
+                        Text(s.title).font(ListItem.title(w8)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true).fliesName(s.title, size: w8 ? 22 : ListItem.titleSize)
                         Text(s.artist).font(ListItem.line(w8)).foregroundStyle(Z.subtle).lineLimit(1)
                     }
                     Spacer(minLength: 0)

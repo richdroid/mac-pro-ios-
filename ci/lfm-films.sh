@@ -79,6 +79,10 @@ films_upright() {
   STEPS="aim=heart,0.55,0.35:6 shot:1 shot:1 shot:3" film love-fails-portrait 3 16 -tab 0 -pose track -mockLoveFail YES
   # The page's title tapped after a scroll: back to the top (#48).
   STEPS="fling:7 fling:1 shot:2 tap=0.3,0.085:2 shot:2" film top-tap-portrait 3 18 -tab 1
+  # A pushed hub scrolled down, Back, the same page again: it must stand at its top. Then a section scrolled down and its title,
+  # the small capitals above it and the current pivot's name tapped in turn: each glides it to the top (12-27, no film judged yet).
+  STEPS="aim=row1,0.4,0.75:7 shot:2 slow:2 slow:1 shot:2 tap=0.06,0.04:2 shot:2 aim=row1,0.4,0.75:3 shot:2 shot:3" film hub-reopen-portrait 3 30 -tab 1 -kind 0
+  STEPS="fling:7 fling:1 shot:2 tap=0.42,0.122:2 shot:3 fling:1 fling:1 shot:2 tap=0.3,0.085:2 shot:3" film title-to-top-portrait 3 28 -tab 1
   # A tag added and taken off (#69).
   STEPS="shot:7 aim=tag1,0.2,0.4:1 shot:2 aim=tag1,0.2,0.4:1 shot:2" film tag-portrait 3 16 -tab 0 -pose tags
   # Typing with the phone open upright (run 185, findings 8c and 12; no film in any posture had shown a word typed). The
@@ -255,6 +259,10 @@ films_folded() {
   STEPS="aim=heart,0.5,0.4:6 aim=heart,0.5,0.4:1 aim=heart,0.5,0.4:1 shot:1 shot:3" film love 1 18 -tab 0 -pose track
   STEPS="aim=heart,0.5,0.4:6 shot:1 shot:1 shot:3" film love-fails 1 16 -tab 0 -pose track -mockLoveFail YES
   STEPS="fling:7 fling:1 shot:2 tap=0.3,0.085:2 shot:2" film top-tap 1 18 -tab 1
+  # A pushed hub scrolled down, Back, the same page again: it must stand at its top. Then a section scrolled down and its title,
+  # the small capitals above it and the current pivot's name tapped in turn: each glides it to the top (12-27, no film judged yet).
+  STEPS="aim=row1,0.4,0.75:7 shot:2 slow:2 slow:1 shot:2 tap=0.895,0.29:2 shot:2 aim=row1,0.4,0.75:3 shot:2 shot:3" film hub-reopen 1 30 -tab 1 -kind 0
+  STEPS="fling:7 fling:1 shot:2 tap=0.55,0.11:2 shot:3 fling:1 fling:1 shot:2 tap=0.3,0.085:2 shot:3" film title-to-top 1 28 -tab 1
   STEPS="sideslow:6 shot:2 side:2 shot:2 side:2 shot:2 side:2 shot:2 sideback:2 shot:1 sideback:2 sideback:2 shot:2" film pan-start 1 28 -tab 0
   Y=0.6 EXPECT="1 1 1 1 -1 -1" STEPS="side:6 side:2 side:2 shot:1 side:2 shot:2 sideback:2 shot:2 sideback:2 shot:2" film home-wrap 1 24 -hub home
   X=0.4 Y=0.6 STEPS="side:6 shot:1 fling:2 shot:1 sideback:2 shot:2 tap=0.88,0.55:2 shot:2" film home-peek 1 22 -hub home
@@ -398,6 +406,10 @@ films_open() {
   STEPS="shot:5 aimhold=tile-today,0.8,0.35:1 shot:2 aim=bar-colour,0.86,0.92:1 shot:1 shot:1 aim=pair-teal,0.83,0.16:1 shot:2 aim=colour-done,0.96,0.07:1 shot:1 shot:2" film start-colour-open 3 26 -hub home -startReset YES
   STEPS="shot:6 shot:8" film now-open-drift 3 18 -hub nowPlaying
   X=0.72 STEPS="fling:7 fling:1 shot:2 tap=0.15,0.13:2 shot:2" film top-tap-open 3 18 -tab 1
+  # A pushed hub scrolled down, Back, the same page again: it must stand at its top. Then a section scrolled down and its title,
+  # the small capitals above it and the current pivot's name tapped in turn: each glides it to the top (12-27, no film judged yet).
+  X=0.72 STEPS="aim=row1,0.72,0.62:7 shot:2 slow:2 slow:1 shot:2 tap=0.948,0.22:2 shot:2 aim=row1,0.72,0.62:3 shot:2 shot:3" film hub-reopen-open 3 30 -tab 1 -kind 0
+  X=0.72 STEPS="fling:7 fling:1 shot:2 tap=0.15,0.13:2 shot:3 fling:1 fling:1 shot:2 tap=0.15,0.08:2 shot:3" film title-to-top-open 3 28 -tab 1
   # Typed, open flat (run 185, 8c): the library's own box, results in the list beside it, the first opened, Back.
   films_typing_ready
   STEPS="aim=lib-field,0.15,0.3:7 shot:4 shot:5 aim=find1,0.7,0.35:1 shot:3 tap=0.948,0.22:2 shot:1 shot:3" film_typed type-search-open 3 34 -tab 2 -typeDemo glass
