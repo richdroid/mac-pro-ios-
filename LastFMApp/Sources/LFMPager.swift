@@ -422,6 +422,7 @@ struct Pager: View {
                     .accessibilityHidden(true)
                 if let caps {
                     AppTitle(text: caps)
+                        .contentShape(Rectangle()).onTapGesture { toTop &+= 1 }
                         .frame(height: capsHeight, alignment: .center)
                         .padding(.leading, side.leading + tb.lead)
                         .offset(y: tb.y)
@@ -433,6 +434,7 @@ struct Pager: View {
                         .foregroundStyle(.white)
                         .lineLimit(1).fixedSize()
                         .padding(.leading, side.leading + S.margin - 3)
+                        .contentShape(Rectangle()).onTapGesture { toTop &+= 1 }
                         .offset(y: heroTop)
                         .turnstile(0)
                         .accessibilityAddTraits(.isHeader)
@@ -569,6 +571,8 @@ struct Pager: View {
             .environment(\.stripInset, under)
             .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
             .onChange(of: top &+ toTop) { _, _ in if page == p.id { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } } }
+            // The page's own title in a section (a HubTitle) takes this section to its top, as Page's does.
+            .environment(\.pageToTop, { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } })
             .task {
                 guard let a = Pose.anchor, page == p.id else { return }
                 // The ask box is the last thing on a page built as it is reached: down to the foot first, a stretch at a time, so

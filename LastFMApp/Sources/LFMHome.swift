@@ -1765,6 +1765,8 @@ struct W8Hub: View {
                                             .frame(width: w, alignment: .topLeading)
                                             .overlay(alignment: .top) { Color.clear.frame(height: 1).id("w8.top") }
                                             .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("w8.foot") }
+                                            // A title in the section (a HubTitle) takes the section to its top, as the hub's own does.
+                                            .environment(\.pageToTop, { withAnimation(W8.decelerate(W8.enterContentMove)) { proxy.scrollTo("w8.top", anchor: .top) } })
                                     }
                                     .onChange(of: toTop) { _, _ in withAnimation(W8.decelerate(W8.enterContentMove)) { proxy.scrollTo("w8.top", anchor: .top) } }
                                     // A build's pose scrolled to inside its section, as Page does (run 165 review, #61:
