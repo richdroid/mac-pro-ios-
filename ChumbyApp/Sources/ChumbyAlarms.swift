@@ -1689,7 +1689,7 @@ struct AlarmsTab: View {
 struct AlarmRingSettings: View {
     @EnvironmentObject var model: ChumbyModel
     static let fades = [(-1, "Chumby default"), (0, "Off"), (5, "5 seconds"), (15, "15 seconds"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes")]
-    var fades: [(Int, String)] { Self.fades.contains { $0.0 == model.state.fade } ? Self.fades : Self.fades + [(model.state.fade, "\(model.state.fade) seconds")] }
+    var fades: [(Int, String)] { Self.fades.contains { $0.0 == model.state.fade } ? Self.fades : Self.fades + [(model.state.fade, model.state.fade == 1 ? "1 second" : "\(model.state.fade) seconds")] }
     var body: some View {
         // Only once the Chumby has said how loud: a slider at a guessed value would save the guess.
         if model.state.volume >= 0 {
