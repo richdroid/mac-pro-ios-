@@ -607,7 +607,6 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
     @AppStorage("accent") private var accent = "blue"
     @AppStorage("celsius") private var celsius = false
-    @State private var resets: [Int: Int] = [:]
     @ObservedObject private var ota = OTAInstaller.shared
     // His apps, set only when they change: the root never redraws for a reading (StatusStore).
     @ObservedObject private var seeds: SeedStore
@@ -616,7 +615,7 @@ struct RootView: View {
     }
     private var updateCount: Int { seeds.seed.map { UpdatesSection.updates($0).count } ?? 0 }
     // A new colour redraws the other tabs; Settings, where it was picked, stays put so the swatch can animate.
-    func key(_ t: Int) -> String { "\(accent)-\(resets[t, default: 0])" }
+    func key(_ t: Int) -> String { "\(accent)" }
     private var badge: (Int) -> Int { { $0 == 1 ? updateCount : 0 } }
     // The tabs, in order, for the system's TabView: five, so iOS shows every one in every posture and never "More"
     // (Richard, 2026-11-19: "never more tabs thing"; 2026-11-28: back to iOS's own tab bar and side strip). The macOS tab
@@ -650,7 +649,7 @@ struct RootView: View {
             // Back to the tab's own start. With a page open on it, the page goes back the way Back takes it, the
             // system's animated pop (the pushed page holding its layout as it slides, NavTransit). The tab was rebuilt
             // here too, which swapped the page for the tab's top with no motion at all (Richard, 2026-11-10: "press the
-            // button again it jankily goes back no animation"). Only a tab already at its start is rebuilt at the top.
+            // button again it jankily goes back no animation"). A tab at its start is not rebuilt: its lists glide up, or stay.
             let n = model.nav
             let open = n.settingsShown(on: t) || (t == 0 && (n.history != nil || n.processes != nil || n.statusPage != nil)) || (t == 1 && n.appHistory != nil) || (t == 2 && n.sessionScreen != nil) || (t == 5 && n.macPage != nil)
             if open {
@@ -661,8 +660,11 @@ struct RootView: View {
                 if t == 1 { n.appHistory = nil }
                 if t == 2 { n.sessionScreen = nil }
                 if t == 5 { n.macPage = nil }
+            } else if TabTop.pop(t) {
+                // A page pushed from a page (a folder in a folder, a list from a history) goes back one step, animated.
             } else {
-                resets[t, default: 0] += 1
+                // Scrolled down: the lists glide to their top. At the top nothing moves, and the tab is never rebuilt.
+                _ = TabTop.scroll(t)
             }
         }
     }
@@ -713,6 +715,27 @@ struct RootView: View {
                 // A tab opens on the Mac as it is now, not as it was at the last 10-second reading: one ask, standing down
                 // for the loop's if that one is already out (12-09 gate: two landings 10 ms apart).
                 Task { await model.refreshUnlessOut() }
+            }
+        }
+        // For the build's films (never on the phone). retap: the tab in front scrolled down, then tapped again. tabhop: each
+        // tab visited scrolled down, then another, with every tab's offset in the swipe log as it is arrived at, to show
+        // whether a tab ever comes up at another page's place.
+        .task {
+            guard model.pose == "retap" || model.pose == "tabhop" else { return }
+            if model.pose == "retap" {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                TabTop.scrollDown(model.tab)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                tabBinding.wrappedValue = model.tab
+            } else {
+                for t in [1, 0, 5, 0, 6, 0] {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    TabTop.scrollDown(model.tab)
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    model.tab = t
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    if SwipeLog.on { SwipeLog.note("tabhop at \(t): " + Self.railItems.map { "tab\($0.value) y \(Int(PlaceKeeper.page("tab\($0.value)").y))" }.joined(separator: ", ")) }
+                }
             }
         }
         // The Mac's Console follows the page he's on (MacFollow).
@@ -1069,6 +1092,7 @@ struct Screen<Content: View>: View {
             .modifier(TabBarFade())
             .modifier(StatusBarFade())
             .background(groupedBackground.ignoresSafeArea())
+            .background { TabTop.Marker(tab: tab) }
             // Laid over both panes at once, so open there's one edge, not one per pane.
             .topEdge()
             .navigationTitle(title)
