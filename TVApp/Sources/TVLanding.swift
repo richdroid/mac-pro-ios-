@@ -202,3 +202,13 @@ enum SwipeRule {
     static func end(x: Double, predicted: Double) -> End { x < far || predicted < fast ? .remove : x < part ? .open : .shut }
     static func tapCounts(since swipeEnded: Double) -> Bool { swipeEnded > 0.35 }
 }
+
+// The keyboard over a page that gives it no room of its own: how much of the page's foot it covers, above what the
+// screen keeps clear there anyway. `top`: the keyboard's top edge on the screen, nil with none; `foot`: the screen's own
+// clear band at its foot.
+enum KeyboardRule {
+    static func room(top: Double?, height: Double, screen: Double, foot: Double) -> Double {
+        guard let top, height > 0, top < screen - 1 else { return 0 }
+        return max(0, screen - top - foot)
+    }
+}
