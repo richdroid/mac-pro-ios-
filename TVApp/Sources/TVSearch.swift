@@ -651,10 +651,11 @@ struct SearchPage: View {
                     // The page makes its room once the keyboard stands, not as it rises: a new layout taken in while iOS
                     // moves the keyboard slid the glass field to its new place on the keyboard's curve while the page was
                     // drawn back whole: the field stood 60 pt low, on the list's first heading (runs of 12-27,
-                    // search-typing folded). iOS's own word that the keyboard is up came while it was still rising, so it is
-                    // counted here: half a second, in ten turns the main thread was free for.
+                    // search-typing folded). iOS's own word that the keyboard is up came while it was still rising, and half a
+                    // second by the clock ran out while a launch's first keyboard still held the main thread, before it had
+                    // moved at all; so what counts is frames that came on time, 0.45 s of them in a row (SteadyFrames).
                     Task { @MainActor in
-                        for _ in 0..<10 { try? await Task.sleep(nanoseconds: 50_000_000) }
+                        await SteadyFrames.wait(0.45, most: 3)
                         guard keysOnWay, !keysComing else { return }
                         KeyboardMove.began(for: 1)
                         keysComing = true
@@ -1329,6 +1330,36 @@ extension SearchStore {
         return FlickTarget(item: item, source: .stremio, send: ("send", ["text": link]))
     }
 }
+
+#if os(iOS)
+// Waits until the screen has drawn without a hitch for a time: whatever iOS was moving for that long has arrived. A late
+// frame starts the count again; `most` seconds end it whatever happened.
+@MainActor private final class SteadyFrames: NSObject {
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0, since: CFTimeInterval = 0, began: CFTimeInterval = 0
+    private let need: Double, most: Double
+    private var done: CheckedContinuation<Void, Never>?
+    private init(_ need: Double, _ most: Double) { self.need = need; self.most = most }
+    static func wait(_ need: Double, most: Double) async {
+        let w = SteadyFrames(need, most)
+        await withCheckedContinuation { c in
+            w.done = c
+            let l = CADisplayLink(target: w, selector: #selector(tick(_:)))
+            w.link = l
+            l.add(to: .main, forMode: .common)
+        }
+    }
+    @objc private func tick(_ l: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        if began == 0 { began = now }
+        if last == 0 || now - last > 0.05 { since = now }
+        last = now
+        guard now - since >= need || now - began >= most else { return }
+        l.invalidate(); link = nil
+        done?.resume(); done = nil
+    }
+}
+#endif
 
 // The build's films only: where the field is laid out on the screen, as it changes, into the swipe log.
 private struct FieldPlace: ViewModifier {
