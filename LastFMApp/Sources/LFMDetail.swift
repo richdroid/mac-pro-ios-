@@ -58,6 +58,8 @@ struct PageLayout<Head: View, Rest: View>: View {
     var title: String = ""
     // The artist whose photo is the ground (fetched once, paced, off the main thread; drawn when ready).
     var photoOf: String? = nil
+    // The page's name in GroundKept: opened again, it stands on the ground it had.
+    var kept: String = ""
     @ViewBuilder let head: (_ wide: Bool) -> Head
     @ViewBuilder let rest: () -> Rest
     @Environment(\.paneLayout) private var pane
@@ -71,9 +73,10 @@ struct PageLayout<Head: View, Rest: View>: View {
     // The ground fixed as the page is made, not at its onAppear (run 165 review B, tapO-fine.jpg 17.40-17.45: open flat the
     // artist hub entered for two frames on a light grey ground with dark discs, then cut to its own dark one): until onAppear
     // the page drew `ref` as it then was under one scrim, and the kept ground under another a frame later.
-    init(ref: ArtRef?, title: String = "", photoOf: String? = nil, @ViewBuilder head: @escaping (_ wide: Bool) -> Head, @ViewBuilder rest: @escaping () -> Rest) {
-        self.ref = ref; self.title = title; self.photoOf = photoOf; self.head = head; self.rest = rest
-        _ground = State(initialValue: ref)
+    init(ref: ArtRef?, title: String = "", photoOf: String? = nil, kept: String = "", @ViewBuilder head: @escaping (_ wide: Bool) -> Head, @ViewBuilder rest: @escaping () -> Rest) {
+        self.ref = ref; self.title = title; self.photoOf = photoOf; self.kept = kept; self.head = head; self.rest = rest
+        // The one it showed the last time it was open, if it was (GroundKept, LFMTap.swift).
+        _ground = State(initialValue: GroundKept.shared[kept] ?? ref)
     }
     var body: some View {
         // The width read in the pass that lays the page out: it was measured after, so the first frame of a page (and
@@ -117,8 +120,8 @@ struct PageLayout<Head: View, Rest: View>: View {
         // The artist's photo, else the page's own cover as calm colour (PageGround, LFMCalm.swift): these pages were flat black
         // beside hubs that weren't (a cover under a scrim of 0.92 + 0.5).
         .background { PageGround(ref: ground ?? ref) }
-        .onAppear { if ground == nil { ground = ref } }
-        .onChange(of: ref?.key) { _, _ in if ground == nil { ground = ref } }
+        .onAppear { if ground == nil { ground = ref }; GroundKept.shared.note(kept, ground) }
+        .onChange(of: ref?.key) { _, _ in if ground == nil { ground = ref }; GroundKept.shared.note(kept, ground ?? ref) }
         .task(id: photoOf) { if let a = photoOf { await ArtistPhotos.shared.prepare(a) } }
     }
 }
@@ -539,7 +542,7 @@ struct ArtistPage: View {
         // (audit item 16; the artist page has no cover in front, so the cover is never behind itself).
         // ...and until the cover is known, the visit's ground: upright it went grey wash → black → purple as they landed
         // (run 107 gate, tap-artist-portrait 23.75-24.00 s).
-        PageLayout(ref: ArtistPhotos.shared.photo(name) ?? cover, title: name) { wide in
+        PageLayout(ref: ArtistPhotos.shared.photo(name) ?? cover, title: name, kept: GroundKept.artist(name)) { wide in
             // Richard, 11-27: "the artist page looks off". WP7/Zune's artist page: the name as the title (cut at the strip),
             // the photo as the ground, his own figures first (his plays, rank, first and last listened, time), then his
             // history with them, the songs, the albums, about, and who's related, as plain lists on the 12/24 grid.
@@ -758,7 +761,7 @@ struct AlbumPage: View {
         let storyIn = story != nil || late
         let allIn = storyIn && (infoIn || late)
         // No artist photo: the cover's own colours (PageGround), never the cover itself behind itself and never pitch black.
-        PageLayout(ref: ArtistPhotos.shared.photo(artist) ?? (image == nil ? nil : ref), title: album, photoOf: artist) { wide in
+        PageLayout(ref: ArtistPhotos.shared.photo(artist) ?? (image == nil ? nil : ref), title: album, photoOf: artist, kept: GroundKept.album(artist, album)) { wide in
             PageHead(title: album, ref: ref, wide: wide, story: story, noun: "albums", extra: [
                 // Their places held from the first frame ("–" until Last.fm answers), so the grid never grows under him
                 // (audit item 10: the page assembled in four steps).
@@ -905,7 +908,7 @@ struct TrackPage: View {
         let aboutIn = storyIn && (infoIn || late)
         let allIn = aboutIn && (similarIn || late)
         // As the album page: the artist's photo, else the cover's own colours.
-        PageLayout(ref: ArtistPhotos.shared.photo(s.artist) ?? s.art, title: s.title, photoOf: s.artist) { wide in
+        PageLayout(ref: ArtistPhotos.shared.photo(s.artist) ?? s.art, title: s.title, photoOf: s.artist, kept: GroundKept.track(s.artist, s.title)) { wide in
             PageHead(title: s.title, ref: s.art, wide: wide, story: story, noun: "songs", extra: worldFigures) { titles }
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: StandInRule.pinImage(s.image, standIn: s.standIn)))) { EmptyView() }
@@ -1106,7 +1109,7 @@ struct BioPage: View {
             // Flowed into W8's reading columns across the screen, panning on as a hub does (run 173 review, #4: one column
             // at the left and two thirds of the screen empty), the licence at the end of the last.
             W8Hub(title: artist, sections: panels, width: { _ in 440 })
-            .background { PageGround(ref: ArtistPhotos.shared.photo(artist) ?? cover) }
+            .background { PageGround(ref: GroundKept.shared[GroundKept.artist(artist)] ?? ArtistPhotos.shared.photo(artist) ?? cover) }
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .task { await load() }
@@ -1244,7 +1247,7 @@ struct BioPage: View {
             // Open upright the small capitals on Back's row, as every capsRow page (run 164 review, #52).
             .padding(.top, TopBar.across() != nil ? 0 : S.head)
         }
-        .background { PageGround(ref: ArtistPhotos.shared.photo(artist) ?? cover) }
+        .background { PageGround(ref: GroundKept.shared[GroundKept.artist(artist)] ?? ArtistPhotos.shared.photo(artist) ?? cover) }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

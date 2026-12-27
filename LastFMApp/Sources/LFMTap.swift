@@ -10,7 +10,15 @@ import UIKit
 // PageLayout): the artist's photo, else the cover the row he pressed showed. Known at the tap, so it lies under the leaving
 // page before the new one exists (PushTurn.forward's `ground`).
 extension Route {
+    @MainActor private var groundKey: String {
+        switch self {
+        case .artist(let a): GroundKept.artist(a)
+        case .album(let a, let l): GroundKept.album(a, l)
+        case .track(let s): GroundKept.track(s.artist, s.title)
+        }
+    }
     @MainActor var ground: ArtRef? {
+        if let k = GroundKept.shared[groundKey] { return k }
         switch self {
         case .artist(let a):
             return ArtistPhotos.shared.photo(a) ?? ArtistPage.kept[a]?.cover ?? Seed.art[a]
@@ -22,6 +30,22 @@ extension Route {
             return ArtistPhotos.shared.photo(s.artist) ?? s.art
         }
     }
+}
+
+// The ground a page first showed, kept for as long as the app runs: an artist's page opened again came in another colour,
+// because the first visit had only the pressed row's cover and by the second the page had learned a better one (or the
+// photo had arrived). A page he knows looks the way he left it; the biography stands on its artist's ground.
+@MainActor final class GroundKept {
+    static let shared = GroundKept()
+    private var refs: [String: ArtRef] = [:]
+    subscript(_ key: String) -> ArtRef? { key.isEmpty ? nil : refs[key] }
+    func note(_ key: String, _ ref: ArtRef?) {
+        guard !key.isEmpty, refs[key] == nil, let ref else { return }
+        refs[key] = ref
+    }
+    static func artist(_ a: String) -> String { "artist|" + a.lowercased() }
+    static func album(_ a: String, _ l: String) -> String { "album|" + a.lowercased() + "|" + l.lowercased() }
+    static func track(_ a: String, _ t: String) -> String { "track|" + a.lowercased() + "|" + t.lowercased() }
 }
 
 // Begun as the finger comes DOWN on a row, not as it lifts: a press lasts 80-300 ms, and that is time the phone's history
