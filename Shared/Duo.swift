@@ -837,10 +837,12 @@ enum TabReset {
         return nil
     }
     static func tabPage(_ tab: Int) -> UIView? { controller(tab)?.view }
-    // Closes the page on top of the tab's stack, whatever pushed it (a page pushed from a page too); true if one was open.
+    // Whether a page is open on the tab, read from its stack itself.
+    static func isOpen(_ tab: Int) -> Bool { ((controller(tab) as? UINavigationController)?.viewControllers.count ?? 1) > 1 }
+    // Closes every page open on the tab, back to its own, with the system's animated pop (Apple's habit); true if one was open.
     static func pop(_ tab: Int) -> Bool {
         guard let nav = controller(tab) as? UINavigationController, nav.viewControllers.count > 1 else { return false }
-        nav.popViewController(animated: true)
+        nav.popToRootViewController(animated: true)
         return true
     }
     static func lists(in v: UIView, _ each: (UIScrollView) -> Void) {
@@ -860,6 +862,13 @@ enum TabReset {
         }
         return moved
     }
+    // Each list's own offset from its top, for the build's logs: read from the scroll views, never from what a page noted.
+    static func offsets(_ tab: Int) -> String {
+        guard let page = tabPage(tab) else { return "-" }
+        var ys: [String] = []
+        lists(in: page) { ys.append(String(Int($0.contentOffset.y + $0.adjustedContentInset.top))) }
+        return ys.isEmpty ? "-" : ys.joined(separator: "/")
+    }
     // The film's setup: each list a good way down.
     static func scrollDown(_ tab: Int) {
         guard let page = tabPage(tab) else { return }
@@ -872,7 +881,7 @@ enum TabReset {
 #else
 @MainActor enum TabTop {
     struct Marker: View { let tab: Int; var body: some View { Color.clear } }
-    static func pop(_ tab: Int) -> Bool { false }
+    static func isOpen(_ tab: Int) -> Bool { false }; static func pop(_ tab: Int) -> Bool { false }; static func offsets(_ tab: Int) -> String { "-" }
     static func scroll(_ tab: Int) -> Bool { false }; static func scrollDown(_ tab: Int) {}
 }
 #endif
@@ -887,8 +896,9 @@ enum TabReset {
     // a drag up from the tab in front threw the page to its top).
     static var cancelled = false
     private static var installed = false
-    // The touch that just ended (or is still down) went more than 20 pt, or was taken over.
-    static var wasDrag: Bool { (moved > 20 || cancelled) && Date().timeIntervalSince(endedAt) < 0.8 }
+    // The touch that just ended (or is still down) went more than 20 pt, or was taken over while it was moving. A finger
+    // that stayed put is a tap even if the tab bar took it over (a slow press): those were dropped, and the tap did nothing.
+    static var wasDrag: Bool { (moved > 20 || (cancelled && moved > 6)) && Date().timeIntervalSince(endedAt) < 0.8 }
     // For the build's checks only (-findBack YES): each tab chosen again, with how the touch went, to Caches/tab-log.txt.
     private static let logs = UserDefaults.standard.bool(forKey: "findBack")
     static func note(_ what: String) {

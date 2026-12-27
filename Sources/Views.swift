@@ -652,6 +652,8 @@ struct RootView: View {
             // button again it jankily goes back no animation"). A tab at its start is not rebuilt: its lists glide up, or stay.
             let n = model.nav
             let open = n.settingsShown(on: t) || (t == 0 && (n.history != nil || n.processes != nil || n.statusPage != nil)) || (t == 1 && n.appHistory != nil) || (t == 2 && n.sessionScreen != nil) || (t == 5 && n.macPage != nil)
+            // Only if one is on the stack: a page noted as open that had already gone took the tap, and nothing moved.
+            let onStack = TabTop.isOpen(t)
             if open {
                 if n.settingsOpen && n.settingsTab == t { n.settingsOpen = false }
                 // Status tapped again on the Settings asked for at launch: his own act, so it's asked for no more.
@@ -660,8 +662,9 @@ struct RootView: View {
                 if t == 1 { n.appHistory = nil }
                 if t == 2 { n.sessionScreen = nil }
                 if t == 5 { n.macPage = nil }
+                if !onStack { _ = TabTop.scroll(t) }
             } else if TabTop.pop(t) {
-                // A page pushed from a page (a folder in a folder, a list from a history) goes back one step, animated.
+                // Pages the model doesn't note (a folder in a folder, a list from a history) go back to the tab, animated.
             } else {
                 // Scrolled down: the lists glide to their top. At the top nothing moves, and the tab is never rebuilt.
                 _ = TabTop.scroll(t)
@@ -728,14 +731,23 @@ struct RootView: View {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 tabBinding.wrappedValue = model.tab
             } else {
-                for t in [1, 0, 5, 0, 6, 0] {
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
-                    TabTop.scrollDown(model.tab)
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    model.tab = t
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    if SwipeLog.on { SwipeLog.note("tabhop at \(t): " + Self.railItems.map { "tab\($0.value) y \(Int(PlaceKeeper.page("tab\($0.value)").y))" }.joined(separator: ", ")) }
+                func log(_ what: String) {
+                    guard SwipeLog.on else { return }
+                    SwipeLog.note("tabhop \(what): " + Self.railItems.map { "tab\($0.value) y \(TabTop.offsets($0.value))" }.joined(separator: ", "))
                 }
+                func rest(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+                for t in [1, 0, 5, 0, 6, 0] {
+                    await rest(3); TabTop.scrollDown(model.tab)
+                    await rest(1.5); log("leaving \(model.tab)"); model.tab = t
+                    await rest(1); log("at \(t)")
+                }
+                // A page opened on a tab, scrolled, closed; then another tab. Every tab keeps its own place throughout.
+                await rest(1); model.tab = 5
+                await rest(2); model.macPage = .health
+                await rest(3); TabTop.scrollDown(5)
+                await rest(1.5); log("page scrolled"); model.macPage = nil
+                await rest(1.5); log("page closed"); model.tab = 0
+                await rest(1); log("at 0 after the page")
             }
         }
         // The Mac's Console follows the page he's on (MacFollow).
