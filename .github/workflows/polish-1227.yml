@@ -59,7 +59,7 @@ jobs:
           }
           shot() { # name, launch args...
             local n=$1; shift
-            T 60 xcrun simctl launch "$DEVICE" $MAC "$@" || true; sleep 11
+            T 60 xcrun simctl launch "$DEVICE" $MAC "$@" || true; sleep 13
             T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/mac-$n-$P.png || true
             T 60 xcrun simctl terminate "$DEVICE" local.macpro.MacPro || true
           }
@@ -89,15 +89,13 @@ jobs:
               open) $D "$DEVICE" pose open || true; d=3 ;;
             esac
             sleep 5; say "$P"
-            [ $P = openup ] && fingers
-            film mac-retap 15 $MAC -tab 5 -pose retap -swipeLog YES
-            film mac-tabhop 58 $MAC -tab 0 -pose tabhop -swipeLog YES
-            film chumby-retap 15 $CHU -tab 2 -pose retap
-            for t in 0 1 2 5 6; do shot tab$t -tab $t; done
-            for t in 0 1 2 5; do shot down$t -tab $t -pose scrolled; done
-            for l in health control/startup control/restart control/actions control/files macos settings control/processes; do shot ${l##*/} -tab 5 -openLink macproapp://$l; done
-            shot history -tab 0 -openHistory cpu
+            for l in health control/startup control/restart control/actions control/files macos control/fans control/storage control/updates; do shot ${l##*/} -tab 5 -openLink macproapp://$l; done
+            shot settings -tab 0 -openLink macproapp://settings -openLinkDelay 0
+            shot settingslate -tab 5 -openLink macproapp://settings
+            shot processes -tab 0 -openProcesses cpu
             shot versions -tab 1 -pose versions
+            shot history -tab 0 -openHistory cpu
+            shot tab0 -tab 0
           done
           T 60 xcrun simctl shutdown "$DEVICE" || true
           ls dist

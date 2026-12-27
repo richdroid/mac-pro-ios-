@@ -815,6 +815,16 @@ struct PaneHeading: View {
     }
 }
 
+extension View {
+    // On the section a pushed page's name stands alone in. The list rounds its last row's corners off, 14 pt of room under
+    // the name keeps it clear of them (the feet of the P of Processes and the E of Everything were cut away), and the gap to
+    // the next block, `gap` in all, gives the 14 back, so nothing under the name moves.
+    func pageNameRow(gap: CGFloat = 35) -> some View {
+        listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 14, trailing: 0)).listRowSeparator(.hidden)
+            .listSectionSpacing(.custom(gap - 14))
+    }
+}
+
 // A row's own separator, under its name (`inset` from the row's leading edge), on the cell's top edge. The system's ran
 // the card's full width under one row or another wherever it fell on the screen (CI d9c229c and 43030e3: under Chumby
 // proxy on Connections, under Chumby on Health, in every posture). The row takes the list's usual 20 pt sides and its
@@ -3489,7 +3499,7 @@ struct SignInView: View {
     }
     func heading(shown: Bool) -> some View {
         Section { PaneHeading(title: "Connection", shown: shown) }
-            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
+            .pageNameRow()
     }
     var body: some View {
         NavigationStack {
