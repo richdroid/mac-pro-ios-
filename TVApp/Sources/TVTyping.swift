@@ -391,7 +391,7 @@ struct RemoteFieldHost: UIViewRepresentable {
 
 // The Remote's hosts leave the keyboard out of their safe area: SwiftUI then never lays anything out again for it, and
 // there is nothing to draw off its place mid-move. Every hosting controller from the Remote up to the window is told;
-// what was told is told back when the Remote goes, so Search keeps the system's room for its field. "-keyboardRoom NO"
+// what was told is told back when the Remote goes, so the other tabs keep the system's room for their fields (Search tells its own: KeyboardBlind). "-keyboardRoom NO"
 // leaves it as it was (the build's before film).
 @MainActor protocol HostingRegions: AnyObject { var safeAreaRegions: SafeAreaRegions { get set } }
 extension UIHostingController: HostingRegions {}

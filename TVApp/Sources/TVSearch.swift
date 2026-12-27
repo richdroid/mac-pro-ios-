@@ -610,6 +610,9 @@ struct SearchPage: View {
                 }
             }
         }
+        #if os(iOS)
+        .background { KeyboardBlind().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true) }
+        #endif
         .onChange(of: draft.text, initial: true) { _, t in Timing.measure("search typed") { store.typed(t, model: model) } }
         .onScrollPhaseChange { _, p in if p == .interacting { store.touched = true } }
         // Another tab: the field lets the keyboard go, so it never rises over the page he went to.
@@ -1324,6 +1327,29 @@ extension SearchStore {
 }
 
 #if os(iOS)
+// This page is never told of the keyboard: the controllers that hold it, up to the tab bar's, follow the screen's safe area
+// and not the keyboard's. The page ignored the keyboard already (TabPage), but was still laid out anew inside the keyboard's
+// own animation each time it came, and iOS drew the glass field on that curve: about 50 pt low, easing back, while the list
+// stood still (search-typing, run 6 of 12-27, folded and flat). Its lists keep clear of it by their own margin (KeysRoom).
+// A page pushed over it has a controller of its own and keeps the system's way. As the Remote does (KeyboardRoom), but only up
+// to the tab bar: what the tabs share is the Remote's to tell and to give back.
+private struct KeyboardBlind: UIViewRepresentable {
+    func makeUIView(context: Context) -> Finder { Finder() }
+    func updateUIView(_ v: Finder, context: Context) {}
+    final class Finder: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var r: UIResponder? = next, n = 0
+            while let at = r, !(at is UITabBarController), !(at is UIWindow) {
+                if let host = at as? HostingRegions, host.safeAreaRegions.contains(.keyboard) { host.safeAreaRegions = .container; n += 1 }
+                r = at.next
+            }
+            SwipeLog.note("search keyboard blind: \(n) controllers\(r is UITabBarController ? ", up to the tabs" : "")")
+        }
+    }
+}
+
 // Waits until the screen has drawn without a hitch for a time: whatever iOS was moving for that long has arrived. A late
 // frame, or the keyboard moving, starts the count again; `most` seconds end it whatever happened.
 @MainActor private final class SteadyFrames: NSObject {
