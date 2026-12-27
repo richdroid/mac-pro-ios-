@@ -1562,6 +1562,14 @@ do {
     check(TileStandRule.picture(nil) == nil && TileStandRule.picture("") == nil, "tile: no address is no picture (a profile with none has its sign and name)")
 }
 do {
+    // Scroll places: a pushed page's sections go with the page; two pages of one name keep their own.
+    check(ScrollRule.gone("push2|artist x|wp|390", now: 2, left: 3) && !ScrollRule.gone("push1|artist x|wp|390", now: 2, left: 3), "scroll: Back takes the places of the page it leaves, and no other")
+    check(!ScrollRule.gone("push10|a", now: 1, left: 2) && ScrollRule.gone("push10|a", now: 9, left: 11), "scroll: push1 is never push10")
+    let a = ScrollRule.section(push: "push1|artist 5", name: "artist", header: "songs"), b = ScrollRule.section(push: "push2|artist 5", name: "artist", header: "songs")
+    check(a != b && ScrollRule.gone(a, now: 1, left: 2) && !ScrollRule.gone(b, now: 1, left: 2), "scroll: a pushed pivot's section is forgotten with its page")
+    check(ScrollRule.section(push: nil, name: "charts", header: "artists") == "charts|artists", "scroll: a hub's section keeps its hub's name")
+}
+do {
     // (Run beside the main thread, which waits: a wait at the top level would make every Task above the main thread's own.)
     let over = DispatchSemaphore(value: 0)
     Task.detached { await hedgeCases(); over.signal() }

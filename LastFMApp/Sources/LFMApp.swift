@@ -324,7 +324,7 @@ struct RootView: View {
         .onChange(of: path) { old, p in
             armBack(); PinMenu.shared.close()
             // A page gone by Back takes its kept place with it: opened again, it starts at its top.
-            if p.count < old.count { ScrollKeep.forget { k in (p.count..<old.count).contains { k.hasPrefix("push\($0)|") } } }
+            if p.count < old.count { ScrollKeep.forget { ScrollRule.gone($0, now: p.count, left: old.count) } }
         }
         #if canImport(UIKit)
         // The screen in front, for the phone's motion telemetry (LFMMotion.swift).

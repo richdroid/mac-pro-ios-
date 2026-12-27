@@ -227,6 +227,8 @@ struct Pager: View {
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
     // WP7's application title over the names: the hub's name in small capitals (or a title given).
     @Environment(\.hubName) private var hubName
+    // The pushed page this pivot is on, if it is one: its sections keep their places under its name.
+    @Environment(\.pageKeep) private var pageKeep
     @State private var rest = RestInsets()
     @Environment(\.paneLayout) private var paned
     // Under a hero (his name, big, on Profile) no small capitals as well: one head, then the pivot (Richard 11-28: "profile
@@ -419,6 +421,7 @@ struct Pager: View {
                     .accessibilityHidden(true)
                 if let caps {
                     AppTitle(text: caps)
+                        .contentShape(Rectangle()).onTapGesture { toTop &+= 1 }
                         .frame(height: capsHeight, alignment: .center)
                         .padding(.leading, side.leading + tb.lead)
                         .offset(y: tb.y)
@@ -430,6 +433,7 @@ struct Pager: View {
                         .foregroundStyle(.white)
                         .lineLimit(1).fixedSize()
                         .padding(.leading, side.leading + S.margin - 3)
+                        .contentShape(Rectangle()).onTapGesture { toTop &+= 1 }
                         .offset(y: heroTop)
                         .turnstile(0)
                         .accessibilityAddTraits(.isHeader)
@@ -536,7 +540,7 @@ struct Pager: View {
         // "album"): most of the margin is kept clear now, so what passes is cut in open ground.
         let gap: CGFloat = W8.on ? 10 : 15
         return ScrollViewReader { proxy in
-            WPScroll(keep: "\(caps ?? hero ?? "pager")|\(p.header)") {
+            WPScroll(keep: ScrollRule.section(push: pageKeep, name: caps ?? hero ?? "pager", header: p.header)) {
                 Color.clear.frame(height: 0).id("top")
                 p.content
                     // WP's PivotItem stands 28 px under the names (WP.pivotTop, 22 pt): at 12 pt a list began almost against
@@ -566,6 +570,8 @@ struct Pager: View {
             .environment(\.stripInset, under)
             .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
             .onChange(of: top &+ toTop) { _, _ in if page == p.id { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } } }
+            // The page's own title in a section (a HubTitle) takes this section to its top, as Page's does.
+            .environment(\.pageToTop, { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } })
             .task {
                 guard let a = Pose.anchor, page == p.id else { return }
                 // The ask box is the last thing on a page built as it is reached: down to the foot first, a stretch at a time, so
