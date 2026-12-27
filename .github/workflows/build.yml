@@ -21,9 +21,7 @@ jobs:
         # The job can write to the repo and its release; no later step, or code it builds, gets the token from disk.
         with:
           persist-credentials: false
-      - name: Draw the Mac Pro launch glow
-        run: swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
-      - name: Draw the Chumby launch sea and wordmark
+      - name: Draw the Chumby launch sea and ghost
         run: swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
       - name: Generate Xcode project
         run: |

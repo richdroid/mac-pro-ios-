@@ -1286,7 +1286,7 @@ struct RemoteScreenView: View {
             writing: writing,
             onWrite: { scribbled($0) }
         )
-        .accessibilityLabel("The Mac's screen, used as a trackpad")
+        .accessibilityLabel("The Mac’s screen, used as a trackpad")
     }
     var trackpad: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)

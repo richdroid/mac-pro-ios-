@@ -614,7 +614,7 @@ struct MacFilesView: View {
     }
 
     var body: some View {
-        ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key]) { if panes { leftPane } } right: { filesPane }
+        ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key], headed: (!panes, !panes)) { if panes { leftPane } } right: { filesPane }
             // Quick Look over the page, as Files does: its own Done, and Share to save to the iPhone.
             .modifier(LookCover(look: $look, thumb: lookThumb, onMac: lookEntry.map { le in { openOnMac(le.1, in: le.0) } }))
             .taskInFront(id: key) {

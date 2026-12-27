@@ -16,6 +16,7 @@ struct ChumbyApp: App {
         ChumbyNotify.shared.install()
         #if canImport(UIKit)
         UIWindow.appearance().backgroundColor = GroundPaint.Painter.ground
+        SeaDrift.watch()
         #endif
         ChumbyBackupAlarm.migrateDelay()
         ChumbyBackupAlarm.migrateShow()
@@ -148,7 +149,34 @@ extension ChumbyApp {
         return image
     }
 }
-// Soft gradients drifting with the clock. Only where they are in their drift changes, worked out afresh each frame from
+// How far the sea and the ghost have drifted, in seconds: one count for every page. It starts at nought, where the launch
+// screen's picture was drawn, a second after the app is first in front, so the first frame falls exactly on that picture;
+// and it stands still while the app is away, so coming back to the app finds the background where it was left. (By the
+// clock it stood somewhere else at every launch and every return, and jumped there.) Each start is eased in over 2 s.
+@MainActor enum SeaDrift {
+    private static var passed = 0.0, since: Date?, watching = false
+    static func at(_ d: Date) -> Double {
+        guard let since else { return passed }
+        let x = max(0, d.timeIntervalSince(since))
+        return passed + (x < 2 ? x * x / 4 : x - 1)
+    }
+    static func watch() {
+        #if canImport(UIKit)
+        guard !watching else { return }
+        watching = true
+        // For the build's check of the launch screen against the first frame, which holds still.
+        if ChumbyModel.pose == "launchcheck" { return }
+        let c = NotificationCenter.default
+        _ = c.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if since == nil { since = Date().addingTimeInterval(passed == 0 ? 1 : 0) } }
+        }
+        _ = c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { let now = Date(); passed = at(now); since = nil }
+        }
+        #endif
+    }
+}
+// Soft gradients drifting slowly. Only where they are in their drift changes, worked out afresh each frame from
 // the size the sea has now, so nothing ever animates from where it was before the page had a size.
 struct SeaBackground: View {
     var active = true
@@ -159,7 +187,7 @@ struct SeaBackground: View {
         GeometryReader { g in
             let m = max(g.size.width, g.size.height)
             TimelineView(.animation(minimumInterval: 1.0 / 24, paused: still || !active)) { ctx in
-                let t = still ? 0 : ctx.date.timeIntervalSinceReferenceDate
+                let t = still ? 0 : SeaDrift.at(ctx.date)
                 let dark = scheme == .dark
                 ZStack {
                     c[0]
@@ -195,7 +223,7 @@ struct GhostOctopus: View {
             let size = CGSize(width: min(g.size.width, g.size.height) * 1.5, height: g.size.height)
             let art = SeaArt.ghost(scheme == .dark, size, displayScale)
             TimelineView(.animation(minimumInterval: 1.0 / 24, paused: still || !active)) { ctx in
-                let k = still ? 0.5 : 0.5 - 0.5 * cos(.pi * ctx.date.timeIntervalSinceReferenceDate / 14)
+                let k = still ? 0.5 : 0.5 + 0.5 * sin(.pi * SeaDrift.at(ctx.date) / 14)
                 art.resizable()
                     .frame(width: size.width, height: size.height)
                     .rotationEffect(.degrees(-3 + 6 * k))
@@ -666,7 +694,6 @@ struct RootView: View {
     @EnvironmentObject var model: ChumbyModel
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var size
-    @State private var resets: [Int: Int] = [:]
     static let tabs: [RailItem] = [
         RailItem(value: 0, title: "my chumby", asset: "OctoTab", fit: 34),
         RailItem(value: 1, title: "channels", symbol: "tv"),
@@ -702,7 +729,7 @@ struct RootView: View {
                 TabView(selection: TabReset.binding($model.tab) { retap($0) }) {
                     ForEach(Self.tabs) { it in
                         Tab(value: it.value) {
-                            NavigationStack { page(it.value).tabPage(it.value, model) }.id(resets[it.value, default: 0])
+                            NavigationStack { page(it.value).tabPage(it.value, model) }
                         } label: { it.label }
                     }
                 }
@@ -736,6 +763,21 @@ struct RootView: View {
             guard ChumbyModel.pose == "tabhop" else { return }
             for t in [2, 0, 3, 0] { try? await Task.sleep(nanoseconds: 3_000_000_000); model.tab = t }
         }
+        // For the build's check (never on the phone): the launch screen itself laid over the app for 5 s, the background held
+        // where it starts, then taken away. A picture of each shows whether the background is the same in both.
+        .task {
+            #if canImport(UIKit)
+            guard ChumbyModel.pose == "launchcheck" else { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+            let w = UIWindow(windowScene: scene)
+            w.windowLevel = .alert
+            w.rootViewController = UIStoryboard(name: "ChumbyLaunch", bundle: nil).instantiateInitialViewController()
+            w.isHidden = false
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            w.isHidden = true
+            #endif
+        }
         .task {
             guard ChumbyModel.pose == "retap" else { return }
             try? await Task.sleep(nanoseconds: 6_000_000_000)
@@ -747,12 +789,13 @@ struct RootView: View {
     // The tab he's on, tapped again (Richard, 2026-11-14: "have a natural go back to top when press tab button like how
     // other apple apps do it"). With a page pushed (Alarms' Calendar settings or a day) the tap pops it, sliding as the
     // system does (ruling 11-10: "navigation always animates"). Scrolled down, the page glides back to its top as Apple's
-    // apps do, keeping everything on it; it was rebuilt, which cut to the top with no motion. Only a tab already at its top
-    // and root is started over.
+    // apps do, keeping everything on it; it was rebuilt, which cut to the top with no motion. At its top and root nothing moves.
     func retap(_ t: Int) {
         if t == 2 && model.alarmsPage { model.alarmsPage = false; return }
-        if TabTop.scroll(t) { if t == 0 { model.homePoke = Date() }; return }
-        resets[t, default: 0] += 1
+        // Any other page pushed on the tab goes back the same way; else the lists glide up; at the top nothing moves and the
+        // tab is never rebuilt.
+        if TabTop.pop(t) { return }
+        _ = TabTop.scroll(t)
         // Home again: the octopus answers, as it does to a tap.
         if t == 0 { model.homePoke = Date() }
     }
@@ -781,55 +824,6 @@ struct GroundPaint: UIViewControllerRepresentable {
             for c in vc.children { walk(c) }
         }
     }
-}
-// The lists showing on the tab in front, found the way UIKit's own second tap finds them: the tab bar's selected page and
-// every vertical scroll view in it (both panes open flat). Horizontal strips (Woke up to) and text fields are left alone.
-@MainActor enum TabTop {
-    // Each tab's root page leaves a marker; its navigation stack is found from it, as the tab bar's selected page was.
-    nonisolated(unsafe) static let markers = NSMapTable<NSNumber, UIView>.strongToWeakObjects()
-    struct Marker: UIViewRepresentable {
-        let tab: Int
-        func makeUIView(context: Context) -> UIView { let v = UIView(); v.isUserInteractionEnabled = false; TabTop.markers.setObject(v, forKey: NSNumber(value: tab)); return v }
-        func updateUIView(_ v: UIView, context: Context) { TabTop.markers.setObject(v, forKey: NSNumber(value: tab)) }
-    }
-    static func tabPage(_ tab: Int) -> UIView? {
-        var r: UIResponder? = markers.object(forKey: NSNumber(value: tab))
-        while let n = r {
-            if let c = n as? UIViewController { return (c.navigationController ?? c).view }
-            r = n.next
-        }
-        return nil
-    }
-    static func lists(in v: UIView, _ each: (UIScrollView) -> Void) {
-        if let s = v as? UIScrollView, !(s is UITextView), s.isScrollEnabled, !s.isHidden, s.alpha > 0.01,
-           s.contentSize.height + s.adjustedContentInset.top + s.adjustedContentInset.bottom > s.bounds.height + 1 { each(s) }
-        for k in v.subviews { lists(in: k, each) }
-    }
-    // Glides each list that isn't at its top back there; true if any moved.
-    static func scroll(_ tab: Int) -> Bool {
-        guard let page = tabPage(tab) else { return false }
-        var moved = false
-        lists(in: page) { s in
-            let top = -s.adjustedContentInset.top
-            guard s.contentOffset.y > top + 1 else { return }
-            s.setContentOffset(CGPoint(x: s.contentOffset.x, y: top), animated: true)
-            moved = true
-        }
-        return moved
-    }
-    // The film's setup: each list a good way down.
-    static func scrollDown(_ tab: Int) {
-        guard let page = tabPage(tab) else { return }
-        lists(in: page) { s in
-            let bottom = s.contentSize.height + s.adjustedContentInset.bottom - s.bounds.height
-            s.setContentOffset(CGPoint(x: s.contentOffset.x, y: max(-s.adjustedContentInset.top, min(bottom, 600))), animated: true)
-        }
-    }
-}
-#else
-@MainActor enum TabTop {
-    struct Marker: View { let tab: Int; var body: some View { Color.clear } }
-    static func scroll(_ tab: Int) -> Bool { false }; static func scrollDown(_ tab: Int) {}
 }
 #endif
 // "Can’t reach the Mac · last seen 7:12" (or "Not answering") as a row under a page's title, never floating over the list; a tap says what to do.
@@ -1687,7 +1681,7 @@ struct WakingScreen: View {
             }
         }
         .allowsHitTesting(false)
-        .accessibilityLabel("Waiting for the Chumby's screen")
+        .accessibilityLabel("Waiting for the Chumby’s screen")
     }
 }
 
