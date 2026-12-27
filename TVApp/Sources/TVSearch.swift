@@ -574,7 +574,7 @@ struct SearchPage: View {
                             }
                             .padding(.bottom, 12)
                         }
-                        .contentMargins(.bottom, keys.height, for: .scrollContent)
+                        .modifier(KeysRoom(height: keys.height))
                         .scrollDismissesKeyboard(.interactively)
                         .backToTop(posed: false)
                     }
@@ -585,7 +585,7 @@ struct SearchPage: View {
                         }
                         .padding(.vertical, 12)
                     }
-                    .contentMargins(.bottom, keys.height, for: .scrollContent)
+                    .modifier(KeysRoom(height: keys.height))
                     .scrollDismissesKeyboard(.interactively)
                     .backToTop()
                 }
@@ -604,7 +604,7 @@ struct SearchPage: View {
                         }
                         .padding(.bottom, 12)
                     }
-                    .contentMargins(.bottom, keys.height, for: .scrollContent)
+                    .modifier(KeysRoom(height: keys.height))
                     .scrollDismissesKeyboard(.interactively)
                     .backToTop()
                 }
@@ -635,12 +635,11 @@ struct SearchPage: View {
                 // The bar follows the keyboard only once it has settled: a focus that flickers on and off as the page lays
                 // out never flickers the bar (the review of 43a292b: an empty capsule open upright).
                 .hidesTabBar(while: barAway, "search")
-                // And it goes once the keyboard stands, not with the tap and not as it rises. The first keyboard of a launch
-                // holds the main thread for up to a second before it comes, and a new layout taken in while iOS moves the
-                // keyboard slid the glass field to its new place on the keyboard's curve while the page was drawn back whole:
-                // the field stood 60 pt low, on the list's first heading (search-typing folded, four runs of 12-27; the clock,
-                // iOS's own "did show" and a "no keyboard came" timer each went off too early). So: the keyboard is up, and the
-                // screen has drawn on time for 0.45 s since it last moved. With no keyboard at all (a hardware one), 1.5 s on.
+                // And it goes once the keyboard stands, not with the tap and not as it rises: the first keyboard of a launch
+                // holds the main thread for up to a second before it comes, and everything that made room for it at the tap
+                // stood half done meanwhile (gate A on r33). iOS's own "did show" and a "no keyboard came" timer each went off
+                // too early (12-27). So: the keyboard is up, and the screen has drawn on time for 0.45 s since it last moved.
+                // With no keyboard at all (a hardware one), 1.5 s on.
                 #if os(iOS)
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5) }
                 #endif
@@ -1354,6 +1353,16 @@ extension SearchStore {
     }
 }
 #endif
+
+// A list keeps clear of the keyboard by a margin at its foot, and is never made taller by it. A scroll view asks for at least
+// its margins: with the keyboard's 270 pt of them the page was 346 pt high in the 248 it had folded, and hung out at both
+// ends: the field jumped 55 pt up as the keyboard came, on the keyboard's own curve (2 pt open upright; run 5 of 12-27).
+private struct KeysRoom: ViewModifier {
+    let height: CGFloat
+    func body(content: Content) -> some View {
+        content.contentMargins(.bottom, height, for: .scrollContent).frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+    }
+}
 
 // The build's films only: where the field is laid out on the screen, as it changes, into the swipe log.
 private struct FieldPlace: ViewModifier {
