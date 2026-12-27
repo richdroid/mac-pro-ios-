@@ -676,7 +676,7 @@ import CoreHaptics
         // What the TV was playing as this left: its landing is the TV's own word that something new plays (startSent).
         let was = model.status?.session.map(TVModel.mark) ?? ""
         let song = model.status?.music.map { $0.title + "|" + $0.artist } ?? ""
-        if video { model.beginStart(.init(title: item.title, art: item.art, line: nil, lands: target.lands ?? "", was: was), target: target) }
+        if video { model.beginStart(.init(title: item.title, art: item.art, line: nil, lands: target.lands ?? "", was: was), target: target, flick: receipt?["id"] as? String) }
         if video, doubted { model.startPhase("reaching") }
         let clock = FlickClock.current
         let order0 = order
@@ -755,7 +755,7 @@ import CoreHaptics
         }
         // The lip has the title from the release on, while the stream is looked for: never the TV's old state first.
         // Straight to "Starting…": "Finding the stream…" showed for a frame (gate on b9269a7).
-        model.beginStart(.init(title: item.title, art: item.art, line: nil), target: FlickTarget(item: item, source: .stremio))
+        model.beginStart(.init(title: item.title, art: item.art, line: nil), target: FlickTarget(item: item, source: .stremio), flick: receipt?["id"] as? String)
         let lineage = model.startingTarget?.lineage
         // A newer start (or one called off) owns the lip by the time an answer comes: this one says nothing over it.
         let ours = { model.startingTarget?.lineage == lineage && model.startOpen }

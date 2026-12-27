@@ -111,6 +111,7 @@ enum TVBridge {
     static weak var current: TVModel?
     static let unreachedWord = "Can’t reach the TV", lostWord = "That didn’t reach the TV", coveredWord = "Something else is on"
     var starting: Starting?, startingTarget: FlickTarget?, startingAvoid: Set<String> = [], shelfStart: Task<Void, Never>?, resend: ((Resend) -> Void)?
+    var startFlick: String?, calledOff = false
     var status: TVStatus?, staleStatus = false, reachable = true, endedLost = false, startOpen = false, away = false, mirrorLive = true
     var heardAs: (imdb: String, video: String?, mark: String)?, failure: (id: UUID, at: Date)?, tvReadAt = Date.distantPast
     var landedToken: String?, landWait: UUID?, landingDue: Date?, playedLineage: UUID?, readFirstFor: UUID?, startEndedAt = Date.distantPast, rejoinedAt = Date.distantPast, landedAt = Date.distantPast

@@ -178,6 +178,7 @@ enum CallOff {
     enum Card: Equatable { case stays, comesBack }
     static func card(resting: Bool, gone: Bool) -> Card { !resting && gone ? .comesBack : .stays }
     static let word = "Stopping…"
-    // `phase`: the start's step as the Mac names it. From the player on the TV has it.
-    static func mayHaveStarted(phase: String?) -> Bool { phase == "player" || phase == "playing" || phase == "passed" }
+    // `phase`: the start's step as the Mac names it. From the link's leaving on, Stremio has it and the film may come up
+    // (the bridge's own linkIsOut, and what follows it).
+    static func mayHaveStarted(phase: String?) -> Bool { ["sent", "player", "retry", "again", "covered", "playing", "passed"].contains(phase ?? "") }
 }

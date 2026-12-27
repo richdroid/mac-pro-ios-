@@ -198,7 +198,7 @@ struct Lip: View {
                 if now.kind == .starting, v.translation.height > 36 {
                     Haptic.fire(.tick); HandLog.note("lip pulled: start called off")
                     // As holding the play key does it: the TV told to stop what it was bringing up, then the start dropped.
-                    model.post("stop-playing", ["pkg": "com.stremio.one"]); model.callOff()
+                    model.stopStart()
                 }
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { pull = 0 }
             })

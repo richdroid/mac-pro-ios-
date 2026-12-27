@@ -357,8 +357,9 @@ final class TVModel {
     @ObservationIgnored var resend: ((Resend) -> Void)?
     // Whether a start is open now, by the model's own word and not by what is drawn (which may wait for a landing).
     @ObservationIgnored var startOpen = false
-    func beginStart(_ s: Starting, target: FlickTarget) {
+    func beginStart(_ s: Starting, target: FlickTarget, flick: String?) {
         shelfStart?.cancel(); shelfStart = nil
+        startFlick = flick; calledOff = false
         startingTarget = target
         startOpen = true
         // A new title's start: the streams an earlier one set apart are no longer this one's (tokens are positional, s0, s1,
@@ -739,7 +740,18 @@ final class TVModel {
     }
     // Ended by him: the lip pulled down, Stop held. The Mac may still be starting it for a moment (the stop on its way, or
     // lost): it stays down, and no reading brings it back (gate B on r33, N9).
-    func callOff() { unheardEnd = nil; clearStart() }
+    func callOff() { unheardEnd = nil; calledOff = true; clearStart() }
+    // The same with the TV told: what the Mac is bringing up is stopped. Named by its flick, so that a stop that gets there
+    // late (its line failed and it went again) can't end the film he has thrown since (the bridge's stopIsFor; an older
+    // bridge does not read the name and stops as before).
+    func stopStart() {
+        var b = ["pkg": "com.stremio.one"]
+        if let startFlick { b["flick"] = startFlick }
+        post("stop-playing", b); callOff()
+    }
+    // The start now open: its flick's id, as its throw's receipt carries it; and whether he called it off himself.
+    @ObservationIgnored var startFlick: String?
+    @ObservationIgnored private(set) var calledOff = false
     // Over, with nothing to feel and nothing to say: what the TV shows says the rest.
     func endQuietly() { unheardEnd = nil; clearStart() }
     // Whether the TV is playing this now, asked of it now (a second at most): for an answer that may be old news.

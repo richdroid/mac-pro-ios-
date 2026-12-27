@@ -311,8 +311,8 @@ do {
 do {
     check(CallOff.card(resting: true, gone: false) == .stays && CallOff.card(resting: false, gone: false) == .stays, "called off with the card resting or still in the hand: it stays where it is")
     check(CallOff.card(resting: false, gone: true) == .comesBack && CallOff.card(resting: true, gone: true) == .stays, "only a card that is gone comes back")
-    check(![nil, "", "sent", "resolving", "opening"].contains { CallOff.mayHaveStarted(phase: $0) }, "before the player the TV has not started")
-    check(["player", "playing", "passed"].allSatisfy { CallOff.mayHaveStarted(phase: $0) }, "from the player on it may have, and the chip says so")
+    check(![nil, "", "got", "reaching", "waking", "awake", "opening"].contains { CallOff.mayHaveStarted(phase: $0) }, "before the link has gone nothing can come up")
+    check(["sent", "player", "retry", "again", "covered", "playing", "passed"].allSatisfy { CallOff.mayHaveStarted(phase: $0) }, "from the link on it may, and the chip says so")
     check(CallOff.word != "Flick up to play" && !CallOff.word.isEmpty, "then the chip does not say nothing has left")
 }
 print("\(passed) checks passed, \(failed) failed")

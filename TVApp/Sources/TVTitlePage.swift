@@ -360,7 +360,9 @@ struct TitlePage: View {
             // "Loading…" stood until the next reading redrew the page, 0.6 to 0.9 s on (the same films). If the TV had
             // already been told to play it, the stop is still on its way and the film may come up: "Stopping…" until it
             // is known, and "Playing on the TV" if the TV's reading then names it.
-            if CallOff.mayHaveStarted(phase: w.phase) { st.failWord = CallOff.word; st.failedAt = Date() }
+            // Ended by something else (the TV taken for another app, the power key), nothing is on its way to be stopped.
+            if model.calledOff, CallOff.mayHaveStarted(phase: w.phase) { st.failWord = CallOff.word; st.failedAt = Date() }
+            else { st.failedAt = .distantPast }
             st.letGo += 1
         }
         .onChange(of: st.chosen) { _, _ in readyTick() }
@@ -834,7 +836,7 @@ struct TitlePage: View {
                 try? await Task.sleep(nanoseconds: UInt64(off * 1_000_000_000))
                 guard m.starting != nil else { HandLog.note("call off (build): nothing starting"); return }
                 HandLog.note(String(format: "start called off (build, as the lip pulled down) at %.3f", Date().timeIntervalSince1970))
-                m.post("stop-playing", ["pkg": "com.stremio.one"]); m.callOff()
+                m.stopStart()
             }
         }
         // The flight is drawn by the window's own layer (HandOverlay): inside the navigation stack the card was cut off at

@@ -674,7 +674,7 @@ extension TVModel {
         let fromStart = ShelfSend.takeRestart(item), spot = ShelfSend.progress(item).flatMap { switching && $0 >= 0.97 ? nil : $0 }
         let target = FlickTarget(item: item, source: .stremio)
         let lineage = target.lineage
-        beginStart(.init(title: item.title, art: item.art, line: ShelfSend.episodeLine(item), switching: switching, token: first.token), target: target)
+        beginStart(.init(title: item.title, art: item.art, line: ShelfSend.episodeLine(item), switching: switching, token: first.token), target: target, flick: receipt?["id"] as? String)
         standIn(item.art)
         // This flick's own clock (FlickClock.begin came just before), never a later flick's.
         let clock = FlickClock.current

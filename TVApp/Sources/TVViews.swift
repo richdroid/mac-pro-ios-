@@ -3614,7 +3614,7 @@ struct Transport: View {
                 if !song {
                     Button("Stop", systemImage: "stop.fill") {
                         // Held while a flicked film is still starting, it calls the start off too.
-                        if model.starting != nil { model.post("stop-playing", ["pkg": "com.stremio.one"]); model.callOff() }
+                        if model.starting != nil { model.stopStart() }
                         model.key(stremio ? "back" : "stop")
                         Task { try? await Task.sleep(nanoseconds: 1_200_000_000); await model.load() }
                     }
