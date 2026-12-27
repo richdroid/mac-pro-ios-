@@ -77,15 +77,17 @@ jobs:
             shot calendar 2 live -pose calendar -mac $M/macshifts
             shot whenring 2 live -pose whenring -mac $M/macshifts
             shot shifts 2 live -pose shifts -mac $M/macshifts
-            shot shiftsfail 2 live -pose shifts -mac $M/macshiftsfail
             shot calsettings 2 live -pose calsettings
             shot calday 2 live -pose calday
+            shot channels 1 live
+            shot chsync 1 live -pose chsync
             shot sounds 3 live
             shot tinker 4 live
+            shot xedit 4 live -pose tinkereditdemo
           }
           films() {
             film shifts 2 live 18 -pose shifts -mac $M/macshifts
-            film alarmsdemo 2 live 34 -pose alarmsdemo
+            film streamsedit 3 live 16 -pose streamsedit
           }
           xcrun simctl launch "$DEVICE" local.macpro.Chumby -address $M/live -tab 0; sleep 15; xcrun simctl terminate "$DEVICE" local.macpro.Chumby
           for P in openup closed open; do

@@ -2258,10 +2258,14 @@ struct ChannelsTab: View {
     func widgetRow(_ w: EditorRow) -> some View {
         HStack(alignment: .center, spacing: 16) {
             // The app's one remove control while editing (LeadingRemove), sliding in with the name in the same spring.
-            LeadingRemove(editing: reordering, label: "Remove \(w.name) from \(pickedTitle)") { remove(w.id) }
-                .padding(.trailing, reordering ? -23 : -16)
-            // A long name wraps to a second line rather than losing its end ("NYT Top Headlin…" folded, 11-11).
-            Text(w.name).lineLimit(2).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+            // (12-27: no gap of its own while hidden; a row's words stood 12 to 16 pt in from the card's inset.)
+            HStack(spacing: 0) {
+                LeadingRemove(editing: reordering, label: "Remove \(w.name) from \(pickedTitle)") { remove(w.id) }
+                    .padding(.trailing, reordering ? -7 : 0)
+                // A long name wraps to a second line rather than losing its end ("NYT Top Headlin…" folded, 11-11).
+                Text(w.name).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            .layoutPriority(1)
             Spacer(minLength: 12)
             // While editing the row is its name alone, between the delete control and the grip, at the same height.
             if !reordering {
@@ -3085,9 +3089,9 @@ struct SoundsTab: View {
                 ForEach(model.state.streams, id: \.key) { s in
                     // Taken out as every list's rows are (11-18: "the right side minus sign for delete ... makes no sense"):
                     // Edit in the heading, the red disc at the row's start. It was the last ⊖ at a row's end.
-                    HStack(spacing: 12) {
+                    HStack(spacing: 0) {
                         LeadingRemove(editing: editingStreams, label: "Remove \(s.name.isEmpty ? "this stream" : s.name)") { pendingRemoval = s }
-                            .padding(.trailing, editingStreams ? -19 : -12)
+                            .padding(.trailing, editingStreams ? -7 : 0)
                         Label(s.name.isEmpty ? s.url : s.name, systemImage: "dot.radiowaves.left.and.right").lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -3263,12 +3267,12 @@ struct TinkerTab: View {
     @ViewBuilder func xWidget(_ scroll: ScrollViewProxy) -> some View {
         Section {
             ForEach(model.sys.tw, id: \.self) { h in
-                HStack(spacing: 12) {
+                HStack(spacing: 0) {
                     LeadingRemove(editing: editingX, label: "Stop showing @\(h)") {
                         saveAccounts(model.sys.tw.filter { $0 != h })
                         if model.sys.tw.count <= 1 { withAnimation(.snappy) { editingX = false } }
                     }
-                    .padding(.trailing, editingX ? -19 : -12)
+                    .padding(.trailing, editingX ? -7 : 0)
                     Text("@" + h).lineLimit(1)
                     Spacer(minLength: 8)
                 }
@@ -3460,19 +3464,13 @@ struct SettingRow: View {
 struct AddRow<Trailing: View>: View {
     let title: String
     var note: String?
+    var tiles = false
     @ViewBuilder var trailing: Trailing
     let action: () -> Void
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Label {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(.body.weight(.semibold))
-                        if let note { Text(note).font(.subheadline).foregroundStyle(.secondary) }
-                    }
-                } icon: { Image(systemName: "plus.circle.fill").font(.body.weight(.semibold)) }
-                    .foregroundStyle(ChumbyPalette.acc(scheme == .dark))
+                AddLabel(title: title, note: note, tiles: tiles)
                 Spacer(minLength: 8)
                 trailing
             }
@@ -3483,7 +3481,25 @@ struct AddRow<Trailing: View>: View {
     }
 }
 extension AddRow where Trailing == EmptyView {
-    init(_ title: String, note: String? = nil, action: @escaping () -> Void) { self.title = title; self.note = note; self.trailing = EmptyView(); self.action = action }
+    init(_ title: String, note: String? = nil, tiles: Bool = false, action: @escaping () -> Void) { self.title = title; self.note = note; self.tiles = tiles; self.trailing = EmptyView(); self.action = action }
+}
+// The plus and the words of a row that adds. Under rows that begin with a tile (an alarm's, a calendar day's) the plus takes the tile's
+// column and the words theirs (12-27: they stood a little to the left of every row above).
+struct AddLabel: View {
+    let title: String
+    var note: String?
+    var tiles = false
+    @Environment(\.colorScheme) private var scheme
+    var words: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.body.weight(.semibold)).foregroundStyle(ChumbyPalette.acc(scheme == .dark))
+            if let note { Text(note).font(.subheadline).foregroundStyle(.secondary) }
+        }
+    }
+    var plus: some View { Image(systemName: "plus.circle.fill").font(.body.weight(.semibold)).foregroundStyle(ChumbyPalette.acc(scheme == .dark)) }
+    var body: some View {
+        if tiles { HStack(spacing: 12) { plus.frame(width: 44); words } } else { Label { words } icon: { plus } }
+    }
 }
 // Taking a row out, in the row: a control he can see, never a swipe that slides the row off its card. Drawn at full
 // strength, a white mark on a coloured disc (red to remove, the accent to put a note away): grey on grey read as disabled
@@ -3666,14 +3682,16 @@ struct NightSettings: View {
                 HStack(spacing: 12) {
                     // Taking a time out (Richard, 2026-11-09: "i should be able to delete an entry for the night time
                     // thing"): Edit's disc at the row's start, as every list in the app (11-18).
+                    HStack(spacing: 0) {
                     LeadingRemove(editing: editingTimes, label: "Remove the \(words(e).lowercased()) time") {
                         remove(e.id)
                         if model.state.schedule.count <= 1 { withAnimation(.snappy) { editingTimes = false } }
                     }
-                    .padding(.trailing, editingTimes ? -19 : -12)
+                    .padding(.trailing, editingTimes ? -7 : 0)
                     Image(systemName: e.cmd == "night" ? (e.val == "off" ? "sun.max.fill" : "moon.fill") : e.cmd == "screen" ? "sun.min" : "tv")
                         .font(.body.weight(.semibold)).frame(width: 24)
                         .foregroundStyle(e.cmd == "night" && e.val == "off" ? ChumbyPalette.hex(0xe59a2e) : ChumbyPalette.hex(0xa4b7d6))
+                    }
                     // The time as a control he can see: the accent's words on the accent's own capsule, as "Turn on" and the
                     // Add rows, with the system's time picker under it to take the tap (Richard, 2026-11-09: "i should be
                     // able to delete an entry for the night time thing or edit it"; the compact picker's grey chip in ink

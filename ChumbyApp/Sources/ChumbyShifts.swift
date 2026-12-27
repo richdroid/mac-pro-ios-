@@ -171,7 +171,7 @@ struct ShiftImportRows: View {
     var place = Place.card
     var inSheet: Bool { place == .sheet }
     @ObservedObject private var store = ShiftImport.shared
-    @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var wake = CalendarWake.shared
     @State private var picking = false
     var sending: Bool { store.phase == .sending }
     var added: (say: String, shifts: [String])? { if case .added(let say, let list) = store.phase { return (say, list) }; return nil }
@@ -185,13 +185,7 @@ struct ShiftImportRows: View {
         Button { if !sending { picking = true } } label: {
             // As "Add alarm" above it: the plus in the icon column, the action's words in the accent.
             HStack(spacing: 8) {
-                Label {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Add work schedule").font(.body.weight(.semibold))
-                        Text(sending ? "Adding the shifts…" : "From the week’s spreadsheet").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                } icon: { Image(systemName: "plus.circle.fill").font(.body.weight(.semibold)) }
-                    .foregroundStyle(ChumbyPalette.acc(scheme == .dark))
+                AddLabel(title: "Add work schedule", note: sending ? "Adding the shifts…" : "From the week’s spreadsheet", tiles: !inSheet && wake.rules.enabled && wake.allowed)
                 Spacer(minLength: 8)
                 if sending { ProgressView() }
             }

@@ -326,8 +326,8 @@ struct AlarmRow<Notes: View>: View {
     var tile: AnyView?
     // One line, shrinking a touch before it would wrap: "6:00 PM · 2 h 40 min before" never breaks mid-phrase.
     var oneLine = false
-    // When a calendar day's event starts, always whole (12-27: it was the end of the title, where a long name cut it off): beside the
-    // detail where there's room, on a line of its own where there isn't.
+    // When a calendar day's event starts, always whole (12-27: it was the end of the title, where a long name cut it off): first on
+    // the line under the name, one line in every posture.
     var starts: String?
     // The switch held still while its change is with the Chumby (the nap's cancel).
     var locked = false
@@ -347,10 +347,8 @@ struct AlarmRow<Notes: View>: View {
                         .opacity(on ? 1 : 0.5)
                         Text(title).font(.body.weight(.semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true).opacity(on ? 1 : 0.6)
                         if let starts {
-                            ViewThatFits(in: .horizontal) {
-                                (Text(starts).fontWeight(.medium) + Text(" · " + detail).foregroundColor(.secondary)).lineLimit(1).fixedSize()
-                                VStack(alignment: .leading, spacing: 1) { Text(starts).fontWeight(.medium); Text(detail).foregroundStyle(.secondary) }.lineLimit(1)
-                            }
+                            (Text(starts).fontWeight(.medium) + Text(" · " + detail).foregroundColor(.secondary))
+                                .lineLimit(1).minimumScaleFactor(0.85)
                             .font(.subheadline).opacity(on ? 1 : 0.6)
                         } else {
                             Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(oneLine ? 1 : 2).minimumScaleFactor(oneLine ? 0.85 : 1).opacity(on ? 1 : 0.7)
@@ -365,6 +363,8 @@ struct AlarmRow<Notes: View>: View {
             Toggle("On", isOn: toggle).labelsHidden().disabled(locked)
                 .overlay(alignment: .top) { if let mark { LandBubble(mark: mark) } }
         }
+        // The divider starts under the row's words (12-27: a calendar day's started at its tile, whose weekday is the first text in it).
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + (tile == nil ? 0 : 56) }
     }
 }
 // A glyph and a line under an alarm, lined up with the text above it so the row's divider stays straight.
@@ -531,6 +531,8 @@ struct NapSection: View {
                 .accessibilityLabel("\(m) minute nap")
             }
         }
+        // From the card's inset, not under "10 min" inside its chip.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
     // The nap set, as an alarm: the Nap alarm's own sound and length, or the Chumby's own nap (cmd nap), which has none
     // and nothing to change. The time left is said in whole minutes and moves once a minute, so the row never flickers.
@@ -1521,7 +1523,7 @@ struct AlarmsTab: View {
             }
             // The end of the card: one row, tapped anywhere, as Channels' Add widgets. Nothing floats over the page, so
             // nothing can cover the Nap chips under it (Richard's Alarms shot, 2026-11-05).
-            AddRow("Add alarm", note: model.stateKnown && mine.isEmpty ? "None of your own yet" : nil) { edit(nil) }
+            AddRow("Add alarm", note: model.stateKnown && mine.isEmpty ? "None of your own yet" : nil, tiles: !mine.isEmpty) { edit(nil) }
             .accessibilityLabel("Add an alarm")
             .zoomSource("new", in: editNS)
         } header: { SectionHead(icon: "alarm", text: "My alarms", color: ChumbyPalette.acc(scheme == .dark)) } footer: {
@@ -1605,7 +1607,7 @@ struct AlarmsTab: View {
                              detail: item.exact ? "Set for this day · \(leadText(item.lead)) before" : "\(leadText(item.lead)) before",
                              on: !item.skipped && item.standsAside == nil,
                              tile: AnyView(AlarmTile(calendarDay: item.wake, on: !item.skipped && item.standsAside == nil)),
-                             oneLine: true, starts: "Starts \(item.start.formatted(date: .omitted, time: .shortened))",
+                             oneLine: true, starts: "At \(item.start.formatted(date: .omitted, time: .shortened))",
                              tap: { openDay(item.key) },
                              // A day his own earlier alarm has taken reads as off; switching it on brings the wake back.
                              toggle: Binding(get: { !item.skipped && item.standsAside == nil }, set: { on in model.tick(); wake.setRings(item, on, in: model.state) })) {
@@ -1704,7 +1706,7 @@ struct AlarmRingSettings: View {
                     ForEach(fades, id: \.0) { Text($0.1).tag($0.0) }
                 }
                 MarkNote(mark: "fade").noteRow(lead: 0)
-            } header: { SectionHead(icon: "alarm.waves.left.and.right", text: "When they ring") }
+            } header: { SectionHead(icon: "bell", text: "When they ring") }
         }
     }
 }
