@@ -227,6 +227,8 @@ struct Pager: View {
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
     // WP7's application title over the names: the hub's name in small capitals (or a title given).
     @Environment(\.hubName) private var hubName
+    // The pushed page this pivot is on, if it is one: its sections keep their places under its name.
+    @Environment(\.pageKeep) private var pageKeep
     @Environment(\.restSide) private var restSide
     @State private var rest = RestInsets()
     @Environment(\.paneLayout) private var paned
@@ -537,7 +539,7 @@ struct Pager: View {
         // "album"): most of the margin is kept clear now, so what passes is cut in open ground.
         let gap: CGFloat = W8.on ? 10 : 15
         return ScrollViewReader { proxy in
-            WPScroll(keep: "\(caps ?? hero ?? "pager")|\(p.header)") {
+            WPScroll(keep: ScrollRule.section(push: pageKeep, name: caps ?? hero ?? "pager", header: p.header)) {
                 Color.clear.frame(height: 0).id("top")
                 p.content
                     // WP's PivotItem stands 28 px under the names (WP.pivotTop, 22 pt): at 12 pt a list began almost against

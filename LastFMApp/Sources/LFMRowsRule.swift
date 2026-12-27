@@ -345,3 +345,18 @@ enum HeroRule {
         max(200, min(screen * 0.42, screen - 80 * u - (2 * (2 * tile + gap) + gap) - 40 * u, 2 * (tile + gap)))
     }
 }
+
+// Where a page's scrolled place is kept, and which places go when a page does (ScrollKeep, LFMZuneKit.swift).
+enum ScrollRule {
+    // A pushed page's own name for its places is "push<its place in the stack>|<what it shows>".
+    // A page that has gone by Back (the stack was `left` deep, is now `now`) takes every place under its names with it.
+    static func gone(_ key: String, now: Int, left: Int) -> Bool {
+        guard now < left else { return false }
+        return (now..<left).contains { key.hasPrefix("push\($0)|") }
+    }
+    // A section's place inside a pivot: under the pushed page's own name when it has one (so it goes with the page and is
+    // never another page's), else by the hub's name and the section's.
+    static func section(push: String?, name: String, header: String) -> String {
+        push.map { "\($0)|\(header)" } ?? "\(name)|\(header)"
+    }
+}
