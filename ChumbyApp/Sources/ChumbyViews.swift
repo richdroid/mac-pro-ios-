@@ -1351,7 +1351,7 @@ struct HomeTab: View {
         }
         .font(.custom("Trebuchet MS", size: 16).weight(.bold)).foregroundStyle(ChumbyPalette.sub(dark))
         .padding(.top, 14)
-        if let f = model.failed("screen") { FailNote(text: f).padding(.top, 8) }
+        if let f = model.failed("screen") { FailNote(text: f, dismiss: model.dismissal("screen")).padding(.top, 8) }
     }
     var bubbleLayer: some View {
         let ceiling = bubbleCeiling
@@ -1484,8 +1484,8 @@ struct HomeTab: View {
                 if !model.state.channelNames.isEmpty { channelRow }
             }
             .disabled(model.unreachable).opacity(model.unreachable ? 0.45 : 1)
-            if let f = model.failed("remote") { FailNote(text: f) }
-            if let f = model.failed("homeChannel") { FailNote(text: f) }
+            if let f = model.failed("remote") { FailNote(text: f, dismiss: model.dismissal("remote")) }
+            if let f = model.failed("homeChannel") { FailNote(text: f, dismiss: model.dismissal("homeChannel")) }
         }
     }
     // The channel the Chumby is showing, named as one (Channels calls it that too), and changed right here. The choice is
@@ -2153,6 +2153,7 @@ struct ChannelsTab: View {
     }
     func loadCatalog() async {
         guard !category.isEmpty else { return }
+        model.clearFail("catalog")
         busy = true; defer { busy = false }
         guard let t = try? await model.api?.text("a=cat&c=\(category)&p=\(page)") else { model.fail("catalog", "Couldn’t reach the catalog."); return }
         var seen = Set(catalog.map { $0.0 })
@@ -2236,7 +2237,7 @@ struct ChannelsTab: View {
             ForEach(catalogItems, id: \.id) { pickRow($0) }
             if busy { ProgressView().frame(maxWidth: .infinity) }
             if !category.isEmpty && more && !busy { Button("Load more") { page += 1; Task { await loadCatalog() } }.foregroundStyle(.tint) }
-            if let f = model.failed("catalog") { FailNote(text: f) }
+            if let f = model.failed("catalog") { FailNote(text: f, dismiss: model.dismissal("catalog")) }
         } header: { SectionHead(icon: "square.grid.3x3.square", text: "From the catalog") }
     }
     // A widget in the channel: its name, and its time on screen on the right. Taken out the iOS way (11-18): Edit puts the
@@ -2334,8 +2335,8 @@ struct ChannelsTab: View {
             // A save held under an alarm is said calmly, in the secondary ink, and stays until it has gone; a real failure
             // is the warning note.
             if heldForAlarm, let f = model.failed("chedit") { RowNote(icon: "clock", text: f, color: .secondary) }
-            else if let f = model.failed("chedit") { FailNote(text: f) }
-            if let f = model.failed("nowPlaying") { FailNote(text: f) }
+            else if let f = model.failed("chedit") { FailNote(text: f, dismiss: model.dismissal("chedit")) }
+            if let f = model.failed("nowPlaying") { FailNote(text: f, dismiss: model.dismissal("nowPlaying")) }
         } header: {
             // The channel is the header itself: its name, with the others in its menu (the tick on the one showing).
             HStack(alignment: .firstTextBaseline) {
@@ -3027,7 +3028,7 @@ struct SoundsTab: View {
                     Label("Accept AirPlay", systemImage: "airplayaudio")
                 }
                 .padding(.trailing, 2)
-                if let f = model.failed("airplay") { FailNote(text: f) }
+                if let f = model.failed("airplay") { FailNote(text: f, dismiss: model.dismissal("airplay")) }
                 // Any song in his Mac's Music library, played here by the Mac: only where the app knows the Mac, and
                 // while the Chumby accepts AirPlay, which is how the Mac reaches it.
                 if MacMusic.reachable && model.sys.airplayOn {
@@ -3105,11 +3106,12 @@ struct SoundsTab: View {
                         }
                 }
                 AddRow("Add a radio stream") { addStream = true }
-                if let f = model.failed("streams") { FailNote(text: f) }
+                if let f = model.failed("streams") { FailNote(text: f, dismiss: model.dismissal("streams")) }
                 // Pandora's stations come from the Chumby itself, once Pandora has been opened there.
                 Button {
                     Task {
                         let was = model.state.pandoraScan
+                        model.clearFail("pscan")
                         model.state.pandoraScan = "waiting"   // at the press (12-22), put back if it didn't get there
                         do { try await model.api?.post("pscan") }
                         catch { model.state.pandoraScan = was; model.fail("pscan", "Couldn’t start listening. \(AlarmWriter.explain(error))") }
@@ -3131,7 +3133,7 @@ struct SoundsTab: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(model.state.pandora.isEmpty ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                if let f = model.failed("pscan") { FailNote(text: f) }
+                if let f = model.failed("pscan") { FailNote(text: f, dismiss: model.dismissal("pscan")) }
                 // A new station without getting up: made in Pandora on the phone, its link pasted here. The Chumby looks
                 // the station up itself (Richard, 2026-11-10: "at least add new pandora stations from apps").
                 AddRow(title: "Add a Pandora station", trailing: {
@@ -3163,6 +3165,7 @@ struct SoundsTab: View {
             TextField("MP3 stream address", text: $streamURL).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
             TextField("Station name", text: $streamName)
             Button("Add") {
+                model.clearFail("streams")
                 guard streamURL.hasPrefix("http://") || streamURL.hasPrefix("https://") else { model.fail("streams", "That isn’t a web address. It should start with http://"); return }
                 model.state.streams.append(Stream(name: streamName.isEmpty ? streamURL : streamName, url: streamURL))
                 streamURL = ""; streamName = ""
@@ -3196,6 +3199,7 @@ struct TinkerTab: View {
     @State private var connecting = false
     func connect() {
         guard !connecting else { return }
+        model.clearFail("connect")
         let to = address.trimmingCharacters(in: .whitespacesAndNewlines)
         model.address = to
         guard let api = model.api else { model.fail("connect", "That isn’t an address the app can use."); return }
@@ -3215,6 +3219,7 @@ struct TinkerTab: View {
     // The X widget's accounts, saved the moment one is added or taken out: no Save row.
     func saveAccounts(_ list: [String]) {
         let before = model.sys.tw
+        model.clearFail("twset"); model.clearFail("xorder")
         model.tick()
         model.sys.tw = list
         model.hold(8)
@@ -3243,6 +3248,7 @@ struct TinkerTab: View {
         })
     }
     func addAccount() {
+        model.clearFail("twset")
         let typed = newAccount.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { newAccount = ""; return }
         // One the Chumby can't take was left out of the list without a word (12-24): said here, what he typed kept.
@@ -3281,13 +3287,13 @@ struct TinkerTab: View {
                 // For the build's typing films: the row's own width, which changes if its pane is laid out wider.
                 .background { if SwipeLog.on { InsideLog(name: "xaccount row", place: false) } }
                 .id("xaccount").revealsWhenTyping("xaccount", on: accountFocused, in: scroll)
-            if let f = model.failed("twset") { FailNote(text: f) }
+            if let f = model.failed("twset") { FailNote(text: f, dismiss: model.dismissal("twset")) }
             Picker("Tweet order", selection: order.ticking()) {
                 ForEach(Self.orders, id: \.id) { Text($0.name).tag($0.id) }
                 if model.sys.xorder == "oldest" { Text("Oldest first").tag("oldest") }
             }
             .pickerStyle(.menu)
-            if let f = model.failed("xorder") { FailNote(text: f) }
+            if let f = model.failed("xorder") { FailNote(text: f, dismiss: model.dismissal("xorder")) }
         } header: { EditHead(icon: "bubble.left.and.text.bubble.right.fill", text: "X widget", color: ChumbyPalette.sub(dark), small: true, editing: $editingX, shown: !model.sys.tw.isEmpty)
             // For the build's film: after the times, Edit, the first account taken out, Done.
             .task {
@@ -3323,7 +3329,7 @@ struct TinkerTab: View {
                     .confirmationDialog("Restart the widgets? The screen goes away for about two minutes.", isPresented: .init(get: { confirm == "restart" }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
                         Button("Restart", role: .destructive) { model.restart(false) }
                     }
-                    if let f = model.failed("restart") { FailNote(text: f) }
+                    if let f = model.failed("restart") { FailNote(text: f, dismiss: model.dismissal("restart")) }
                     Button { confirm = "reboot" } label: {
                         SettingRow(icon: "power", tile: ChumbyPalette.hex(0xd9483b), title: "Reboot the Chumby", detail: "Back in a few minutes")
                     }
@@ -3331,7 +3337,7 @@ struct TinkerTab: View {
                     .confirmationDialog("Reboot the Chumby? It takes a few minutes to come back.", isPresented: .init(get: { confirm == "reboot" }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
                         Button("Reboot", role: .destructive) { model.restart(true) }
                     }
-                    if let f = model.failed("reboot") { FailNote(text: f) }
+                    if let f = model.failed("reboot") { FailNote(text: f, dismiss: model.dismissal("reboot")) }
                     // The connection, folded away while it works: one line saying so, in the Chumby's own card (alone it was a
                     // one-row capsule). Open by itself when it doesn't. No address on the line: that's plumbing while it
                     // works; it's in the field inside (designer, 11-11).
@@ -3342,7 +3348,7 @@ struct TinkerTab: View {
                             .focused($addressFocused)
                             .id("chaddress").revealsWhenTyping("chaddress", on: addressFocused, in: scroll)
                         Button(connecting ? "Connecting…" : "Connect") { connect() }.disabled(connecting || address.isEmpty || address == model.address)
-                        if let f = model.failed("connect") { FailNote(text: f) }
+                        if let f = model.failed("connect") { FailNote(text: f, dismiss: model.dismissal("connect")) }
                     } label: {
                         // A tile like Restart's and Reboot's above it, so its words start in their column; the reach words and colours are the app's one set (amber "Can't reach the Mac", red only when the Chumby itself is down).
                         HStack(spacing: 14) {
@@ -3723,7 +3729,7 @@ struct NightSettings: View {
                 model.state.schedule.append(e); model.state.reindex(); Task { await model.saveSchedule() }
             }
             .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-            if let f = model.failed("schedule") { FailNote(text: f) }
+            if let f = model.failed("schedule") { FailNote(text: f, dismiss: model.dismissal("schedule")) }
         // Named for all it holds: the night style, and the times the Chumby switches night, day, screen and channel by
         // itself. Headed "Night", a 7:00 AM "Day starts" or a channel switch read as being in the wrong section.
         } header: { EditHead(icon: "moon.fill", text: "Day and night", color: ChumbyPalette.sub(scheme == .dark), editing: $editingTimes, shown: !model.state.schedule.isEmpty)

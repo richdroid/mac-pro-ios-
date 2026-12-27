@@ -647,6 +647,13 @@ actor ChumbyAPI {
         if case ChumbyError.message(let m) = error { return m == "No answer from the Chumby." }
         return false
     }
+    // Narrower: the request went out and the answer didn't come back (a timeout, a line dropped part-way). A phone that
+    // couldn't connect at all isn't this: nothing was sent, and that is said at once.
+    static func sentThenLost(_ error: Error) -> Bool {
+        if let u = error as? URLError { return u.code == .timedOut || u.code == .networkConnectionLost }
+        if case ChumbyError.message(let m) = error { return m == "No answer from the Chumby." }
+        return false
+    }
     // A whole list (streams, times, X accounts, a channel's widgets), sent once more when no answer came. Sending it twice
     // does no harm, and it puts right a list the Chumby kept half of when the line dropped on the way (12-24).
     @discardableResult
@@ -2070,3 +2077,9 @@ struct ChumbyRingAttributes: Codable, Hashable {
 #if os(iOS)
 extension ChumbyRingAttributes: ActivityAttributes {}
 #endif
+
+// Day and Night from the phone: what the pill shows once a press wasn't taken. What the Chumby was in before it, never
+// the opposite of what was asked (Dim or Dark pressed in night and refused said "Day", 12-25).
+enum NightPress {
+    static func afterFailure(wasNight: Bool) -> Int { wasNight ? 1 : 0 }
+}

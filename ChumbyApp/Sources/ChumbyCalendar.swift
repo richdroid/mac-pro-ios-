@@ -590,7 +590,7 @@ struct CalendarSettingsSections: View {
                     }
                     .padding(.trailing, 2)
                     .soloCard(on: model.failed("calover") == nil)
-                    if let f = model.failed("calover") { FailNote(text: f) }
+                    if let f = model.failed("calover") { FailNote(text: f, dismiss: model.dismissal("calover")) }
                 } header: { SectionHead(icon: "bell.slash.fill", text: "Skipping other alarms") }
             }
             if !calendars.isEmpty {

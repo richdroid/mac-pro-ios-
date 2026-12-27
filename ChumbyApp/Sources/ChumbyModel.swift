@@ -188,6 +188,7 @@ final class ChumbyModel: ObservableObject {
     // Whether a recent reading has come in since opening. Streams and the schedule replace a whole list, so they wait for one.
     @Published private(set) var stateConfirmed = false
     private func canSave(_ id: String) -> Bool {
+        clearFail(id)
         if stateConfirmed { return true }
         fail(id, "Still reaching the Chumby. Nothing was saved.")
         stateBytes = Data(); stateHold = .distantPast
@@ -316,10 +317,14 @@ final class ChumbyModel: ObservableObject {
         if usingFallback, let mac = Self.makeAPI(address) { usingFallback = false; api = mac }
         lastMacTry = .distantPast
         triedRoutes = []
-        troubleSince = recentlyLeft && offline ? .distantPast : nil
+        // 12-25: only a Chumby found frozen keeps its verdict across a reopen. "Can’t reach the Mac" does not: the way
+        // to the Mac is usually back by then, and the app opened on that message for the seconds it took to find out.
+        // It is said again only if it lasts from here.
+        troubleSince = nil
         downSince = recentlyLeft && dead ? .distantPast : nil
-        if !recentlyLeft { staleReadings = 0; set(\.offline, false); set(\.dead, false) }
-        set(\.struggling, recentlyLeft && unreachable)
+        if !recentlyLeft { staleReadings = 0; set(\.dead, false) }
+        set(\.offline, false)
+        set(\.struggling, recentlyLeft && dead)
         loops = [
             // Through the Mac's cache these are cheap. Straight to the 64 MB Chumby they are not, so go far slower there.
             Task { [weak self] in while !Task.isCancelled { await self?.loadSys(); try? await Task.sleep(nanoseconds: self?.retrying == true ? 2_000_000_000 : self?.direct == true ? 30_000_000_000 : 4_000_000_000) } },
@@ -728,6 +733,7 @@ final class ChumbyModel: ObservableObject {
     // arrives up to a minute after the tap (a station looked up), stay until he puts them away or the Chumby agrees:
     // one that cleared itself after six seconds was gone before a locked phone was looked at again.
     static let keptNotes: Set<String> = ["skip", "pandora", "macmusic", "calsound", "pplay"]
+    static let passingNotes: Set<String> = ["ring"]
     @Published private(set) var kept: [String: String] = [:]
     // The kept notes that have a row of their own (FailRow): the Mac song's, under the Now card (12-23: inside the card it
     // made the card's cover and words jump as it arrived, as the Stop note's did before it had its row).
@@ -770,7 +776,10 @@ final class ChumbyModel: ObservableObject {
         // Where the note has a row of its own (FailRow), its words come in as the row opens (NoteSteps) and go before it
         // closes, as an alarm's note does (failnote gate 11-13; the Now card's dropped and was cut in half, gate A 12-23).
         let row = "row:" + id
-        if Self.keptNotes.contains(id) {
+        // 12-25: every note stays until he puts it away, presses again, or the thing succeeds. They went after 6 s and
+        // shared one place, so a failure that landed while he looked elsewhere was never read, and a second one took
+        // the first one's place. (The ringing page's own note keeps its short life: it is replaced by the ring's state.)
+        if !Self.passingNotes.contains(id) {
             if Self.keptRows.contains(id), kept[id] == nil || fading.contains(row) { rowArrives(row) }
             withAnimation(.snappy) { kept[id] = text }; return
         }
@@ -782,6 +791,7 @@ final class ChumbyModel: ObservableObject {
     }
     func failed(_ id: String) -> String? { (id == "ring" ? ringCannot : nil) ?? kept[id] ?? (failure?.id == id ? failure?.text : nil) }
     func clearFail(_ id: String) {
+        if kept[id] != nil { letGo(id); return }
         let row = "row:" + id
         guard let was = failure, was.id == id, !fading.contains(row) else { return }
         withAnimation(.easeOut(duration: 0.15)) { _ = fading.insert(row) }
@@ -813,28 +823,35 @@ final class ChumbyModel: ObservableObject {
     // Night mode, as the Chumby reports it, changed at once here so the button answers straight away.
     func setNight(_ v: String) {
         let wasNight = sys.night == 1
+        clearFail("remote")
         sys.night = v == "off" ? 0 : 1
         hold(5)
+        // (12-25) Each press has a number: an earlier press still on its way neither puts the pill back nor brightens
+        // the screen once a later one has been made (Day then Night at once sent "screen bright" into the night).
+        nightAsk += 1
+        let mine = nightAsk
         Task {
             var took = false
             do {
                 let a = try await api?.cmd("night", v, lock: sys.lock, night: wasNight); took = true
                 // Taken but not shown yet (a slow panel): looked at for a while, and said if it never came.
                 if a?.done == false, await shown("night", v) == false {
-                    sys.night = v == "off" ? 1 : 0
+                    if nightAsk == mine { sys.night = NightPress.afterFailure(wasNight: wasNight) }
                     fail("remote", v == "off" ? "The Chumby hasn’t switched to day. Try again." : "The Chumby hasn’t switched to night. Try again.")
                     return
                 }
                 // Ending night mode also brings the screen back up, one after the other so neither gets lost.
-                if v == "off" { try await api?.cmd("screen", "bright") }
+                if v == "off", nightAsk == mine { try await api?.cmd("screen", "bright") }
                 widgetsFollowNight()
             } catch {
                 // Night did end and only the brightening failed: the button stays on Day (12-22).
                 fail("remote", took ? "Night is off, but the screen didn’t brighten. \(AlarmWriter.explain(error))" : ChumbyWords.notDone(error))
-                if took { widgetsFollowNight() } else { sys.night = v == "off" ? 1 : 0 }
+                // Not taken: the pill goes back to what the Chumby was in (a failed Dim while in night used to say Day).
+                if took { widgetsFollowNight() } else if nightAsk == mine { sys.night = NightPress.afterFailure(wasNight: wasNight) }
             }
         }
     }
+    private var nightAsk = 0
     // Day or night changed from the app: the Home Screen widget is told, which it never was (Richard, 11-20: the widget
     // "sometimes doesn't update" after night is switched to day in the app; it only caught up when iOS next refreshed
     // it by itself). It reads the Mac's copy of the Chumby, which can be from before the change for some seconds, so
@@ -871,6 +888,7 @@ final class ChumbyModel: ObservableObject {
     // False when it wasn't sent (an alarm is ringing): the caller's slider goes back to the Chumby's level.
     @discardableResult func setVolume(_ v: Int, id: String) -> Bool {
         let level = min(max(v, 0), 100)
+        clearFail(id)
         if let why = alarmBusy, sys.ringing != nil { fail(id, "Not while \(why)."); return false }
         if reportedVol < 0 { reportedVol = sys.vol }
         let sent = VolumeHold(level: level, sentAt: Date())
@@ -900,6 +918,7 @@ final class ChumbyModel: ObservableObject {
     // True once the Chumby took it, for a caller that says so.
     @discardableResult func cmd(_ c: String, _ v: String? = nil, id: String, holdFor: Double = 5) -> Task<Bool, Never> {
         // The ones that reload or switch the channel wait out an alarm (alarmBusy).
+        clearFail(id)   // a new press takes the old note away (they stay until then, 12-25)
         if ["channel", "shuffle", "widget", "reload"].contains(c), let why = alarmBusy { fail(id, "Not while \(why)."); return Task { false } }
         // No address is no Chumby: said, never counted as taken (12-23; `api?.cmd` read a missing one as done).
         guard let api else { fail(id, "The Chumby didn’t get that. No Chumby address set."); return Task { false } }
@@ -932,6 +951,7 @@ final class ChumbyModel: ObservableObject {
     struct ChannelChoice: Equatable { let name: String; let at: Date }
     @Published var chosenChannel: ChannelChoice?
     func playChannel(_ name: String, id: String) {
+        clearFail(id)
         if let why = alarmBusy { fail(id, "Not while \(why)."); return }
         state.channel = name
         let choice = ChannelChoice(name: name, at: Date())
@@ -1256,7 +1276,7 @@ final class ChumbyModel: ObservableObject {
     }
     // A real alarm on the Chumby, so its backup birdsong and catch-up cover it.
     func nap(_ minutes: Int) async {
-        tick()
+        tick(); clearFail("nap")
         let at = Int((Date().timeIntervalSince1970 / 60).rounded(.up)) + minutes
         Self.napSet()
         if let why = await save(.nap(at: at)) { fail("nap", why) }
@@ -1265,7 +1285,7 @@ final class ChumbyModel: ObservableObject {
     static func napSet() { UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "napSetAt") }
     // The nap as the editor set it: its ring time, sound, length and snooze, in place of any nap still to come.
     func setNap(_ a: Alarm) async -> String? {
-        tick()
+        tick(); clearFail("nap")
         Self.napSet()
         let why = await save(.setNap(a))
         if let why { fail("nap", why) }
@@ -1278,7 +1298,7 @@ final class ChumbyModel: ObservableObject {
         Task { await cancelNap(); napSwitch.answered() }
     }
     func cancelNap() async {
-        tick()
+        tick(); clearFail("nap")
         // The Chumby's own nap is said gone only once it has taken the command; otherwise the note says why (gate 12-14).
         if sys.nap > 0 {
             do { guard let api else { throw ChumbyError.message("No Chumby address set.") }; try await api.cmd("nap", "0"); sys.nap = 0 }
@@ -1553,6 +1573,7 @@ final class ChumbyModel: ObservableObject {
     }
     // Calendar days keep the repeating alarms quiet. Changes at once here; goes back if the Chumby says no.
     func setCalendarOverride(_ on: Bool) async {
+        clearFail("calover")
         let before = state.calOverride
         state.calOverride = on ? 1 : 0; deviceState.calOverride = on ? 1 : 0
         tick()

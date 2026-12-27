@@ -2417,5 +2417,18 @@ do {
     expect(WakePlanner.shortTitle("Dentist: cleaning") == "Dentist: cleaning" && WakePlanner.shortTitle("Shift: ") == "Shift: " && WakePlanner.shortTitle("Shift") == "Shift", "any other title is left whole")
 }
 
+section("Day and Night: a press not taken (12-25)")
+do {
+    expect(NightPress.afterFailure(wasNight: true) == 1, "Dim or Dark refused while in night: still Night")
+    expect(NightPress.afterFailure(wasNight: false) == 0, "Night refused by day: still Day")
+}
+
+section("A station's start whose answer was lost (12-25)")
+do {
+    expect(ChumbyAPI.sentThenLost(URLError(.timedOut)) && ChumbyAPI.sentThenLost(URLError(.networkConnectionLost)), "sent, no answer back: watched for, not called failed")
+    expect(!ChumbyAPI.sentThenLost(URLError(.notConnectedToInternet)) && !ChumbyAPI.sentThenLost(URLError(.cannotConnectToHost)), "never sent: said at once")
+    expect(!ChumbyAPI.sentThenLost(ChumbyError.refused("no")), "a refusal is a refusal")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

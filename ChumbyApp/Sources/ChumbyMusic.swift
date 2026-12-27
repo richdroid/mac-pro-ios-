@@ -232,10 +232,16 @@ extension ChumbyModel {
         Task {
             // the radio gives way first, without a word (12-25): the Chumby plays one thing
             await RadioStore.shared.giveWay()
+            // (12-25: Stop, or another station, pressed while the radio was giving way: this one is never asked for)
+            guard pandoraAsk == ask else { return }
             // Only the newest pick counts: a station chosen while another was starting must not be called failed, or
             // playing, by the first one's answer.
             let answer: [String: Any]
+            var lostAnswer = false
             do { answer = try await api.post("play", extra: "&s=" + ChumbyAPI.enc(st.id), timeout: 20) }
+            // (12-25) Sent, with the answer lost on the way back: the station may well be starting, so it is watched
+            // for like any other and "didn't start" is said only if it never plays. It was said at once, and stayed.
+            catch where ChumbyAPI.sentThenLost(error) { answer = [:]; lostAnswer = true }
             catch {
                 guard pandoraAsk == ask, pandoraStarting == st else { return }
                 withAnimation(.snappy) { pandoraStarting = nil }
@@ -263,7 +269,7 @@ extension ChumbyModel {
             }
             guard pandoraAsk == ask, pandoraStarting == st else { return }
             withAnimation(.snappy) { pandoraStarting = nil }
-            fail("pplay", "“\(st.name)” didn’t start on the Chumby. Try again in a minute.")
+            fail("pplay", lostAnswer ? "“\(st.name)” didn’t start: the Chumby didn’t answer. Try again." : "“\(st.name)” didn’t start on the Chumby. Try again in a minute.")
         }
     }
     // The Chumby's a=play answer when it refused (chalarm 468fcc73: "started": false, "why"), as a sentence; nil otherwise.
@@ -301,7 +307,9 @@ extension ChumbyModel {
             if pandoraAsk == ask, musicStop == .stopping { musicStop = .waiting }
         }
         Task {
-            guard await sent.value else { if pandoraAsk == ask { withAnimation(.snappy) { musicStop = nil } }; return }   // cmd has said why
+            // (12-25: a station still "Starting…" goes too. Its own start gave up watching when Stop was pressed, so
+            // nothing else would ever take the word down, and its row stayed dead.)
+            guard await sent.value else { if pandoraAsk == ask { withAnimation(.snappy) { musicStop = nil; pandoraStarting = nil } }; return }   // cmd has said why
             while StopSteps.step(elapsed: Date().timeIntervalSince(began) + 1) != .unconfirmed {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard pandoraAsk == ask else { return }

@@ -515,7 +515,7 @@ struct NapSection: View {
                 .accessibilityLabel("Set a nap with another time or sound")
                 .opacity(faded ? Self.floor : 1)
             }
-            if let f = model.failed("nap") { FailNote(text: f) }
+            if let f = model.failed("nap") { FailNote(text: f, dismiss: model.dismissal("nap")) }
         }
     }
     var chips: some View {
@@ -1663,13 +1663,13 @@ struct AlarmsTab: View {
                         RowNote(icon: "exclamationmark.circle.fill", text: "Old calendar alarm: \(alarmLabel(a))")
                         Text("·").foregroundStyle(.secondary)
                         Button(removing == a.key ? "Removing…" : "Remove") {
-                            removing = a.key
+                            removing = a.key; model.clearFail("stray")
                             Task { if let why = await model.save(.delete(a)) { model.fail("stray", why) }; removing = nil }
                         }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).disabled(removing != nil)
                     }
                 }
             }
-            if let f = model.failed("stray") { FailNote(text: f) }
+            if let f = model.failed("stray") { FailNote(text: f, dismiss: model.dismissal("stray")) }
             if wake.denied { OpenSettingsButton() }
             // The week's work schedule goes in where its days are listed (12-27: it was inside Calendar settings, under two other cards).
             if ShiftImport.macKnown { ShiftImportRows(place: .card).id("shifts") }
@@ -1870,7 +1870,7 @@ struct SoundRows: View {
             Picker("Tone", selection: $choice.tone.ticking()) { ForEach(model.state.tones, id: \.self) { Text($0).tag($0) } }
             // Stop while it sounds, and a wheel while the Chumby is asked (12-23).
             ToneTryRow(tone: choice.tone)
-            if let f = model.failed("test") { FailNote(text: f) }
+            if let f = model.failed("test") { FailNote(text: f, dismiss: model.dismissal("test")) }
         }
         if kind == "stream" {
             if model.state.streams.isEmpty { Text("Add a radio stream on the Sounds tab first.").foregroundStyle(.secondary) }
