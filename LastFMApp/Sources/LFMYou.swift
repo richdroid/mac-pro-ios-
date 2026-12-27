@@ -239,7 +239,7 @@ struct PaceCard: View {
                     }
                 }
                 .frame(height: 150)
-                .accessibilityLabel("This week's plays by day against your usual week")
+                .accessibilityLabel("This week’s plays by day against your usual week")
                 HStack(spacing: 16) {
                     legend(Rectangle().fill(hero).frame(width: 16, height: 4), "so far")
                     if p.usual > 0 { legend(Rectangle().fill(.white.opacity(0.2)).frame(width: 16, height: 10), "usual, \(p.weeks) weeks") }
@@ -672,7 +672,7 @@ struct MilestoneCard: View {
                     FigureGrid(items: [
                         (number(next), "scrobbles"),
                         (number(left), "to go"),
-                        (sameYear ? on.formatted(.dateTime.month(.abbreviated).day()) : on.formatted(.dateTime.month(.abbreviated).year()), "at this month's pace"),
+                        (sameYear ? on.formatted(.dateTime.month(.abbreviated).day()) : on.formatted(.dateTime.month(.abbreviated).year()), "at this month’s pace"),
                     ], size: 40)
                     GeometryReader { g in
                         ZStack(alignment: .leading) {

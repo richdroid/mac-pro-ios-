@@ -435,7 +435,7 @@ struct TagPage: View {
     }
     @ViewBuilder private func list(_ items: [Entry], _ i: Int) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            if items.isEmpty { if loaded { Text(!away.contains(i) ? "Last.fm has nothing under this tag yet." : Net.shared.online ? "Last.fm isn't answering. Pull down to ask again." : "You're offline.").font(.zune(.body)).foregroundStyle(S.soft).clearOfStrip() } else { WPDots() } }
+            if items.isEmpty { if loaded { Text(!away.contains(i) ? "Last.fm has nothing under this tag yet." : Net.shared.online ? "Last.fm isn’t answering. Pull down to ask again." : "You’re offline.").font(.zune(.body)).foregroundStyle(S.soft).clearOfStrip() } else { WPDots() } }
             // His own plays of each, and nothing for one he has never played (every row ended in "0").
             ForEach(items) { e in EntryRow(e: e, context: "tag", trailing: e.plays > 0 ? nil : "") }
         }
@@ -620,7 +620,7 @@ struct ArtistPage: View {
                     }
                 case .waiting: WPDots()
                 case .none: Text("Last.fm lists no songs for them.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle)
-                case .away: Text(Net.shared.online ? "Last.fm isn't answering." : "You're offline.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle)
+                case .away: Text(Net.shared.online ? "Last.fm isn’t answering." : "You’re offline.").font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle)
                 }
             }
             .padding(.horizontal, S.margin)
@@ -1180,7 +1180,7 @@ struct BioPage: View {
     private func load() async {
         let i = await ArtistInfo.load(artist)
         // Off the network with nothing kept: said, never dots for ever.
-        let words = i.bioFull ?? i.bio ?? (i.listeners == nil ? "Last.fm isn't answering, so there's nothing to read here yet." : "Last.fm has no biography of \(artist) yet.")
+        let words = i.bioFull ?? i.bio ?? (i.listeners == nil ? "Last.fm isn’t answering, so there’s nothing to read here yet." : "Last.fm has no biography of \(artist) yet.")
         let songs = Array(i.top.prefix(6))
         if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { text = words; known = songs } } else { text = words; known = songs }
         PushTurn.shared.pageReady()

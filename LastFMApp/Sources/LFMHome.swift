@@ -1408,7 +1408,7 @@ struct ScrobbleLiveTile: View {
         let song = sent.flatMap { n in store.recent.first { $0.artist == n.artist && $0.title == n.title } } ?? store.recent.first { !$0.nowPlaying } ?? store.shown
         let big = on ? (sent.map(\.title) ?? "on") : connected ? "off" : "not connected"
         let line = on ? (waiting > 0 ? "\(waiting) waiting to be sent" : sent.map { "\($0.artist), sent \(when(Date(timeIntervalSince1970: $0.at)))" } ?? "sends what you play here")
-            : connected ? "what you play here isn't sent" : "connect to send what you play here"
+            : connected ? "what you play here isn’t sent" : "connect to send what you play here"
         LiveTile(id: "scrobbling", name: on ? "scrobbling" : connected ? "scrobbling off" : "scrobbling", fill: Color(red: 0, green: 0.45, blue: 0.47),
                  w8Face: W8Face(icon: icon, badge: waiting > 0 ? waiting : nil, header: big, body: line, picture: song != nil, backdrop: song?.art)) {
             if let song {

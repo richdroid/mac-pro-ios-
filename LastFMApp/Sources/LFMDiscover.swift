@@ -170,8 +170,8 @@ enum DiscoverParts {
         var body: some View {
             if m.failed || (Store.shared.trouble && m.day != LocalDay.today) {
                 VStack(alignment: .leading, spacing: S.head) {
-                    Text((Net.shared.online ? "Last.fm isn't answering." : "You're offline.")
-                         + (m.recs.isEmpty || m.day == 0 ? " New ones come when it's back." : " These are from \(dayName(LocalDay.date(m.day)))."))
+                    Text((Net.shared.online ? "Last.fm isn’t answering." : "You’re offline.")
+                         + (m.recs.isEmpty || m.day == 0 ? " New ones come when it’s back." : " These are from \(dayName(LocalDay.date(m.day)))."))
                         .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                     Button { m.appear() } label: {
                         Text(m.working ? "asking…" : "try again").font(.zune(size: WP.pt(20))).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()

@@ -569,7 +569,7 @@ struct OnLastFM: View {
                     .transition(.found(othersMove: false))
             } else if away {
                 // Said, so an artist he has never played isn't taken for one that doesn't exist.
-                Text(Net.shared.online ? "Last.fm isn't answering, so only what you've played is searched." : "You're offline, so only what you've played is searched.")
+                Text(Net.shared.online ? "Last.fm isn’t answering, so only what you’ve played is searched." : "You’re offline, so only what you’ve played is searched.")
                     .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                     .transition(.found(othersMove: false))
             }

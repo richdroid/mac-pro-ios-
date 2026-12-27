@@ -223,7 +223,7 @@ struct FromBefore: View {
     }
     private var note: some View {
         VStack(alignment: .leading, spacing: S.head) {
-            Text((Net.shared.online ? "Last.fm isn't answering." : "You're offline.") + (at > 0 ? " This was read \(agoWords(at))." : " There's nothing from your friends on the phone yet."))
+            Text((Net.shared.online ? "Last.fm isn’t answering." : "You’re offline.") + (at > 0 ? " This was read \(agoWords(at))." : " There’s nothing from your friends on the phone yet."))
                 .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
             Button(action: again) {
                 Text(busy ? "asking…" : "try again").font(.zune(size: WP.pt(20))).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
@@ -313,7 +313,7 @@ struct FriendsListening: View {
             if m.failed { FromBefore(at: m.empty ? 0 : max(m.at, m.latestAt), again: { m.appear(again: true) }, busy: m.working) }
             if m.empty {
                 if !m.failed {
-                    Text(m.nobody ? "You don't follow anyone on Last.fm yet. Follow someone there and what they play shows here." : "Reading what your friends play")
+                    Text(m.nobody ? "You don’t follow anyone on Last.fm yet. Follow someone there and what they play shows here." : "Reading what your friends play")
                         .font(.zune(size: WP.pt(22), .light)).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                 }
                 // Nothing of theirs to show: his own forgotten favourites, from the phone, rather than an empty page.

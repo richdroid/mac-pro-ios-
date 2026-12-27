@@ -966,7 +966,7 @@ struct WeekPicker: View {
     @ViewBuilder private var noWeeks: some View {
         if away {
             VStack(alignment: .leading, spacing: S.head) {
-                Text(Net.shared.online ? "Last.fm isn't answering, so its weeks aren't here. Every other stretch still works." : "You're offline, so Last.fm's weeks aren't here. Every other stretch still works.")
+                Text(Net.shared.online ? "Last.fm isn’t answering, so its weeks aren’t here. Every other stretch still works." : "You’re offline, so Last.fm’s weeks aren’t here. Every other stretch still works.")
                     .font(.zune(size: WP.pt(19))).foregroundStyle(Z.subtle).fixedSize(horizontal: false, vertical: true)
                 Button { Task { await ask() } } label: {
                     Text("try again").font(.zune(size: WP.pt(20))).foregroundStyle(.white).padding(.horizontal, 24).frame(height: 48).wpButton()
@@ -1075,7 +1075,7 @@ struct WorldChart: View {
     // Folded his plays follow the line under the name; one he has never played has nothing to add to it there.
     @Environment(\.stripInset) private var strip
     @Environment(\.w8Section) private var w8
-    static func name(_ k: Kind) -> String { k == .tracks ? "the world's songs" : "the world's artists" }
+    static func name(_ k: Kind) -> String { k == .tracks ? "the world’s songs" : "the world’s artists" }
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             SectionHead(text: Self.name(kind), restatesHub: true).padding(.bottom, w8 ? 0 : S.head)

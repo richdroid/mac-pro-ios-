@@ -525,7 +525,7 @@ struct WaysOut: View {
         HStack(spacing: S.gap) {
             Button { MusicWay.shared.open(what, artist: artist, title: title) } label: { word(on ? "opening…" : "play in apple music") }.buttonStyle(Press())
             if let lastfm {
-                Button { if Net.shared.online { openURL(lastfm) } else { PressNote.show("You're offline. Last.fm opens once you're connected.") } } label: { word("last.fm") }.buttonStyle(Press())
+                Button { if Net.shared.online { openURL(lastfm) } else { PressNote.show("You’re offline. Last.fm opens once you’re connected.") } } label: { word("last.fm") }.buttonStyle(Press())
             }
         }
     }

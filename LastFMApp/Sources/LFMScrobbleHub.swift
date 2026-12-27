@@ -105,7 +105,7 @@ private struct WaitingList: View {
             let sent = await sc.sendNow()
             sending = false
             if sent, !sc.queue.isEmpty {
-                PressNote.show("Last.fm's daily limit is reached. These go tomorrow.")
+                PressNote.show("Last.fm’s daily limit is reached. These go tomorrow.")
             } else if sent {
                 #if canImport(UIKit)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -113,18 +113,18 @@ private struct WaitingList: View {
             } else if !sc.ready, !LastFM.shared.mock {
                 PressNote.show("Last.fm needs you to connect again. Nothing is lost.")
             } else if !Net.shared.online {
-                PressNote.show("You're offline. They're kept, and go by themselves once you're connected.")
+                PressNote.show("You’re offline. They’re kept, and go by themselves once you’re connected.")
             } else {
-                PressNote.show("Last.fm didn't answer. They're kept" + (sc.retryAt.map { ", and go by themselves at " + $0.formatted(date: .omitted, time: .shortened).plainSpaces + "." } ?? "."))
+                PressNote.show("Last.fm didn’t answer. They’re kept" + (sc.retryAt.map { ", and go by themselves at " + $0.formatted(date: .omitted, time: .shortened).plainSpaces + "." } ?? "."))
             }
         }
     }
     private func why(_ now: Int) -> String {
-        if !sc.enabled { return "Scrobbling is off: these go when it's on again." }
+        if !sc.enabled { return "Scrobbling is off: these go when it’s on again." }
         if !sc.ready, !LastFM.shared.mock { return "Not connected to Last.fm: these go once you connect." }
-        if !Net.shared.online { return "You're offline: these go by themselves once you're connected." }
-        if let r = sc.retryAt, r > Date() { return "Last.fm didn't answer. Trying again at " + r.formatted(date: .omitted, time: .shortened).plainSpaces + "." }
-        if sc.queue.allSatisfy({ ($0.notBefore ?? 0) > now }) { return "Last.fm's daily limit is reached: these go tomorrow." }
+        if !Net.shared.online { return "You’re offline: these go by themselves once you’re connected." }
+        if let r = sc.retryAt, r > Date() { return "Last.fm didn’t answer. Trying again at " + r.formatted(date: .omitted, time: .shortened).plainSpaces + "." }
+        if sc.queue.allSatisfy({ ($0.notBefore ?? 0) > now }) { return "Last.fm’s daily limit is reached: these go tomorrow." }
         return sc.sending ? "Sending to Last.fm." : "These go with the next scrobble, or now."
     }
 }
@@ -282,8 +282,8 @@ struct ScrobbleSettingsPage: View {
                 // it was the first paragraph and a "more"; it stands at the page's foot, under the switches, and scrolls.
                 let how = [
                     "A song counts once it has played half its length or four minutes, whichever comes first, and it is longer than 30 seconds.",
-                    "While the app is closed, iOS doesn't let it listen. When it opens again, or refreshes in the background, it reads your library's play counts and scrobbles what played, timed from when each song last played.",
-                    "While it's closed, a song only counts once it plays to the end: one you skip after half way isn't scrobbled, and Last.fm isn't told what's playing now.",
+                    "While the app is closed, iOS doesn’t let it listen. When it opens again, or refreshes in the background, it reads your library’s play counts and scrobbles what played, timed from when each song last played.",
+                    "While it’s closed, a song only counts once it plays to the end: one you skip after half way isn’t scrobbled, and Last.fm isn’t told what’s playing now.",
                     "Songs played outside your library, like radio, can only be scrobbled while the app is open.",
                     "Background refresh needs Background App Refresh on, and Low Power Mode off. Otherwise what played is sent the next time you open it.",
                     "Before sending, it checks what Last.fm already has at that time, so nothing is counted twice if another app scrobbles too.",

@@ -163,21 +163,21 @@ struct TasteKept: Codable {
             return true
         }
         guard let bridge else { return false }
-        guard asksLeft > 0 else { askError = "That's the \(asksADay) questions for today."; return false }
+        guard asksLeft > 0 else { askError = "That’s the \(asksADay) questions for today."; return false }
         asking = true; defer { asking = false }
         var r = URLRequest(url: bridge.appendingPathComponent("claude/ask"))
         r.httpMethod = "POST"; r.timeoutInterval = 90
         r.setValue("application/json", forHTTPHeaderField: "content-type")
         r.httpBody = try? JSONSerialization.data(withJSONObject: ["q": q])
-        guard let (d, resp) = try? await URLSession.shared.data(for: r) else { askError = "Couldn't reach the Mac. Try again in a while."; return false }
+        guard let (d, resp) = try? await URLSession.shared.data(for: r) else { askError = "Couldn’t reach the Mac. Try again in a while."; return false }
         guard (resp as? HTTPURLResponse)?.statusCode == 200, let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
-            askError = "Couldn't answer that one. Try asking another way."; return false
+            askError = "Couldn’t answer that one. Try asking another way."; return false
         }
         counted(o)
         let answer = Self.line(o["answer"] as? String ?? "")
         guard o["ok"] as? Bool == true, !answer.isEmpty else {
             let reason = o["reason"] as? String ?? ""
-            askError = reason.contains("for today") ? "That's the \(asksADay) questions for today." : "Couldn't answer just now. Try again in a while."
+            askError = reason.contains("for today") ? "That’s the \(asksADay) questions for today." : "Couldn’t answer just now. Try again in a while."
             save(); return false
         }
         store.asked.insert(TasteAsked(q: q, answer: answer, day: LocalDay.today), at: 0)

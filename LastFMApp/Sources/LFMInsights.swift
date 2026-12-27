@@ -514,7 +514,7 @@ struct CarryCard: View {
                     .chartYAxis(.hidden)
                     .chartXAxis { AxisMarks { v in AxisValueLabel { Text("’" + String((v.as(String.self) ?? "").suffix(2))).font(.zune(.caption2, .medium)).foregroundStyle(S.soft) } } }
                     .frame(height: 150)
-                    .accessibilityLabel("How much of each year's top 50 artists was in the year before's")
+                    .accessibilityLabel("How much of each year’s top 50 artists was in the year before’s")
                     HStack(spacing: 16) {
                         HStack(spacing: 6) { Rectangle().fill(S.accent).frame(width: 12, height: 10); Text("from the year before") }
                         HStack(spacing: 6) { Rectangle().fill(.white.opacity(0.25)).frame(width: 12, height: 10); Text("new to the top 50") }

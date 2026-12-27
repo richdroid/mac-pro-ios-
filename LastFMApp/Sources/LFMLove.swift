@@ -172,7 +172,7 @@ enum WidgetLane {
                 if r.failed {
                     show(k, q.confirmed)
                     LovedEdits.shared.pressed(artist, title, on: q.confirmed, back: true)
-                    PressNote.show(title + (on ? " isn't loved. " : " is still loved. ") + Trouble.why(trouble))
+                    PressNote.show(title + (on ? " isn’t loved. " : " is still loved. ") + Trouble.why(trouble))
                     if case LFMError.api(9, _)? = trouble { LFMAccount.shared.signOut() }
                 }
                 mark(k)
@@ -307,7 +307,7 @@ struct NowTransport: View {
             guard mine == presses else { return }
             until = .distantPast
             sync()
-            if Self.player != nil, paused != want { PressNote.show(want ? "Still playing. Apple Music didn't answer." : "Still paused. Apple Music didn't answer.") }
+            if Self.player != nil, paused != want { PressNote.show(want ? "Still playing. Apple Music didn’t answer." : "Still paused. Apple Music didn’t answer.") }
         }
     }
     private func skip(_ word: String, _ go: () -> Void) {
@@ -321,7 +321,7 @@ struct NowTransport: View {
         Task {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             // A new song (the notification) or another press answers for this one.
-            if mine == presses, Self.itemNow == was { PressNote.show("Same song. Apple Music didn't answer.") }
+            if mine == presses, Self.itemNow == was { PressNote.show("Same song. Apple Music didn’t answer.") }
         }
     }
     private func tick() {

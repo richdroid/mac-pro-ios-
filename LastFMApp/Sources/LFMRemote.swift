@@ -204,12 +204,12 @@ actor AppleMusic {
             defer { if opening == k { withAnimation(.linear(duration: W8.fadeOut)) { opening = nil } } }
             guard Net.shared.online else {
                 try? await Task.sleep(nanoseconds: 250_000_000)
-                PressNote.show("You're offline. Apple Music opens \(name) once you're connected.")
+                PressNote.show("You’re offline. Apple Music opens \(name) once you’re connected.")
                 return
             }
             let u = await AppleMusic.shared.link(what, artist: artist, title: title, now: true)
             #if canImport(UIKit)
-            if !(await UIApplication.shared.open(u)) { PressNote.show("Apple Music didn't open.") }
+            if !(await UIApplication.shared.open(u)) { PressNote.show("Apple Music didn’t open.") }
             #else
             _ = u
             #endif

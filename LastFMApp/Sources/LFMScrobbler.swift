@@ -144,7 +144,7 @@ enum LFMSigned {
                 web = s
                 if !s.start() { throw LFMError.shape }
             } catch {
-                problem = Net.shared.online ? "Last.fm didn't answer. Try again in a moment." : "You're offline. Try again once you're connected."
+                problem = Net.shared.online ? "Last.fm didn’t answer. Try again in a moment." : "You’re offline. Try again once you’re connected."
                 state = .signedOut
                 refresh()
             }
@@ -172,7 +172,7 @@ enum LFMSigned {
             problem = "Not approved yet. Tap Connect and choose Yes, allow access."
             state = .signedOut
         } catch {
-            problem = "Couldn't finish connecting. Try again."
+            problem = "Couldn’t finish connecting. Try again."
             state = .signedOut
         }
     }

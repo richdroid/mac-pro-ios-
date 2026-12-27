@@ -13,7 +13,7 @@ struct FriendPage: View {
     @State private var loaded = false
     // Which of its questions Last.fm didn't answer: that is said, never "nothing played" of a friend who may be playing.
     @State private var away: (lately: Bool, week: Bool, two: Bool) = (false, false, false)
-    private var gone: String { Net.shared.online ? "Last.fm isn't answering. Pull down to ask again." : "You're offline." }
+    private var gone: String { Net.shared.online ? "Last.fm isn’t answering. Pull down to ask again." : "You’re offline." }
     var body: some View {
         HubPivot(title: user.lowercased(), page: $page, panels: [
             Panel(0, "lately") { lately },

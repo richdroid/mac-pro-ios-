@@ -35,7 +35,7 @@ struct AnyDays: View {
                 let r = Period.rolling
                 if let day = r.first { rolling(day) }
                 quick("yesterday") { LocalDay.span(LocalDay.today - 1, LocalDay.today - 1, now: now) }
-                quick("the past 3 days") { LocalDay.span(LocalDay.today - 2, LocalDay.today, now: now) }
+                quick("3 days") { LocalDay.span(LocalDay.today - 2, LocalDay.today, now: now) }
                 ForEach(Array(r.dropFirst().prefix(2)), id: \.self) { p in rolling(p) }
                 quick(Self.lastMonthName) { LocalDay.lastMonth(now: now) }
                 ForEach(Array(r.dropFirst(3)), id: \.self) { p in rolling(p) }

@@ -77,7 +77,7 @@ import SwiftUI
                 queues[t] = q
                 if r.failed {
                     apply(t, q.confirmed)
-                    PressNote.show(t + (to ? " wasn't added. " : " wasn't taken off. ") + Trouble.why(trouble))
+                    PressNote.show(t + (to ? " wasn’t added. " : " wasn’t taken off. ") + Trouble.why(trouble))
                 }
                 // Sure only now: Last.fm has answered his last press of it (or refused, and it is back as it was).
                 mark(t, q)
@@ -150,7 +150,7 @@ struct TagEditPage: View {
     // stood there while "late night" was ticked under "suggested"; the rows keep their places, so the line says it instead).
     private var none: String? {
         if !ed.loaded { return nil }
-        if ed.failed { return "Last.fm isn't answering, so your tags on it can't be read. A new one is still sent." }
+        if ed.failed { return "Last.fm isn’t answering, so your tags on it can’t be read. A new one is still sent." }
         let ticked = ed.suggested.filter { ed.has($0) }
         // One name fits the line; more than one is counted (the line is one line long and never cut short).
         return ticked.isEmpty ? "No tags of yours on it yet." : ticked.count == 1 ? ticked[0] + ", ticked below." : "\(ticked.count) tags, ticked below."
