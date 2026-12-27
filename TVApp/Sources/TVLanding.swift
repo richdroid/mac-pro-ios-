@@ -182,3 +182,11 @@ enum CallOff {
     // (the bridge's own linkIsOut, and what follows it).
     static func mayHaveStarted(phase: String?) -> Bool { ["sent", "player", "retry", "again", "covered", "playing", "passed"].contains(phase ?? "") }
 }
+
+// Up next opening in one column. From the page's top the words are below the fold and the list comes at once. From
+// further down the words are on the screen where the list will travel: they go first, and only then does the list come,
+// so two texts never stand in one place at part strength.
+enum QueueOpen {
+    static let wordsOut = 0.1
+    static func wordsFirst(atTop: Bool) -> Bool { !atTop }
+}
