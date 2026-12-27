@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- The sea and the wordmark from the first frame, so launch is never a blank pale screen. The sea fills the screen as
-     SeaBackground does; the wordmark is pinned where Home draws it folded: 30 pt high, 6 pt under the top of the safe area,
-     centred in it (left of the side column). -->
+<!-- The background alone from the first frame, laid out by SeaBackground's and GhostOctopus's own rules, so the app's first
+     frame falls exactly on it in every posture and nothing behind the page moves or changes size as it opens. The sea: a
+     square as wide as the screen's longer side, over its middle. The ghost: 1.5 of the shorter side by the height, fitted,
+     at 0.42 of the height and 3 pt down. No wordmark: it stood where only one page in one posture draws it. -->
 <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="CHL-vc-001">
     <dependencies>
         <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23506"/>
@@ -17,26 +18,30 @@
                         <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
-                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFill" image="LaunchSea" translatesAutoresizingMaskIntoConstraints="NO" id="CHL-sea-001">
-                                <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
-                            </imageView>
-                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="LaunchWord" translatesAutoresizingMaskIntoConstraints="NO" id="CHL-wd-001">
-                                <rect key="frame" x="144" y="65" width="104.86" height="30"/>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleToFill" image="LaunchSquare" translatesAutoresizingMaskIntoConstraints="NO" id="CHL-sea-001">
+                                <rect key="frame" x="-229.5" y="0.0" width="852" height="852"/>
                                 <constraints>
-                                    <constraint firstAttribute="width" constant="104.86" id="CHL-c1-001"/>
-                                    <constraint firstAttribute="height" constant="30" id="CHL-c1-002"/>
+                                    <constraint firstAttribute="width" secondItem="CHL-sea-001" secondAttribute="height" id="CHL-s1-001"/>
                                 </constraints>
+                            </imageView>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="LaunchGhost" translatesAutoresizingMaskIntoConstraints="NO" id="CHL-gh-001">
+                                <rect key="frame" x="-98.25" y="-65" width="589.5" height="852"/>
                             </imageView>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="CHL-sa-001"/>
                         <color key="backgroundColor" name="LaunchColor"/>
                         <constraints>
-                            <constraint firstItem="CHL-sea-001" firstAttribute="leading" secondItem="CHL-vw-001" secondAttribute="leading" id="CHL-c2-001"/>
-                            <constraint firstItem="CHL-sea-001" firstAttribute="trailing" secondItem="CHL-vw-001" secondAttribute="trailing" id="CHL-c2-002"/>
-                            <constraint firstItem="CHL-sea-001" firstAttribute="top" secondItem="CHL-vw-001" secondAttribute="top" id="CHL-c2-003"/>
-                            <constraint firstItem="CHL-sea-001" firstAttribute="bottom" secondItem="CHL-vw-001" secondAttribute="bottom" id="CHL-c2-004"/>
-                            <constraint firstItem="CHL-wd-001" firstAttribute="top" secondItem="CHL-sa-001" secondAttribute="top" constant="6" id="CHL-c3-001"/>
-                            <constraint firstItem="CHL-wd-001" firstAttribute="centerX" secondItem="CHL-sa-001" secondAttribute="centerX" id="CHL-c3-002"/>
+                            <constraint firstItem="CHL-sea-001" firstAttribute="centerX" secondItem="CHL-vw-001" secondAttribute="centerX" id="CHL-s2-001"/>
+                            <constraint firstItem="CHL-sea-001" firstAttribute="centerY" secondItem="CHL-vw-001" secondAttribute="centerY" id="CHL-s2-002"/>
+                            <constraint firstItem="CHL-sea-001" firstAttribute="width" relation="greaterThanOrEqual" secondItem="CHL-vw-001" secondAttribute="width" id="CHL-s3-001"/>
+                            <constraint firstItem="CHL-sea-001" firstAttribute="height" relation="greaterThanOrEqual" secondItem="CHL-vw-001" secondAttribute="height" id="CHL-s3-002"/>
+                            <constraint firstItem="CHL-sea-001" firstAttribute="width" secondItem="CHL-vw-001" secondAttribute="width" priority="900" id="CHL-s3-003"/>
+                            <constraint firstItem="CHL-gh-001" firstAttribute="centerX" secondItem="CHL-vw-001" secondAttribute="centerX" id="CHL-g1-001"/>
+                            <constraint firstItem="CHL-gh-001" firstAttribute="centerY" secondItem="CHL-vw-001" secondAttribute="bottom" multiplier="0.42" constant="3" id="CHL-g1-002"/>
+                            <constraint firstItem="CHL-gh-001" firstAttribute="height" secondItem="CHL-vw-001" secondAttribute="height" id="CHL-g2-001"/>
+                            <constraint firstItem="CHL-gh-001" firstAttribute="width" relation="lessThanOrEqual" secondItem="CHL-vw-001" secondAttribute="width" multiplier="1.5" id="CHL-g2-002"/>
+                            <constraint firstItem="CHL-gh-001" firstAttribute="width" relation="lessThanOrEqual" secondItem="CHL-vw-001" secondAttribute="height" multiplier="1.5" id="CHL-g2-003"/>
+                            <constraint firstItem="CHL-gh-001" firstAttribute="width" secondItem="CHL-vw-001" secondAttribute="width" multiplier="1.5" priority="900" id="CHL-g2-004"/>
                         </constraints>
                     </view>
                 </viewController>
@@ -46,8 +51,8 @@
         </scene>
     </scenes>
     <resources>
-        <image name="LaunchSea" width="480" height="1040"/>
-        <image name="LaunchWord" width="104.86" height="30"/>
+        <image name="LaunchSquare" width="1040" height="1040"/>
+        <image name="LaunchGhost" width="1003" height="770"/>
         <namedColor name="LaunchColor">
             <color red="0.859" green="0.914" blue="0.984" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>

@@ -16,6 +16,7 @@ struct ChumbyApp: App {
         ChumbyNotify.shared.install()
         #if canImport(UIKit)
         UIWindow.appearance().backgroundColor = GroundPaint.Painter.ground
+        SeaDrift.watch()
         #endif
         ChumbyBackupAlarm.migrateDelay()
         ChumbyBackupAlarm.migrateShow()
@@ -148,7 +149,34 @@ extension ChumbyApp {
         return image
     }
 }
-// Soft gradients drifting with the clock. Only where they are in their drift changes, worked out afresh each frame from
+// How far the sea and the ghost have drifted, in seconds: one count for every page. It starts at nought, where the launch
+// screen's picture was drawn, a second after the app is first in front, so the first frame falls exactly on that picture;
+// and it stands still while the app is away, so coming back to the app finds the background where it was left. (By the
+// clock it stood somewhere else at every launch and every return, and jumped there.) Each start is eased in over 2 s.
+@MainActor enum SeaDrift {
+    private static var passed = 0.0, since: Date?, watching = false
+    static func at(_ d: Date) -> Double {
+        guard let since else { return passed }
+        let x = max(0, d.timeIntervalSince(since))
+        return passed + (x < 2 ? x * x / 4 : x - 1)
+    }
+    static func watch() {
+        #if canImport(UIKit)
+        guard !watching else { return }
+        watching = true
+        // For the build's check of the launch screen against the first frame, which holds still.
+        if ChumbyModel.pose == "launchcheck" { return }
+        let c = NotificationCenter.default
+        _ = c.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if since == nil { since = Date().addingTimeInterval(passed == 0 ? 1 : 0) } }
+        }
+        _ = c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { let now = Date(); passed = at(now); since = nil }
+        }
+        #endif
+    }
+}
+// Soft gradients drifting slowly. Only where they are in their drift changes, worked out afresh each frame from
 // the size the sea has now, so nothing ever animates from where it was before the page had a size.
 struct SeaBackground: View {
     var active = true
@@ -159,7 +187,7 @@ struct SeaBackground: View {
         GeometryReader { g in
             let m = max(g.size.width, g.size.height)
             TimelineView(.animation(minimumInterval: 1.0 / 24, paused: still || !active)) { ctx in
-                let t = still ? 0 : ctx.date.timeIntervalSinceReferenceDate
+                let t = still ? 0 : SeaDrift.at(ctx.date)
                 let dark = scheme == .dark
                 ZStack {
                     c[0]
@@ -195,7 +223,7 @@ struct GhostOctopus: View {
             let size = CGSize(width: min(g.size.width, g.size.height) * 1.5, height: g.size.height)
             let art = SeaArt.ghost(scheme == .dark, size, displayScale)
             TimelineView(.animation(minimumInterval: 1.0 / 24, paused: still || !active)) { ctx in
-                let k = still ? 0.5 : 0.5 - 0.5 * cos(.pi * ctx.date.timeIntervalSinceReferenceDate / 14)
+                let k = still ? 0.5 : 0.5 + 0.5 * sin(.pi * SeaDrift.at(ctx.date) / 14)
                 art.resizable()
                     .frame(width: size.width, height: size.height)
                     .rotationEffect(.degrees(-3 + 6 * k))
@@ -734,6 +762,21 @@ struct RootView: View {
         .task {
             guard ChumbyModel.pose == "tabhop" else { return }
             for t in [2, 0, 3, 0] { try? await Task.sleep(nanoseconds: 3_000_000_000); model.tab = t }
+        }
+        // For the build's check (never on the phone): the launch screen itself laid over the app for 5 s, the background held
+        // where it starts, then taken away. A picture of each shows whether the background is the same in both.
+        .task {
+            #if canImport(UIKit)
+            guard ChumbyModel.pose == "launchcheck" else { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+            let w = UIWindow(windowScene: scene)
+            w.windowLevel = .alert
+            w.rootViewController = UIStoryboard(name: "ChumbyLaunch", bundle: nil).instantiateInitialViewController()
+            w.isHidden = false
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            w.isHidden = true
+            #endif
         }
         .task {
             guard ChumbyModel.pose == "retap" else { return }

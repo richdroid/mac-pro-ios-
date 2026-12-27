@@ -112,7 +112,7 @@ targets:
         # 12-18: the card alerts once a minute while a ring goes unanswered (push.js ringCardAlert), on top of its beats;
         # frequent updates give it the larger budget, so a snooze or an end is never held back behind them.
         NSSupportsLiveActivitiesFrequentUpdates: true
-        # The sea and the wordmark from the first frame, the wordmark pinned where Home draws it (ChumbyLaunch.storyboard).
+        # The background from the first frame, laid out as the app draws it (ChumbyLaunch.storyboard).
         UILaunchStoryboardName: ChumbyLaunch
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSCalendarsFullAccessUsageDescription: Chumby sets your alarms from what's on your calendar. Nothing leaves your phone but the alarm times and titles sent to your Chumby.
