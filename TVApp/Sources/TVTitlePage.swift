@@ -266,8 +266,12 @@ struct TitlePage: View {
                                 .zIndex(1)
                             VStack(alignment: .leading, spacing: 6) {
                                 header
-                                if let a = aboutWords { Blurb(text: a, lines: 5) }
+                                // Other words (the episode's, once the episodes have come) fade in where these stood
+                                // (Arrives): they were swapped whole as the slide ended (stab films: open-show upright
+                                // 12.46-12.58 s).
+                                if let a = aboutWords { Blurb(text: a, lines: 5).id(a).transition(Arrives.transition) }
                             }
+                            .animation(Arrives.fade, value: aboutWords)
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                         }
                         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 14)
@@ -974,12 +978,15 @@ struct TitlePage: View {
                 // A show whose episodes didn't come shows that here, under its right name: "Streams" over "Couldn't get
                 // the episodes" read wrong (later list 11-26).
                 SectionTitle(episodesOut ? "Episodes" : "Streams")
-                streamList
+                // The list comes in where it stands (Arrives): it took the waiting line's place whole, in one frame, a
+                // moment after the page's slide (stab films: open-show upright 12.68-12.72 s, folded 13.57-13.62 s, flat
+                // 20.365-20.395 s).
+                Group { streamList }.animation(Arrives.fade, value: st.streams.isEmpty)
             }
 
             if about, let a = aboutWords {
                 SectionTitle("About").padding(.top, 24).id("about")
-                Blurb(text: a)
+                Group { Blurb(text: a).id(a).transition(Arrives.transition) }.animation(Arrives.fade, value: a)
             }
         }
     }
@@ -1013,6 +1020,7 @@ struct TitlePage: View {
             // As many as this title had last time (four the first time), so About under it doesn't move when they come
             // (gate A on r7: "Finding streams…" held three rows and the list pushed About down).
             .frame(minHeight: waitingForList ? Self.listHeight(StreamCache.keptCount(st.ref?.imdb ?? "")) : StreamRow.height, alignment: .topLeading)
+            .transition(.identity)
         } else {
             let all = st.streams
             let shown = st.showsAllStreams ? all : Array(all.prefix(5))
@@ -1062,6 +1070,7 @@ struct TitlePage: View {
                     .buttonStyle(.plain)
                 }
             }
+            .transition(Arrives.transition)
         }
     }
     // Still finding the list (or the episodes it comes after).
@@ -1320,6 +1329,14 @@ struct StreamRow: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .onAppear { if usedLastAtFirst == nil { usedLastAtFirst = self.usedLast } }
     }
+}
+
+// What comes to a title's page after the page itself (the streams, the episode's own words): faded in where it stands, a
+// quarter of a second, evenly. What it replaces goes at once, so two texts never stand in one place at part strength,
+// and nothing is moved to make the change.
+enum Arrives {
+    static let fade = Animation.linear(duration: 0.25)
+    static let transition = AnyTransition.asymmetric(insertion: .opacity.animation(fade), removal: .identity)
 }
 
 // Two full lines, and "More" to read the rest in place.
