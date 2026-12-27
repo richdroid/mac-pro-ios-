@@ -400,7 +400,7 @@ struct TVIslandSkip: LiveActivityIntent {
 // which on a locked phone asks for Face ID first, so a thumb a little off the play key got the unlock screen instead
 // (as Chumby's ChumbyRingCardIntent). Unlocked, the island still opens the app.
 struct TVIslandCardIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "What's on the TV"
+    static var title: LocalizedStringResource = "What’s on the TV"
     static var isDiscoverable = false
     static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
     func perform() async throws -> some IntentResult { .result() }
