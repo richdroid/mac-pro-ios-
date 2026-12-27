@@ -23,8 +23,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Draw the Mac Pro launch glow
-        run: swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
       - name: Generate Xcode project
         run: |
           brew install xcodegen

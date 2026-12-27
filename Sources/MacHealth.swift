@@ -891,9 +891,8 @@ struct MacHealthView: View {
             List {
                 // 4 pt lower than the list puts it: it sat 4 pt above every other pushed page's title (CI eb0450b: 51 against 55).
                 Section { PaneHeading(title: title, shown: side != .right, roomAbove: false).padding(.top, 4) }
-                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
+                    .pageNameRow(gap: 33)
                     // The page's usual room under its name (the list's 16 pt put the hero 20 pt under it against 43 elsewhere).
-                    .listSectionSpacing(.custom(33))
                 if side != .right {
                     // Sent here from Control's "Restart the Mac…": the Restart section leads, so the page arrives on it with
                     // nothing scrolling after (gate 12-22: a 0.5 s timer then a scroll was motion after arrival).
@@ -997,6 +996,8 @@ struct MacHealthView: View {
         do {
             let r = try await model.api.macHealth(fresh: watch.active)
             misses.hit(); away = false
+            // The whole page animates on a new report (below, .animation(value: report)): never while it slides on or off.
+            if report != nil { await NavTransit.shared.atRest() }
             report = r
             HealthSummary.shared.set(r)
             if watch.active, let a = watch.askedAt {

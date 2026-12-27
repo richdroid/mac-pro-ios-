@@ -326,6 +326,9 @@ struct AlarmRow<Notes: View>: View {
     var tile: AnyView?
     // One line, shrinking a touch before it would wrap: "6:00 PM · 2 h 40 min before" never breaks mid-phrase.
     var oneLine = false
+    // When a calendar day's event starts, always whole (12-27: it was the end of the title, where a long name cut it off): first on
+    // the line under the name, one line in every posture.
+    var starts: String?
     // The switch held still while its change is with the Chumby (the nap's cancel).
     var locked = false
     let tap: () -> Void
@@ -343,7 +346,13 @@ struct AlarmRow<Notes: View>: View {
                         }
                         .opacity(on ? 1 : 0.5)
                         Text(title).font(.body.weight(.semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true).opacity(on ? 1 : 0.6)
-                        Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(oneLine ? 1 : 2).minimumScaleFactor(oneLine ? 0.85 : 1).opacity(on ? 1 : 0.7)
+                        if let starts {
+                            (Text(starts).fontWeight(.medium) + Text(" · " + detail).foregroundColor(.secondary))
+                                .lineLimit(1).minimumScaleFactor(0.85)
+                            .font(.subheadline).opacity(on ? 1 : 0.6)
+                        } else {
+                            Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(oneLine ? 1 : 2).minimumScaleFactor(oneLine ? 0.85 : 1).opacity(on ? 1 : 0.7)
+                        }
                         notes()
                     }
                 }
@@ -354,6 +363,8 @@ struct AlarmRow<Notes: View>: View {
             Toggle("On", isOn: toggle).labelsHidden().disabled(locked)
                 .overlay(alignment: .top) { if let mark { LandBubble(mark: mark) } }
         }
+        // The divider starts under the row's words (12-27: a calendar day's started at its tile, whose weekday is the first text in it).
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + (tile == nil ? 0 : 56) }
     }
 }
 // A glyph and a line under an alarm, lined up with the text above it so the row's divider stays straight.
@@ -504,7 +515,7 @@ struct NapSection: View {
                 .accessibilityLabel("Set a nap with another time or sound")
                 .opacity(faded ? Self.floor : 1)
             }
-            if let f = model.failed("nap") { FailNote(text: f) }
+            if let f = model.failed("nap") { FailNote(text: f, dismiss: model.dismissal("nap")) }
         }
     }
     var chips: some View {
@@ -520,6 +531,8 @@ struct NapSection: View {
                 .accessibilityLabel("\(m) minute nap")
             }
         }
+        // From the card's inset, not under "10 min" inside its chip.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
     // The nap set, as an alarm: the Nap alarm's own sound and length, or the Chumby's own nap (cmd nap), which has none
     // and nothing to change. The time left is said in whole minutes and moves once a minute, so the row never flickers.
@@ -1142,11 +1155,15 @@ struct AlarmsTab: View {
                 } footer: { SectionFoot(missedWhy) }
             }
             yours
+            // Open flat, under his alarms; folded and upright, after the nap, so the alarms themselves come first.
+            if wide { AlarmRingSettings() }
         } right: {
             // The nap keeps one place, under the calendar's, open or folded, whatever the calendar's doing: it used to
             // cross panes whenever the calendar had nothing listed, so it was never in one place.
             calendar
             nap
+            if !wide { AlarmRingSettings() }
+            PhoneRingSettings()
         }
         .seaList()
         // A nap set or called off moves anything it touches (the next alarm, the chip) in one spring, never in one frame.
@@ -1174,7 +1191,9 @@ struct AlarmsTab: View {
             switch ChumbyModel.pose {
             // A moment late: on the first appearance the posture isn't read yet (PaneReader starts wide), and open
             // upright the pose opened the pane that isn't shown there instead of pushing the page.
-            case "calsettings", "shifts": Task { try? await Task.sleep(nanoseconds: 1_200_000_000); openSettings() }
+            case "calsettings": Task { try? await Task.sleep(nanoseconds: 1_200_000_000); openSettings() }
+            case "shifts": Task { try? await Task.sleep(nanoseconds: 1_500_000_000); scrollTo = "shifts" }
+            case "whenring", "backup": Task { try? await Task.sleep(nanoseconds: 1_500_000_000); scrollTo = "whenring" }
             // For the build's timings of the push: once the launch has settled, Calendar settings opened, taken back and
             // opened again twice, so the first open and the later ones are each timed in the swipe log.
             case "calpushes":
@@ -1195,7 +1214,7 @@ struct AlarmsTab: View {
                     openDay(w.key)
                 }
             case "template": openSettings()
-            case "calday": if let k = wake.plan.first?.key { openDay(k) }
+            case "calday", "caldaymissing": if let k = wake.plan.first?.key { openDay(k) }
             case "caldayaside": if let k = wake.plan.first?.key { openDay(k) }
             // The day's row brought on screen; on film, its switch flipped on (the wake rings too) and back off.
             case "calaside", "calasidefilm":
@@ -1261,6 +1280,9 @@ struct AlarmsTab: View {
             case "editornew": edit(nil)
             // For the build's film: a new alarm made and saved (the editor saves it itself), the list taking it in.
             case "newalarmdemo": Task { try? await Task.sleep(nanoseconds: 2_500_000_000); edit(nil) }
+            // For the build's film (12-25): his first alarm opened, moved seven minutes later and saved (the editor does
+            // both itself); its row must show the new time as the editor closes, never the old one first.
+            case "editsavedemo": Task { try? await Task.sleep(nanoseconds: 2_500_000_000); if let a = mine.first { edit(a) } }
             // His own alarms and the nap brought on screen, folded, for their shot.
             case "alarmsmine", "napset": Task { try? await Task.sleep(nanoseconds: 1_500_000_000); scrollTo = "nap" }
             // For the build's film (the mock's livenap scene, whose saves answer after 4 s): the nap brought on screen and
@@ -1501,7 +1523,7 @@ struct AlarmsTab: View {
             }
             // The end of the card: one row, tapped anywhere, as Channels' Add widgets. Nothing floats over the page, so
             // nothing can cover the Nap chips under it (Richard's Alarms shot, 2026-11-05).
-            AddRow("Add alarm", note: model.stateKnown && mine.isEmpty ? "None of your own yet" : nil) { edit(nil) }
+            AddRow("Add alarm", note: model.stateKnown && mine.isEmpty ? "None of your own yet" : nil, tiles: !mine.isEmpty) { edit(nil) }
             .accessibilityLabel("Add an alarm")
             .zoomSource("new", in: editNS)
         } header: { SectionHead(icon: "alarm", text: "My alarms", color: ChumbyPalette.acc(scheme == .dark)) } footer: {
@@ -1580,12 +1602,12 @@ struct AlarmsTab: View {
                 ForEach(wake.plan) { item in
                     // Only against a recent reading, and never in the build's sample, which has no Chumby behind it.
                     let status = model.stateConfirmed && !CalendarWake.sample ? wake.onDevice(item, in: model.deviceState) : .set
-                    // The event's own time with its name ("Shift at 6:00 PM"), and how far ahead the wake is under it (11-24).
-                    AlarmRow(clock: clockParts(item.wake), title: "\(item.shown) at \(item.start.formatted(date: .omitted, time: .shortened))",
+                    // The event's name, then its own time, never cut (11-24, 12-27), and how far ahead the wake is.
+                    AlarmRow(clock: clockParts(item.wake), title: WakePlanner.shortTitle(item.shown),
                              detail: item.exact ? "Set for this day · \(leadText(item.lead)) before" : "\(leadText(item.lead)) before",
                              on: !item.skipped && item.standsAside == nil,
                              tile: AnyView(AlarmTile(calendarDay: item.wake, on: !item.skipped && item.standsAside == nil)),
-                             oneLine: true,
+                             oneLine: true, starts: "At \(item.start.formatted(date: .omitted, time: .shortened))",
                              tap: { openDay(item.key) },
                              // A day his own earlier alarm has taken reads as off; switching it on brings the wake back.
                              toggle: Binding(get: { !item.skipped && item.standsAside == nil }, set: { on in model.tick(); wake.setRings(item, on, in: model.state) })) {
@@ -1643,14 +1665,16 @@ struct AlarmsTab: View {
                         RowNote(icon: "exclamationmark.circle.fill", text: "Old calendar alarm: \(alarmLabel(a))")
                         Text("·").foregroundStyle(.secondary)
                         Button(removing == a.key ? "Removing…" : "Remove") {
-                            removing = a.key
+                            removing = a.key; model.clearFail("stray")
                             Task { if let why = await model.save(.delete(a)) { model.fail("stray", why) }; removing = nil }
                         }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).disabled(removing != nil)
                     }
                 }
             }
-            if let f = model.failed("stray") { FailNote(text: f) }
+            if let f = model.failed("stray") { FailNote(text: f, dismiss: model.dismissal("stray")) }
             if wake.denied { OpenSettingsButton() }
+            // The week's work schedule goes in where its days are listed (12-27: it was inside Calendar settings, under two other cards).
+            if ShiftImport.macKnown { ShiftImportRows(place: .card).id("shifts") }
         } header: {
             SectionHead(icon: "calendar", text: "Calendar", color: ChumbyPalette.cal(scheme == .dark))
         } footer: {
@@ -1658,6 +1682,37 @@ struct AlarmsTab: View {
             // this message abt it ringing when my phone isnt on esp not twice").
             if let n = wake.note { SectionFoot(n) }
         }
+    }
+}
+// How every alarm rings (12-27): the alarms' own volume and fade were on Sounds, and what
+// this iPhone does when one rings was on Tinker. All of it is on Alarms now, after the alarms themselves.
+struct AlarmRingSettings: View {
+    @EnvironmentObject var model: ChumbyModel
+    static let fades = [(-1, "Chumby default"), (0, "Off"), (5, "5 seconds"), (15, "15 seconds"), (30, "30 seconds"), (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes")]
+    var fades: [(Int, String)] { Self.fades.contains { $0.0 == model.state.fade } ? Self.fades : Self.fades + [(model.state.fade, model.state.fade == 1 ? "1 second" : "\(model.state.fade) seconds")] }
+    var body: some View {
+        // Only once the Chumby has said how loud: a slider at a guessed value would save the guess.
+        if model.state.volume >= 0 {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Alarm volume")
+                    VolumeSlider(level: model.state.volume, step: 5, label: "Alarm volume", bubble: "alarmVolume", commit: { model.change(.volume($0)) }) { _ in
+                        Image(systemName: "alarm.waves.left.and.right.fill").frame(width: 26)
+                    }
+                }
+                .id("whenring")
+                MarkNote(mark: "alarmVolume").noteRow(lead: 0)
+                MenuRow(title: "Fade in", note: nil, selection: Binding(get: { model.state.fade }, set: { v in if v != model.state.fade { model.change(.fade(v)) } })) {
+                    ForEach(fades, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                MarkNote(mark: "fade").noteRow(lead: 0)
+            } header: { SectionHead(icon: "bell", text: "When they ring") }
+        }
+    }
+}
+struct PhoneRingSettings: View {
+    var body: some View {
+        Section { NotifySettings(); BackupAlarmSettings() } header: { SectionHead(icon: "iphone", text: "On this iPhone") }
     }
 }
 // Every section's heading, in every tab and sheet: a glyph and the words in the quiet sub colour. Colour only where it
@@ -1817,7 +1872,7 @@ struct SoundRows: View {
             Picker("Tone", selection: $choice.tone.ticking()) { ForEach(model.state.tones, id: \.self) { Text($0).tag($0) } }
             // Stop while it sounds, and a wheel while the Chumby is asked (12-23).
             ToneTryRow(tone: choice.tone)
-            if let f = model.failed("test") { FailNote(text: f) }
+            if let f = model.failed("test") { FailNote(text: f, dismiss: model.dismissal("test")) }
         }
         if kind == "stream" {
             if model.state.streams.isEmpty { Text("Add a radio stream on the Sounds tab first.").foregroundStyle(.secondary) }
@@ -1899,6 +1954,10 @@ struct AlarmEditor: View {
     @State private var problem: String?
     @State private var loaded = false
     @State private var justOnce = false
+    // The ring the sheet was opened for, kept for as long as it is up (12-25: asked for again on every pass, the sheet's
+    // whole content went, Cancel and Set included, when the Chumby turned unreachable or the ring came within 3 minutes
+    // while he was choosing; the sheet's own Set says why it can't be done then).
+    @State private var onceDue: Date?
     // His no-work alarm (NoWorkDefault, ruling 12-04): rings on days off, stays quiet on shift days, never takes one.
     @State private var noWork = false
     @FocusState private var labelFocused: Bool
@@ -1983,12 +2042,15 @@ struct AlarmEditor: View {
                 .onAppear { if !loaded { load(); loaded = true }; model.editingAlarm = true; posedJustOnce() }
                 .onDisappear { model.editingAlarm = false }
                 .fillCover(isPresented: $justOnce) { justOnceSheet }
+                .onChange(of: justOnce) { _, up in if !up { onceDue = nil } }
             }
     }
     // "Just this once" for this alarm's next ring, presented by the editor itself (the row that opens it sits far down a
     // lazy form, so a sheet of the row's own isn't there until it's been scrolled to).
     @ViewBuilder var justOnceSheet: some View {
-        if let original, case .ok(_, let due, _) = model.justOnceOffer(for: original) { JustOnceSheet(original: original, due: due).environmentObject(model) }
+        if let original, let due = onceDue ?? { if case .ok(_, let d, _) = model.justOnceOffer(for: original) { return d }; return nil }() {
+            JustOnceSheet(original: original, due: due).environmentObject(model)
+        }
     }
     // For the shot: the sheet, and in it Set with the Chumby's one skip already on another alarm.
     func posedJustOnce() {
@@ -2096,7 +2158,7 @@ struct AlarmEditor: View {
                     case .note(let why): Section { Text(why).font(.subheadline).foregroundStyle(.secondary) } header: { SectionHead(icon: "clock.arrow.circlepath", text: "Just this once") }
                     case .ok(_, let due, let warning):
                         Section {
-                            Button { justOnce = true } label: {
+                            Button { onceDue = due; justOnce = true } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Set this ring’s time or sound").foregroundStyle(.tint)
                                     Text("\(dayWord(due)) at \(due.formatted(date: .omitted, time: .shortened)) only. It repeats as usual after.").font(.subheadline).foregroundStyle(.secondary)
@@ -2177,11 +2239,14 @@ struct AlarmEditor: View {
         }
         if calendarTemplate {
             // The saved set if there is one, else how the first calendar alarm rings now.
-            if let t = model.state.calTpl ?? CalendarWake.shared.storedSettings ?? model.state.alarms.first(where: { $0.isCalendar && !$0.isOwn }) { alarm = t }
+            if let t = CalendarWake.shared.sharedSettings(model.state) ?? model.state.alarms.first(where: { $0.isCalendar && !$0.isOwn }) { alarm = t }
         } else if let original { alarm = original }
         // The build's shot of a new alarm being set for a new time, so "Saving turns off …" can be seen.
         if original == nil && !calendarTemplate && ["editornew", "newalarmdemo"].contains(ChumbyModel.pose) { alarm.time = "330"; alarm.when = "weekday" }
         if original == nil && !calendarTemplate && !nap && ChumbyModel.pose == "newalarmdemo" { Task { try? await Task.sleep(nanoseconds: 3_500_000_000); save() } }
+        if original != nil && !calendarTemplate && !nap && ChumbyModel.pose == "editsavedemo" {
+            Task { try? await Task.sleep(nanoseconds: 2_500_000_000); time = time.addingTimeInterval(7 * 60); try? await Task.sleep(nanoseconds: 1_500_000_000); save() }
+        }
         let m = alarm.localMinutes
         time = Calendar.current.date(bySettingHour: m / 60 % 24, minute: m % 60, second: 0, of: Date()) ?? Date()
         if let d = Alarm.dayKeys.firstIndex(of: alarm.when) { day = d; repeatMode = "day" } else { repeatMode = alarm.when }

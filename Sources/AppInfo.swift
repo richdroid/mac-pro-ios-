@@ -111,7 +111,7 @@ struct AppInfoView: View {
         return ScrollViewReader { proxy in
         List {
             Section { PaneHeading(title: "App Info", shown: side != .right) }
-                .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
+                .pageNameRow()
             if side != .right, let app { Section { header(app).place("header") } }
             if let history, side != .right {
                 whatsNew(history)
@@ -318,6 +318,8 @@ struct AppInfoView: View {
         while !Task.isCancelled {
             do {
                 let got = try await model.api.ipaInfo(file)
+                // The page is drawn from what was kept: the Mac's answer moves its rows once the slide is over.
+                if answer != nil { await NavTransit.shared.atRest() }
                 if got != answer { withAnimation(Motion.quick) { answer = got } }
                 Self.keep(file, got)
                 tries += 1

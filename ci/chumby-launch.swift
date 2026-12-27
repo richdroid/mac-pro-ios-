@@ -1,4 +1,4 @@
-// The Chumby launch screen's sea and wordmark as PNGs, drawn from the SVGs kept in their imagesets. The launch screen drew
+// The Chumby launch screen's sea and ghost octopus as PNGs, drawn from the SVGs kept in their imagesets. The launch screen drew
 // nothing but black from the SVGs themselves, so it gets plain pictures, and the SVGs are taken out of the build once drawn.
 // Only what those files use is read: one rect, radial gradients, circles, and paths of M, L, Q and Z with translate and scale.
 // Usage: swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
@@ -100,8 +100,9 @@ func draw(_ svg: String, scale: CGFloat, opaque: Bool, to url: URL) {
 }
 
 let assets = CommandLine.arguments[1]
-// The sea is soft all over, so @2x serves every phone and keeps the launch picture small; the wordmark gets both.
-for (set, scales, opaque) in [("LaunchSea", [2], true), ("LaunchWord", [2, 3], false)] {
+// The sea is soft all over, so @1x serves every phone; the ghost has an edge and gets @2x. Together about 16 MB unpacked:
+// iOS draws no launch screen whose pictures come to more than 25.
+for (set, scales, opaque) in [("LaunchSquare", [1], true), ("LaunchGhost", [2], false)] {
     let dir = URL(fileURLWithPath: "\(assets)/\(set).imageset")
     for name in [set, set + "-dark"] {
         let src = dir.appendingPathComponent(name + ".svg")

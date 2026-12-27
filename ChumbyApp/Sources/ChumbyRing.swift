@@ -27,9 +27,15 @@ enum RingLink {
                      birdsong: (d["birdsong"] as? NSNumber)?.boolValue == true ? true : nil)
     }
     static func fromMac(_ any: Any?) async {
-        guard let s = state(any) else { await ChumbyRingCard.over(); return }
+        // 12-25: every trace of the ring this is about, and of no other (RingTidy): an end takes the card and "Alarm
+        // ringing" with it; the quiet line for a ring that ended without him stays, nothing does for one he stopped.
+        if let w = RingTidy.word(any) {
+            if w.kind == .snoozed, let d = any as? [String: Any], let s = state(d["now"] ?? d) { await ChumbyRingCard.show(s) }
+            await ChumbyRingCard.tidy(w)
+            return
+        }
+        guard let s = state(any) else { return }
         await ChumbyRingCard.show(s)
-        if s.snoozed { await ChumbyRingCard.clearNotice() }
     }
     static func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
 
@@ -41,9 +47,30 @@ enum RingLink {
     @MainActor static func start() {
         guard !started, !ChumbyNotify.shared.staged else { return }
         started = true
-        Task { for await t in Activity<ChumbyRingAttributes>.pushToStartTokenUpdates { await ChumbyNotify.shared.tellMac(["kind": "ring-start", "token": hex(t), "sound": ChumbyNotify.ringSound]) } }
+        Task { for await t in Activity<ChumbyRingAttributes>.pushToStartTokenUpdates { oweStart(t) } }
         Task { for await a in Activity<ChumbyRingAttributes>.activityUpdates { listen(a) } }
         for a in Activity<ChumbyRingAttributes>.activities { listen(a) }
+        reconcile()
+    }
+    // What the Mac needs to reach this phone's cards, owed until it has it (RingPost, 12-25): the address that starts one,
+    // and each card's own. Taken again from the cards themselves at every wake and opening, so one whose first sending was
+    // lost with the app is sent all the same.
+    @MainActor private static func oweStart(_ t: Data) { RingPost.shared.owe("start", ["kind": "ring-start", "token": hex(t), "sound": ChumbyNotify.ringSound, "ends": 1]) }
+    @MainActor private static func oweCard(_ a: Activity<ChumbyRingAttributes>, _ t: Data) {
+        // A scheduled card's token goes as its own kind with its ring's second, so the Mac keeps it for that ring
+        // rather than ending it as a card left over (and a Mac too old to know the kind leaves it alone). iOS hands a
+        // scheduled card its token only once it has come up (12-03: none reached the Mac while it waited).
+        if isPlanned(a) {
+            RingPost.shared.owe("card:" + a.id, ["kind": "ring-card-planned", "id": a.id, "token": hex(t), "at": Int(a.content.state.at), "sound": ChumbyNotify.ringSound, "ends": 1]) {
+                reported.insert(a.id)
+                if a.activityState != .pending { await tidy() }
+            }
+        } else { RingPost.shared.owe("card:" + a.id, ["kind": "ring-activity", "id": a.id, "token": hex(t), "sound": ChumbyNotify.ringSound, "ends": 1]) }
+    }
+    @MainActor static func reconcile() {
+        guard started else { return }
+        if let t = Activity<ChumbyRingAttributes>.pushToStartToken { oweStart(t) }
+        for a in Activity<ChumbyRingAttributes>.activities where a.activityState != .ended && a.activityState != .dismissed { listen(a); if let t = a.pushToken { oweCard(a, t) } }
     }
     @MainActor static func listen(_ a: Activity<ChumbyRingAttributes>) {
         guard a.activityState == .active || a.activityState == .stale || a.activityState == .pending, heard.insert(a.id).inserted else { return }
@@ -57,15 +84,11 @@ enum RingLink {
                 if live.contains(where: { isPlanned($0) && !reported.contains($0.id) }) { try? await Task.sleep(nanoseconds: 3_000_000_000) }
                 await tidy()
             }
-            // A scheduled card's token goes as its own kind with its ring's second, so the Mac keeps it for that ring
-            // rather than ending it as a card left over (and a Mac too old to know the kind leaves it alone). iOS hands a
-            // scheduled card its token only once it has come up (12-03: none reached the Mac while it waited).
-            for await t in a.pushTokenUpdates {
-                if planned {
-                    if await ChumbyNotify.shared.tellMac(["kind": "ring-card-planned", "id": a.id, "token": hex(t), "at": Int(a.content.state.at), "sound": ChumbyNotify.ringSound]) { reported.insert(a.id) }
-                    if a.activityState != .pending { await tidy() }
-                } else { await ChumbyNotify.shared.tellMac(["kind": "ring-activity", "id": a.id, "token": hex(t), "sound": ChumbyNotify.ringSound]) }
-            }
+            for await t in a.pushTokenUpdates { oweCard(a, t) }
+        }
+        Task {
+            // Gone from the phone: nothing is owed for it any more.
+            for await s in a.activityStateUpdates where s == .ended || s == .dismissed { RingPost.shared.drop("card:" + a.id); break }
         }
     }
     // The cards showing (a scheduled one still waiting isn't).
@@ -110,6 +133,7 @@ enum RingLink {
     }
     // The card for `slot` (nil: none wanted), and its id when one is waiting for it.
     @MainActor static func schedule(_ slot: RingSchedule.Slot?, front: Bool) async -> String? {
+        // (one whose ring is beginning is never taken away here: RingSchedule.beginning, RingPlanner.apply)
         var kept: Activity<ChumbyRingAttributes>?
         for a in waiting {
             if let slot, kept == nil, fits(a, slot), a.content.state.name == BackupPlan.shown(slot.name), a.content.state.sound == slot.sound { kept = a }
@@ -121,7 +145,7 @@ enum RingLink {
         let w = RingSchedule.words(slot)
         let alert = AlertConfiguration(title: LocalizedStringResource(stringLiteral: w.title), body: LocalizedStringResource(stringLiteral: w.body), sound: .default)
         do {
-            let a = try Activity.request(attributes: ChumbyRingAttributes(id: planID(slot)), content: ActivityContent(state: state, staleDate: slot.at.addingTimeInterval(31 * 60)),
+            let a = try Activity.request(attributes: ChumbyRingAttributes(id: planID(slot)), content: ActivityContent(state: state, staleDate: slot.fire.addingTimeInterval(RingTidy.holds)),
                                          pushType: .token, style: .standard, alertConfiguration: alert, start: slot.fire)
             listen(a)
             return a.id
@@ -134,11 +158,12 @@ enum RingLink {
     // puts one up itself, so the Lock Screen has it once the phone is put down.
     @MainActor static func ensure(_ s: ChumbyRingAttributes.ContentState) {
         guard !ChumbyNotify.shared.staged, ChumbyNotify.shared.enabled, ChumbyRingCard.all.isEmpty, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let content = ActivityContent(state: s, staleDate: Date().addingTimeInterval(31 * 60))
+        let content = ActivityContent(state: s, staleDate: RingTidy.stale(until: s.snoozed ? s.again : nil, now: Date()))
         if let made = try? Activity.request(attributes: ChumbyRingAttributes(id: String(Int(s.at))), content: content, pushType: .token) { listen(made) }
     }
     #else
     @MainActor static func start() {}
+    @MainActor static func reconcile() {}
     @MainActor static func ensure(_ s: ChumbyRingAttributes.ContentState) {}
     @MainActor static var waitingAt: Date? { nil }
     @MainActor static func endWaiting(at seconds: [Double]) async {}
@@ -249,8 +274,14 @@ struct RingScreen: View {
     @State private var stopping = false
     @State private var snoozing = false
     @State private var nothing = false
+    // How the ring ended ("Stopped on the Chumby"), said in the status line's place for a moment before the page goes: it
+    // used to go in silence the instant the line went empty (12-25).
+    @State private var ending: String?
+    @State private var endedAt = Date.distantPast
     // The Chumby's readings as the page opened: one more is the first it has heard since.
     @State private var readingsAtOpen: Int?
+    // "Can't reach the Chumby. Stop it there." was said of the Stop on its way: when it lands after all, the page says so.
+    @State private var saidCannot = false
 
     var live: Shown? {
         guard let r = model.sys.ringing else { return nil }
@@ -262,11 +293,27 @@ struct RingScreen: View {
     var shown: Shown? { live ?? frozen ?? hinted }
     var dark: Bool { scheme == .dark }
     // Out of reach: the page says so and offers no key that can't land (as the small card does).
-    var away: Bool { model.unreachable && !stopping }
-    var failure: String? { ChumbyModel.pose == "ringfail" ? "Didn’t stop. \(ChumbyWords.notAnswering)." : model.failed("ring") }
+    var away: Bool { model.unreachable && !stopping && !over }
+    // Nothing to do here any more: over, or nothing was ringing.
+    var over: Bool { nothing || ending != nil }
+    var failure: String? { ChumbyModel.pose == "ringfail" ? "Didn’t stop. \(ChumbyWords.notAnswering)." : ending == nil ? model.failed("ring") : nil }
     func close() { model.ringHint = nil; model.ringScreen = false }
+    func leave() {
+        guard ending == nil else { return }
+        // A backup beep took over from the ring: Home's card for it has the Stop, so the page is out of the way at once.
+        if model.birdsong != nil { close(); return }
+        endedAt = Date()
+        withAnimation(.easeOut(duration: 0.2)) { ending = RingEndWords.say(model.ringEnds, name: frozen?.name, stoppedHere: RingDesk.confirmed(RingDesk.stoppedKey), now: Date()) }
+        if ending == RingEndWords.unknown { Task { await model.askRingEnds() } }
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(RingEndWords.shown * 1_000_000_000))
+            // (ringing again meanwhile: the words above are gone and the page is a ringing page)
+            if ending != nil { close() }
+        }
+    }
 
     var status: String {
+        if let ending { return ending }
         if nothing { return "Nothing is ringing now" }
         // (or, once the Chumby says it holds the Stop for its panel, that it is waiting)
         if stopping { return model.ringWorking == RingFollow.waitingWords ? RingFollow.waitingWords : "Stopping…" }
@@ -280,7 +327,7 @@ struct RingScreen: View {
     // Through a snooze with time left, when it rings again: the status line counts it down to the second (12-03, Richard:
     // only the minute showed until the snooze lapsed), with the clock time it ends after it.
     var again: Date? {
-        guard !nothing, !stopping, model.ringWorking == nil, !away, let s = shown, s.snoozed, let u = s.until, u > Date() else { return nil }
+        guard !over, !stopping, model.ringWorking == nil, !away, let s = shown, s.snoozed, let u = s.until, u > Date() else { return nil }
         return u
     }
     var title: String {
@@ -360,15 +407,22 @@ struct RingScreen: View {
         // Gone by any road (closed here, or the page under it put away): the model is told, so it can come up again.
         .onDisappear { if model.ringScreen { model.ringHint = nil; model.ringScreen = false } }
         .onChange(of: live) { _, l in
-            if let l { sawRing = true; nothing = false; frozen = l }
-            // Over (stopped here, on the Chumby, or played out): the page has nothing left to offer.
-            else if sawRing && !stopping { close() }
+            if let l { sawRing = true; nothing = false; if ending != nil { ending = nil; stopping = false }; frozen = l }
+            // Over (stopped on the Chumby, by the card or Siri, or played out): the page has nothing left to offer. It says
+            // how it ended, then goes.
+            else if sawRing && !stopping { leave() }
+        }
+        .onChange(of: model.ringCannot) { _, c in if c != nil { saidCannot = true } }
+        // How it ended came a moment after the page had begun to go: its last words say it.
+        .onChange(of: model.ringEnds) { _, e in
+            guard ending == RingEndWords.unknown, Date().timeIntervalSince(endedAt) < RingEndWords.refined else { return }
+            withAnimation(.easeOut(duration: 0.2)) { ending = RingEndWords.say(e, name: frozen?.name, stoppedHere: nil, now: Date()) }
         }
         // Opened from a tap, and the first reading taken since says nothing is ringing (stopped on the Chumby meanwhile,
         // or an old notification): said, then out of the way. Decided by a reading, never by a clock: on a slow link the
         // page waits, saying it is reaching the Chumby, with the keys there to be used.
         .onChange(of: model.ringReadings) { _, n in
-            guard n > (readingsAtOpen ?? n), model.sys.ringing == nil, !sawRing, !stopping, !nothing, ChumbyModel.pose.isEmpty else { return }
+            guard n > (readingsAtOpen ?? n), model.sys.ringing == nil, !sawRing, !stopping, !over, ChumbyModel.pose.isEmpty else { return }
             withAnimation(.snappy) { nothing = true }
             Task {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -399,7 +453,7 @@ struct RingScreen: View {
     // The clock and the alarm, on the app's own card, so every word has the same ground under it whatever the sea is
     // doing behind (bare on the light sea, the orange and the grey lines fell to about 2.5:1 over its coral and mint).
     func face(big: CGFloat) -> some View {
-        let quiet = shown?.snoozed == true || nothing || away
+        let quiet = shown?.snoozed == true || over || away
         return VStack(spacing: 4) {
             // He rattles while it rings and sleeps through a snooze.
             // His rattle dies away over a quarter second when the alarm is snoozed or stopped, and his eyes close with
@@ -417,9 +471,15 @@ struct RingScreen: View {
             // One line that changes hands: the old words are gone before the new ones come. A Stop or Snooze the Chumby
             // didn't take is said here, in the line's own place, so the page never grows past the display.
             ZStack {
-                if let f = failure, !stopping {
-                    Label(f, systemImage: "exclamationmark.circle.fill").font(.custom("Trebuchet MS", size: 17).weight(.bold))
-                        .foregroundStyle(ChumbyPalette.warn(dark)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                if let f = failure, !stopping || model.ringCannot != nil {
+                    // (on one line folded too, a little smaller: on two, the card grew and everything under it moved; film, 12-25)
+                    ViewThatFits(in: .horizontal) {
+                        Label(f, systemImage: "exclamationmark.circle.fill").font(.custom("Trebuchet MS", size: 17).weight(.bold)).lineLimit(1).fixedSize()
+                        Label(f, systemImage: "exclamationmark.circle.fill").font(.custom("Trebuchet MS", size: 15).weight(.bold)).lineLimit(1).fixedSize()
+                        Label(f, systemImage: "exclamationmark.circle.fill").font(.custom("Trebuchet MS", size: 17).weight(.bold))
+                            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    }
+                        .foregroundStyle(ChumbyPalette.warn(dark))
                         .id("failure")
                         .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.12)), removal: .opacity.animation(.easeOut(duration: 0.1))))
                 } else {
@@ -447,7 +507,7 @@ struct RingScreen: View {
             // of the ring yet): the card is its full size from the start, so nothing on it moves when they arrive. Before,
             // the card grew under "Reaching the Chumby…" as it left, and those words crossed the clock for three frames
             // (film, 11-20).
-            let reaching = shown == nil && !nothing && !away
+            let reaching = shown == nil && !over && !away
             if shown != nil || reaching {
                 Text(reaching ? " " : title).font(.custom("Trebuchet MS", size: 26).weight(.bold)).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
                     .contentTransition(.opacity)
@@ -486,7 +546,7 @@ struct RingScreen: View {
     @ViewBuilder var keys: some View {
         let snoozed = shown?.snoozed == true
         VStack(spacing: 14) {
-            if !snoozed && !nothing && !away {
+            if !snoozed && !away {
                 Button { snooze() } label: {
                     // The mark and the word are one piece: when the snooze's length arrives beside them they move over
                     // together (as a Label, the word jumped and the symbol slid across it; film, 11-20).
@@ -515,10 +575,12 @@ struct RingScreen: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             // "Stop" in every state, as every other place says it: stopping a snoozed alarm ends it for good.
-            if !nothing && !away { SlideToStop(busy: stopping) { stop() }.transition(.opacity) }
+            if !away { SlideToStop(busy: stopping) { stop() }.transition(.opacity) }
         }
+        // Over, the keys fade where they are and keep their room: folded, the card slid down over them as they went (film, 12-25).
+        .opacity(over ? 0 : 1).allowsHitTesting(!over).accessibilityHidden(over)
         .animation(ChumbyModel.ringSpring, value: snoozed)
-        .animation(.snappy, value: nothing)
+        .animation(.snappy, value: over)
         .animation(.snappy, value: away)
     }
 
@@ -527,6 +589,7 @@ struct RingScreen: View {
         // For the build's logs: which side of the press a late frame is on.
         SwipeLog.mark("ring page: Stop pressed")
         withAnimation(.easeOut(duration: 0.2)) { stopping = true }
+        saidCannot = false
         Task {
             // "Stopping…" is held long enough to be read, however quickly the Chumby answers.
             async let held: Void? = try? await Task.sleep(nanoseconds: 600_000_000)
@@ -534,7 +597,11 @@ struct RingScreen: View {
             _ = await held
             // Taken: the page goes with the key still at the far end (springing it back as the page leaves read as a
             // Stop undone). Not taken: the key returns, ready to slide again, and the status line says why.
-            if ok { close() } else { withAnimation(.easeOut(duration: 0.2)) { stopping = false } }
+            // (after "Can't reach the Chumby. Stop it there." it says it did stop first: the page went on those words, film 12-25)
+            if ok, saidCannot { leave() } else if ok { close() } else {
+                withAnimation(.easeOut(duration: 0.2)) { stopping = false }
+                if live == nil, sawRing { leave() }   // over by another road while the Stop was on its way
+            }
         }
     }
     func snooze() {

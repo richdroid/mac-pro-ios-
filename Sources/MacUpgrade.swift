@@ -376,6 +376,9 @@ struct UpgradeView: View {
     @State private var password = ""
     @State private var sending = false
     @State private var started: String?
+    // When the Mac took the press, and whether it has been seen under way since: "Started." is taken back by these.
+    @State private var startedAt: Date?
+    @State private var sawUnderWay = false
     @State private var failure: String?
     // Minutes: the Mac is usually back within this of going quiet to install.
     static let backWithin = 45
@@ -558,6 +561,14 @@ struct UpgradeView: View {
         do { checks = try await model.api.macChecks() }
         catch { if asked { checkFail = "Not checked: " + AppModel.say(error) } else { checks = nil } }
     }
+    // After each reading: "Started." stands only while the Mac's own word bears it out (UpgradeLatch).
+    func latch() {
+        guard started != nil, let at = startedAt, let f = feed.value, feed.lastRead.map({ $0 > at }) ?? false else { return }
+        if f.underWay { sawUnderWay = true }
+        guard let words = UpgradeLatch.say(UpgradeLatch.now(phase: f.phase, sawUnderWay: sawUnderWay, since: Date().timeIntervalSince(at))) else { return }
+        withAnimation(Motion.quick) { started = nil; failure = words }
+        startedAt = nil; Haptic.fire(.fail)
+    }
     func go() {
         let p = password; password = ""
         guard !p.isEmpty || !model.pose.isEmpty, !sending else { return }
@@ -567,7 +578,7 @@ struct UpgradeView: View {
             // The build's shots never reach a Mac.
             if !model.pose.isEmpty { try? await Task.sleep(nanoseconds: 800_000_000); started = "Started. The Mac downloads the update, then restarts by itself."; return }
             if let e = await model.runSealed("upgrade-go", secret: p, extra: ["confirm": true]) { failure = e }
-            else { started = "Started. The Mac downloads the update, then restarts by itself."; await feed.read(model.api, query: "?fresh=1") }
+            else { started = "Started. The Mac downloads the update, then restarts by itself."; startedAt = Date(); sawUnderWay = false; await feed.read(model.api, query: "?fresh=1"); latch() }
         }
     }
 
@@ -591,7 +602,7 @@ struct UpgradeView: View {
     func loop() async {
         if let p = posed { feed.set(p.feed); await check(); return }
         while !Task.isCancelled {
-            if !model.screenOpen { await feed.read(model.api) }
+            if !model.screenOpen { await feed.read(model.api); latch() }
             if checks == nil, feed.value?.phase == "ready" { await check() }
             try? await Task.sleep(nanoseconds: UInt64((feed.value?.underWay == true ? 5 : 15) * 1e9))
         }

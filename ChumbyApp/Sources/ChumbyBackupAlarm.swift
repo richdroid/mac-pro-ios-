@@ -226,6 +226,13 @@ final class ChumbyBackupAlarm: ObservableObject {
         sync(rings: BackupPlan.rings(in: s, now: Date()), escalation: BackupPlan.Escalation(s.escalate), ends: s.ends,
              length: { n in lengths[n].map { $0 > 0 ? $0 : 30 } ?? 30 })
     }
+    // From the Mac's push alone (BackupPlan.pushed): the rings kept, with its own in place of those it speaks for. Answers
+    // the whole list, for the phone's own notices (RingPlanner).
+    func sync(pushed p: BackupPlan.Pushed) -> [BackupPlan.Ring] {
+        let rings = BackupPlan.merged(kept: wanted ?? [], p)
+        sync(rings: rings, escalation: p.escalation)
+        return rings
+    }
     // The setting changed: start or stop at once, from the rings last read.
     func settingsChanged() { queue { [self] in await apply() } }
     // Every wake of the app (launch, foreground, background refresh, the Mac's push at the ring): arm again from the rings
@@ -654,12 +661,17 @@ struct BackupAlarmSettings: View {
         return Calendar.current.isDateInToday(d) ? t : d.formatted(.dateTime.weekday(.abbreviated)) + " " + t
     }
     var body: some View {
-        Section {
+        Group {
             // 12-11: the ring itself, as iOS's own alarm, with the Chumby's Stop and Snooze (BackupPlan.shownRings).
             // Off by default since 12-12: the ring is the card and its notification, as before 12-11.
             Toggle(isOn: $showing) { TwoLine("Silent alarm while it rings", "Shows the ring as a silent iPhone alarm, even in Focus. The Chumby is the sound.") }
                 .padding(.trailing, 2)
                 .onChange(of: showing) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
+                .task { ChumbyBackupAlarm.shared.refreshStatus() }
+                #if canImport(UIKit)
+                // back from Settings having allowed it: the link goes at once
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in ChumbyBackupAlarm.shared.refreshStatus() }
+                #endif
             Toggle(isOn: $enabled) { TwoLine("Backup alarm", (backup.status == .on && enabled ? backup.next : nil).map { "Next: " + Self.when($0) } ?? "Rings full screen, through Silent.") }
                 .padding(.trailing, 2)
                 .onChange(of: enabled) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
@@ -674,12 +686,7 @@ struct BackupAlarmSettings: View {
                 Link("Allow alarms in Settings", destination: u)
             }
             #endif
-        } header: { SectionHead(icon: "alarm.fill", text: "On iPhone") }
-        .task { ChumbyBackupAlarm.shared.refreshStatus() }
-        #if canImport(UIKit)
-        // back from Settings having allowed it: the link goes at once
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in ChumbyBackupAlarm.shared.refreshStatus() }
-        #endif
+        }
     }
 }
 

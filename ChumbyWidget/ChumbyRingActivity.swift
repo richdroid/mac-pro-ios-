@@ -11,7 +11,8 @@ enum RingCardLook {
     static let soft = Color.white.opacity(0.72), peach = ChumbyPalette.hex(0xffb38f)
     static func face(_ size: CGFloat, bold: Bool = true) -> Font { .custom("Trebuchet MS", size: size).weight(bold ? .bold : .regular) }
     static func time(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
-    // "Ringing", "Snoozed", and for a card nothing has reached in a long while, only what is known. A snooze with time
+    // "Ringing", "Snoozed", and for a card nothing has reached in three minutes (12-25; it was half an hour), only what is
+    // known: when it rang. A snooze with time
     // left says how long, live, in its own line (RingHeadline): "Snoozed · rings again in 4:32".
     // A press on its way is said once, in the key pressed (gate, 12-12): the line over the name says what the Chumby is
     // doing, which is still ringing (or snoozed) until it answers.
@@ -233,16 +234,17 @@ struct RingLockCard: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(state.title).font(RingCardLook.face(22)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
                             // a press that didn't land is never dropped for room
-                            if state.problem != nil, !stale { under }
+                            if state.problem != nil { under }
                         }
                     }
                 }
                 Spacer(minLength: 4)
             }
-            .padding(.horizontal, Self.side).padding(.top, Self.edge).padding(.bottom, stale ? Self.edge : 0)
-            // A card nothing has reached in half an hour can't say what the Chumby is doing: no keys that may do nothing.
-            // The birdsong has Stop only, as a snooze has: there is nothing to snooze.
-            if !stale { RingKeys(snoozed: state.snoozed || state.birdsong == true, working: state.working, reach: EdgeInsets(top: 10, leading: Self.side, bottom: Self.edge, trailing: Self.side)) }
+            .padding(.horizontal, Self.side).padding(.top, Self.edge)
+            // The birdsong has Stop only, as a snooze has: there is nothing to snooze. So has a card nothing has reached for
+            // three minutes (12-25): it says when it rang, not that it rings, and Stop still goes to the Chumby, which
+            // answers whether anything rings; on "nothing" the card goes.
+            RingKeys(snoozed: state.snoozed || state.birdsong == true || stale, working: state.working, reach: EdgeInsets(top: 10, leading: Self.side, bottom: Self.edge, trailing: Self.side))
         }
         // Under everything, the whole card: a touch that misses the keys does nothing (ChumbyRingCardIntent), where iOS
         // would open the app and ask for Face ID.
@@ -253,7 +255,7 @@ extension RingLockCard {
     // Under the name: a press that didn't land, in the warn colour, in place of the time and sound while it stands (so
     // the card stays inside 160 pt: gate, 12-02); else the time and what it plays.
     @ViewBuilder var under: some View {
-        if let p = state.problem, !stale {
+        if let p = state.problem {
             Label(p, systemImage: "exclamationmark.circle.fill").font(RingCardLook.face(14, bold: false))
                 .foregroundStyle(ChumbyPalette.warn(true)).lineLimit(1).minimumScaleFactor(0.8)
         } else {
@@ -306,11 +308,11 @@ struct RingIslandBottom: View {
     let stale: Bool
     var body: some View {
         VStack(spacing: 8) {
-            if let p = state.problem, !stale {
+            if let p = state.problem {
                 Text(p).font(RingCardLook.face(13, bold: false)).foregroundStyle(ChumbyPalette.warn(true)).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
             }
-            if !stale { RingKeys(snoozed: state.snoozed || state.birdsong == true, height: 44, size: 17, working: state.working, reach: EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0)) }
+            RingKeys(snoozed: state.snoozed || state.birdsong == true || stale, height: 44, size: 17, working: state.working, reach: EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0))
         }
     }
 }

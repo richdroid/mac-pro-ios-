@@ -3,12 +3,18 @@ import UserNotifications
 #if canImport(AlarmKit)
 import AlarmKit
 #endif
+#if os(iOS) && !targetEnvironment(macCatalyst)
+import ActivityKit
+#endif
 
 // The Chumby app's notification extension (11-26). One job: when the Mac's notice says a ring was stopped on the Chumby
 // itself (push.js ringRestate, `ring: {over, stopped, at}`, sent with mutable-content), cancel this phone's backup alarm
 // for that ring. The app does the same when it is running; this is for when he has force-quit it, which leaves iOS
 // handing the app nothing, and the backup rang minutes after he had woken to the Chumby. The backup's id is made from
 // its ring's minute (BackupPlan.stableID), so the notice's `at` is all this needs. The notice itself is shown unchanged.
+// 12-25: and what else is left of that ring on the phone goes here too, for when iOS doesn't wake the app: its other
+// notices, its Lock Screen card if this extension is let see it, and this notice itself when it says to leave nothing (he
+// stopped or snoozed it with his own hand). RingTidy (ChumbyAPI.swift) decides, the same as in the app.
 // What it did goes to the Mac's log ("ring: phone extension ...") so the first real Stop shows whether it works.
 final class NotificationService: UNNotificationServiceExtension {
     private var handler: ((UNNotificationContent) -> Void)?
@@ -20,15 +26,27 @@ final class NotificationService: UNNotificationServiceExtension {
         let t0 = Date()
         // 12-11: a ring over by any road (a Stop, played out, snoozed on the Chumby: push.js ringRestate, all with `at`) ends
         // the ring's own alarm still showing for it; a Stop takes the backups too.
+        let info = request.content.userInfo
+        let ring = info["ring"] as? [String: Any]
+        let word = RingTidy.word(info["ring"])
         let outcome: String
-        switch BackupPlan.signal(request.content.userInfo, now: Date()) {
+        switch BackupPlan.signal(info, now: Date()) {
         case .stopped(_, let at?)?: outcome = BackupStop.cancel(ringAt: at) + "; " + BackupStop.endShown(ringAt: at, all: true)
         case .over(let at?)?: outcome = BackupStop.endShown(ringAt: at)
         default: finish(); return
         }
         Task {
-            await MacLog.diag(["from": "extension", "press": outcome.hasPrefix("shown") ? "ring over" : "stop on the Chumby", "outcome": outcome, "ms": Int(Date().timeIntervalSince(t0) * 1000)])
+            var said = outcome
+            if let word { said += "; " + (await RingLeft.clear(word, but: request.identifier)) }
+            // The notice first, then the Mac's log: with no way to the Mac the log would hold it back for 8 s.
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
             self.finish()
+            // Up for a moment, then gone, with the app or without it.
+            if let word, word.kind != .ended, (ring?["clear"] as? NSNumber)?.boolValue == true {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                said += ", itself " + (await RingLeft.remove(request.identifier) ? "too" : "not seen")
+            }
+            await MacLog.diag(["from": "extension", "press": outcome.hasPrefix("shown") ? "ring over" : "stop on the Chumby", "outcome": said, "ms": ms])
         }
     }
     override func serviceExtensionTimeWillExpire() { finish() }
@@ -36,6 +54,43 @@ final class NotificationService: UNNotificationServiceExtension {
         guard let h = handler, let c = content else { return }
         handler = nil
         h(c)
+    }
+}
+
+// What a ring that is over has left on the phone.
+enum RingLeft {
+    static let ringID = "chumby-ring"
+    static func clear(_ w: RingTidy.Word, but mine: String) async -> String {
+        var cards = "cards: none here"
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        // Whether iOS shows an app's cards to its notification extension isn't documented: the count tells the Mac's log.
+        let seen = Activity<ChumbyRingAttributes>.activities.filter { $0.activityState != .pending }
+        var ended = 0
+        for a in seen where RingTidy.ends(cardAt: a.content.state.at, w) { await a.end(nil, dismissalPolicy: .immediate); ended += 1 }
+        cards = "cards: \(seen.count) seen, \(ended) ended"
+        #endif
+        let ids = await delivered().filter { n in
+            n.request.identifier != mine && (RingTidy.notice(id: n.request.identifier, info: n.request.content.userInfo, ringID: ringID).map { RingTidy.takes($0, w, card: true) } ?? false)
+        }.map(\.request.identifier)
+        if !ids.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids) }
+        return cards + ", notices: \(ids.count) taken"
+    }
+    static func remove(_ id: String) async -> Bool {
+        let there = await delivered().contains { $0.request.identifier == id }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+        return there
+    }
+    // (asked with a limit: Notification Center's list has been known never to answer)
+    private static func delivered() async -> [UNNotification] {
+        final class Once: @unchecked Sendable {
+            private var done = false; private let lock = NSLock()
+            func take() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+        }
+        let once = Once()
+        return await withCheckedContinuation { (k: CheckedContinuation<[UNNotification], Never>) in
+            UNUserNotificationCenter.current().getDeliveredNotifications { n in if once.take() { k.resume(returning: n) } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { if once.take() { k.resume(returning: []) } }
+        }
     }
 }
 

@@ -343,7 +343,13 @@ struct HistoryView: View {
         }
     }
     func load() async {
-        do { points = try await model.api.trend(metric.key); misses.hit(); failed = false; missed = false; TrendCache.points[metric.key] = points }
+        do {
+            let p = try await model.api.trend(metric.key)
+            // The chart is drawn from the points read ahead (TrendCache); the fresh ones came mid-push and had the whole
+            // chart worked out again as the page slid on. They wait for the slide to end (NavTransit.atRest).
+            if !points.isEmpty { await NavTransit.shared.atRest() }
+            points = p; misses.hit(); failed = false; missed = false; TrendCache.points[metric.key] = points
+        }
         catch is CancellationError { return }
         catch {
             // Said only after 8 s without an answer; until then the wait shows as waiting, not as "Collecting".

@@ -1,0 +1,124 @@
+name: Tabs keep their place, films and stills (polish-1227)
+# Branch-only: a tab tapped again, tabs keeping their own place, and every main page still, on the Duo in three postures.
+on:
+  push:
+    branches: [polish-1227]
+permissions:
+  contents: write
+concurrency:
+  group: polish-1227-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: xcode-27
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Launch pictures
+        run: |
+          swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          for s in MacPro Chumby; do
+            xcodebuild -project MacPro.xcodeproj -scheme $s -configuration Release -sdk iphonesimulator \
+              -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          done
+      - name: Build notes on a failure
+        if: failure()
+        run: grep -E "error:" dist/build.log | sort -u | head -40 | tee dist/build-notes.txt || true
+      - name: Shots and films
+        continue-on-error: true
+        timeout-minutes: 70
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          node ci/mock-chumby.js &
+          sleep 2
+          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
+          say() { echo "== $(date -u +%H:%M:%S) $*"; }
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+          for a in MacPro Chumby; do T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/$a.app || true; done
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+          MAC="local.macpro.MacPro -address http://127.0.0.1:9001"; CHU="local.macpro.Chumby -address http://127.0.0.1:9000/live"
+          logs() { # app id, name
+            local c; c=$(xcrun simctl get_app_container "$DEVICE" $1 data 2>/dev/null) || return 0
+            for f in swipe-log tab-log; do [ -f "$c/Library/Caches/$f.txt" ] && mv "$c/Library/Caches/$f.txt" dist/$2-$P-$f.txt; done; true
+          }
+          shot() { # name, launch args...
+            local n=$1; shift
+            T 60 xcrun simctl launch "$DEVICE" $MAC "$@" || true; sleep 13
+            T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/mac-$n-$P.png || true
+            T 60 xcrun simctl terminate "$DEVICE" local.macpro.MacPro || true
+          }
+          start() { xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$1-$P.mp4 > /dev/null 2>&1 & REC=$!; sleep 4; }
+          stop() { kill -INT $REC; wait $REC; say "film $1-$P exit $?"; T 60 xcrun simctl terminate "$DEVICE" ${2%% *} || true; logs ${2%% *} $1; }
+          film() { # name, seconds, app and launch args...
+            local n=$1 secs=$2; shift 2
+            start $n; T 60 xcrun simctl launch "$DEVICE" "$@" || true; sleep $secs; stop $n "$1"
+          }
+          # Real fingers on the bar along the foot (open upright): Status scrolled and tapped again quickly, then with a slow
+          # press, then a drag up off the bar, which must leave the page where it is.
+          fingers() {
+            start mac-fingers; xcrun simctl launch "$DEVICE" $MAC -tab 0 -findBack YES -swipeLog YES; sleep 12
+            for h in 0.08 0.35 0.7; do
+              for i in 1 2; do $D "$DEVICE" drag 0.5 0.75 0.5 0.3 0.2; sleep 1.2; done
+              say "press $h"; $D "$DEVICE" touch 0.268 0.945 $h; sleep 2.5
+            done
+            for i in 1 2; do $D "$DEVICE" drag 0.5 0.75 0.5 0.3 0.2; sleep 1.2; done
+            say "drag off the bar"; $D "$DEVICE" drag 0.268 0.945 0.3 0.6 0.5; sleep 3
+            stop mac-fingers "$MAC"
+          }
+          for a in "$MAC" "$CHU"; do xcrun simctl launch "$DEVICE" $a -tab 0; sleep 12; xcrun simctl terminate "$DEVICE" ${a%% *}; done
+          for P in openup closed open; do
+            case $P in
+              openup) $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; d=3 ;;
+              closed) $D "$DEVICE" rotate 3 || true; sleep 5; $D "$DEVICE" pose closed || true; d=1 ;;
+              open) $D "$DEVICE" pose open || true; d=3 ;;
+            esac
+            sleep 5; say "$P"
+            for l in health control/startup control/restart control/actions control/files macos control/fans control/storage control/updates; do shot ${l##*/} -tab 5 -openLink macproapp://$l; done
+            shot settings -tab 0 -openLink macproapp://settings -openLinkDelay 0
+            shot settingslate -tab 5 -openLink macproapp://settings
+            shot processes -tab 0 -openProcesses cpu
+            shot versions -tab 1 -pose versions
+            shot history -tab 0 -openHistory cpu
+            shot tab0 -tab 0
+            for A in light dark; do
+              xcrun simctl ui "$DEVICE" appearance $A; sleep 1
+              T 60 xcrun simctl launch "$DEVICE" $CHU -tab 0 -pose launchcheck || true; sleep 9
+              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/launch-$A-$P-1.png || true; sleep 9
+              T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/launch-$A-$P-2.png || true
+              T 60 xcrun simctl terminate "$DEVICE" local.macpro.Chumby || true
+            done
+            xcrun simctl ui "$DEVICE" appearance dark
+            # Away and back: the background where it was left.
+            start chumby-return; xcrun simctl launch "$DEVICE" $CHU -tab 2; sleep 14
+            xcrun simctl launch "$DEVICE" com.apple.Preferences; sleep 9; xcrun simctl launch "$DEVICE" $CHU -tab 2; sleep 6
+            stop chumby-return "$CHU"
+          done
+          T 60 xcrun simctl shutdown "$DEVICE" || true
+          ls dist
+      - name: Publish
+        if: always()
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../shots.zip . -i '*.png' '*.mp4' '*.log' '*.txt' || zip -q ../shots.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          gh release view polish-1227-shots >/dev/null 2>&1 || gh release create polish-1227-shots --target "$GITHUB_SHA" --prerelease --title "Films (polish-1227)" --notes "Branch polish-1227: films and stills. Not a build to install."
+          for f in shots.zip status.txt; do
+            for i in 1 2 3; do gh release upload polish-1227-shots "$f" --clobber && break; sleep 15; done
+          done

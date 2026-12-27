@@ -99,7 +99,7 @@ struct ProcessesView: View {
                     if stale { StaleLine(lastRead: lastRead).opacity(!panes || by == .cpu ? 1 : 0).accessibilityHidden(panes && by != .cpu) }
                 }
             }
-                .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
+                .pageNameRow()
             if chooser {
                 Section {
                     Picker("Sort by", selection: $sort) { ForEach(ProcessSort.allCases) { Text($0.title).tag($0) } }
@@ -126,7 +126,10 @@ struct ProcessesView: View {
 
     func load() async {
         do {
-            report = try await model.api.processes(); misses.hit(); failed = false; lastRead = Date()
+            let r = try await model.api.processes()
+            // A list already drawn takes the next one once the page is at rest, never mid-slide (NavTransit.atRest).
+            if report != nil { await NavTransit.shared.atRest() }
+            report = r; misses.hit(); failed = false; lastRead = Date()
             // The build's shot of the list three minutes old.
             if model.pose == "stale" { stale = true; lastRead = Date().addingTimeInterval(-190); return }
             if stale { withAnimation(Motion.quick) { stale = false } }
@@ -302,6 +305,8 @@ struct ProcessesCard: View {
     func load() async {
         do { let r = try await model.api.processes(); misses.hit(); failed = false
             Self.kept = r
+            // Drawn already (the kept list): the new one waits for a slide in flight to end (NavTransit.atRest).
+            if report != nil { await NavTransit.shared.atRest() }
             // The first one is simply there; faded in, its lines were drawn over the waiting ones for a second.
             if report == nil { report = r; landed() } else if r.cpu != report?.cpu || r.mem != report?.mem { withAnimation(Motion.quick) { report = r } }
         }

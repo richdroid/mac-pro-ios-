@@ -35,7 +35,16 @@ struct MacProApp: App {
                     }
                     // Coming to the front is arriving, as a tab coming forward is: the first readings are simply there, not
                     // rolled in while the page is still being drawn.
-                    if p == .active { AppModel.arrivedAt = Date(); Reach.shared.cameForward(); model.start(); PushToken.share(model.api) } else { model.stop(); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey) }
+                    // Control Center pulled down, a system question or the app switcher is not leaving: the readings go on
+                    // through it. Each used to stop them, and coming back began everything again.
+                    if p == .active {
+                        if !model.running || AppModel.arrivedAt == .distantPast {
+                            AppModel.arrivedAt = Date(); Reach.shared.cameForward(); model.start(); PushToken.share(model.api)
+                        }
+                    } else {
+                        if p == .background { model.stop() }
+                        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey)
+                    }
                     #if os(iOS)
                     if p == .background { AlertWatch.shared.scheduleRefresh(); WidgetCenter.shared.reloadAllTimelines() }
                     #endif
@@ -607,7 +616,6 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
     @AppStorage("accent") private var accent = "blue"
     @AppStorage("celsius") private var celsius = false
-    @State private var resets: [Int: Int] = [:]
     @ObservedObject private var ota = OTAInstaller.shared
     // His apps, set only when they change: the root never redraws for a reading (StatusStore).
     @ObservedObject private var seeds: SeedStore
@@ -616,7 +624,7 @@ struct RootView: View {
     }
     private var updateCount: Int { seeds.seed.map { UpdatesSection.updates($0).count } ?? 0 }
     // A new colour redraws the other tabs; Settings, where it was picked, stays put so the swatch can animate.
-    func key(_ t: Int) -> String { "\(accent)-\(resets[t, default: 0])" }
+    func key(_ t: Int) -> String { "\(accent)" }
     private var badge: (Int) -> Int { { $0 == 1 ? updateCount : 0 } }
     // The tabs, in order, for the system's TabView: five, so iOS shows every one in every posture and never "More"
     // (Richard, 2026-11-19: "never more tabs thing"; 2026-11-28: back to iOS's own tab bar and side strip). The macOS tab
@@ -650,9 +658,11 @@ struct RootView: View {
             // Back to the tab's own start. With a page open on it, the page goes back the way Back takes it, the
             // system's animated pop (the pushed page holding its layout as it slides, NavTransit). The tab was rebuilt
             // here too, which swapped the page for the tab's top with no motion at all (Richard, 2026-11-10: "press the
-            // button again it jankily goes back no animation"). Only a tab already at its start is rebuilt at the top.
+            // button again it jankily goes back no animation"). A tab at its start is not rebuilt: its lists glide up, or stay.
             let n = model.nav
             let open = n.settingsShown(on: t) || (t == 0 && (n.history != nil || n.processes != nil || n.statusPage != nil)) || (t == 1 && n.appHistory != nil) || (t == 2 && n.sessionScreen != nil) || (t == 5 && n.macPage != nil)
+            // Only if one is on the stack: a page noted as open that had already gone took the tap, and nothing moved.
+            let onStack = TabTop.isOpen(t)
             if open {
                 if n.settingsOpen && n.settingsTab == t { n.settingsOpen = false }
                 // Status tapped again on the Settings asked for at launch: his own act, so it's asked for no more.
@@ -661,8 +671,12 @@ struct RootView: View {
                 if t == 1 { n.appHistory = nil }
                 if t == 2 { n.sessionScreen = nil }
                 if t == 5 { n.macPage = nil }
+                if !onStack { _ = TabTop.scroll(t) }
+            } else if TabTop.pop(t) {
+                // Pages the model doesn't note (a folder in a folder, a list from a history) go back to the tab, animated.
             } else {
-                resets[t, default: 0] += 1
+                // Scrolled down: the lists glide to their top. At the top nothing moves, and the tab is never rebuilt.
+                _ = TabTop.scroll(t)
             }
         }
     }
@@ -713,6 +727,36 @@ struct RootView: View {
                 // A tab opens on the Mac as it is now, not as it was at the last 10-second reading: one ask, standing down
                 // for the loop's if that one is already out (12-09 gate: two landings 10 ms apart).
                 Task { await model.refreshUnlessOut() }
+            }
+        }
+        // For the build's films (never on the phone). retap: the tab in front scrolled down, then tapped again. tabhop: each
+        // tab visited scrolled down, then another, with every tab's offset in the swipe log as it is arrived at, to show
+        // whether a tab ever comes up at another page's place.
+        .task {
+            guard model.pose == "retap" || model.pose == "tabhop" else { return }
+            if model.pose == "retap" {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                TabTop.scrollDown(model.tab)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                tabBinding.wrappedValue = model.tab
+            } else {
+                @MainActor func log(_ what: String) {
+                    guard SwipeLog.on else { return }
+                    SwipeLog.note("tabhop \(what): " + Self.railItems.map { "tab\($0.value) y \(TabTop.offsets($0.value))" }.joined(separator: ", "))
+                }
+                func rest(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+                for t in [1, 0, 5, 0, 6, 0] {
+                    await rest(3); TabTop.scrollDown(model.tab)
+                    await rest(1.5); log("leaving \(model.tab)"); model.tab = t
+                    await rest(1); log("at \(t)")
+                }
+                // A page opened on a tab, scrolled, closed; then another tab. Every tab keeps its own place throughout.
+                await rest(1); model.tab = 5
+                await rest(2); model.macPage = .health
+                await rest(3); TabTop.scrollDown(5)
+                await rest(1.5); log("page scrolled"); model.macPage = nil
+                await rest(1.5); log("page closed"); model.tab = 0
+                await rest(1); log("at 0 after the page")
             }
         }
         // The Mac's Console follows the page he's on (MacFollow).
@@ -777,6 +821,16 @@ struct PaneHeading: View {
             .opacity(shown ? 1 : 0)
             .accessibilityHidden(!shown)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+extension View {
+    // On the section a pushed page's name stands alone in. The list rounds its last row's corners off, 14 pt of room under
+    // the name keeps it clear of them (the feet of the P of Processes and the E of Everything were cut away), and the gap to
+    // the next block, `gap` in all, gives the 14 back, so nothing under the name moves.
+    func pageNameRow(gap: CGFloat = 35) -> some View {
+        listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 14, trailing: 0)).listRowSeparator(.hidden)
+            .listSectionSpacing(.custom(gap - 14))
     }
 }
 
@@ -1069,6 +1123,7 @@ struct Screen<Content: View>: View {
             .modifier(TabBarFade())
             .modifier(StatusBarFade())
             .background(groupedBackground.ignoresSafeArea())
+            .background { TabTop.Marker(tab: tab) }
             // Laid over both panes at once, so open there's one edge, not one per pane.
             .topEdge()
             .navigationTitle(title)
@@ -3453,7 +3508,7 @@ struct SignInView: View {
     }
     func heading(shown: Bool) -> some View {
         Section { PaneHeading(title: "Connection", shown: shown) }
-            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
+            .pageNameRow()
     }
     var body: some View {
         NavigationStack {
@@ -3670,8 +3725,14 @@ struct SeedSection: View {
                     AppIcon(app: a, size: 58)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a.name).font(.headline)
-                        Text(l.0).font(.subheadline).foregroundStyle(l.1).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                            .contentTransition(.numericText()).animation(Motion.fade, value: l.0)
+                        // On one line where it fits; folded, beside a capsule, on two, whole: shrunk to four fifths on one
+                        // line it was still cut, "Build 12 sent to this i…" (12-23).
+                        ViewThatFits(in: .horizontal) {
+                            Text(l.0).lineLimit(1)
+                            Text(l.0).lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(.subheadline).foregroundStyle(l.1).monospacedDigit()
+                        .contentTransition(.numericText()).animation(Motion.fade, value: l.0)
                         if a.testFlight { if !a.message.isEmpty { Text(a.message).font(.footnote).foregroundStyle(.secondary).lineLimit(3) } }
                         else if a.own { InstallNote(app: a, stand: a.stand(in: seed)) }
                     }

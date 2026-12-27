@@ -364,7 +364,10 @@ struct UpdatesSection: View {
                     // left fits whole, shrinking a little rather than being cut off.
                     ViewThatFits(in: .horizontal) {
                         if let day = Self.day(a), stand.act != .busy || a.sign?.state == "working" { Text("\(stand.line) · \(day)").lineLimit(1) }
-                        Text(stand.line).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(stand.line).lineLimit(1)
+                        // Narrower still (folded, beside a capsule): on two lines, whole. One line shrunk to four fifths
+                        // was still cut there: "Build 12 sent to this i…" (12-23).
+                        Text(stand.line).lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
                     }
                     .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                     .contentTransition(.numericText()).animation(Motion.fade, value: stand.line)
@@ -651,7 +654,7 @@ struct VersionHistoryView: View {
         List {
             // As a tab's paneTitle: at the cards' edge, the same height in both panes so their first cards start level.
             Section { PaneHeading(title: "Version History", shown: header, nudgeSide: 6) }
-                .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)).listRowSeparator(.hidden)
+                .pageNameRow()
             if header, let app {
                 Section {
                     // Beside the name when the line fits whole; folded, "Build 11 on this iPhone" wrapped to two lines

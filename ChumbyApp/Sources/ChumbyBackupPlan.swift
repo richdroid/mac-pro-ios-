@@ -68,6 +68,25 @@ enum BackupPlan {
         return out.sorted { $0.at < $1.at }
     }
 
+    // 12-25: the rings the Mac's push carries ("plan": push.js planWake), for a phone that has no way to read the Chumby's
+    // list itself. On the evening before a ring the Chumby was off the network whenever the app was open, and nothing made
+    // the phone's plan after that. The push speaks for the rings from `from` to `until` and no others: what the phone keeps
+    // before and beyond stays. `at`: when the Mac read the list, by its clock.
+    struct Pushed: Equatable { var at: Double; var from: Date; var until: Date; var rings: [Ring]; var escalation: Escalation }
+    static func pushed(_ any: Any?) -> Pushed? {
+        func num(_ v: Any?) -> Double? { ((v as? NSNumber)?.doubleValue).flatMap { $0 > 1e9 ? $0 : nil } }
+        guard let d = any as? [String: Any], let at = num(d["at"]), let from = num(d["from"]), let until = num(d["until"]), until > from, let rows = d["rings"] as? [[String: Any]] else { return nil }
+        let esc = Escalation((d["escalate"] as? [NSNumber])?.map(\.intValue))
+        let rings = rows.compactMap { r in num(r["at"]).map { Ring(at: Date(timeIntervalSince1970: $0), name: r["name"] as? String ?? "", lead: TimeInterval(esc.first), leadAgain: TimeInterval(esc.again), sound: r["sound"] as? String ?? "") } }
+        return Pushed(at: at, from: Date(timeIntervalSince1970: from), until: Date(timeIntervalSince1970: until), rings: rings, escalation: esc)
+    }
+    static func merged(kept: [Ring], _ p: Pushed) -> [Ring] {
+        let known = Dictionary(kept.map { (Int($0.at.timeIntervalSince1970 / 60), $0) }, uniquingKeysWith: { a, _ in a })
+        // one the phone already had keeps its own facts (when its beep comes), which the push is too small to carry
+        let new = p.rings.map { r in known[Int(r.at.timeIntervalSince1970 / 60)].flatMap { $0.name == r.name ? $0 : nil } ?? r }
+        return (kept.filter { $0.at < p.from || $0.at > p.until } + new).sorted { $0.at < $1.at }
+    }
+
     struct Result: Equatable { var entries: [Entry]; var cancel: [Entry]; var add: [Entry] }
 
     // 12-08: on 12-08 the one backup (ring + beep + delay) was never armed and he slept through the 1:00 ring. A second
@@ -571,6 +590,15 @@ enum RingSchedule {
         }
         return out
     }
+    // A ring that is just beginning: its minute has come (or is `lead` away, too close to plan) and its notice and card are
+    // still to come up, a few seconds on. A plan made now would not have it any more and would take both away as they were
+    // about to show (12-25, the replay: the app woken in those very seconds, and no card all through the ring). Until when
+    // to leave everything as it is; nil when no ring is that close.
+    static func beginning(_ waiting: [Date], lateBy: TimeInterval, now: Date) -> Date? {
+        let after = min(max(lateBy, 0), 35) + 1
+        return waiting.filter { $0 <= now.addingTimeInterval(lead) && now < $0.addingTimeInterval(after) }.map { $0.addingTimeInterval(after) }.max()
+    }
+    static func at(_ id: String) -> Date? { isOurs(id) ? Int(id.dropFirst(prefix.count)).map { Date(timeIntervalSince1970: Double($0) * 60) } : nil }
     // Of the phone's pending ring notices, those no longer in the plan (skipped, moved, deleted, switched off).
     static func stale(pending: [String], plan: [Slot]) -> [String] {
         let keep = Set(plan.map(\.id))

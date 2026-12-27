@@ -472,7 +472,7 @@ struct PlayModes: View {
             }
             // Up next only when there is something next: never a key that opens an empty sheet (2026-11-20).
             if keys.contains(.upNext), queue.total > 0 || showing.on {
-                mode(icon: "list.bullet", on: showing.on, label: "Up next", value: "\(queue.total) songs") {
+                mode(icon: "list.bullet", on: showing.on, label: "Up next", value: queue.total == 1 ? "1 song" : "\(queue.total) songs") {
                     Haptic.fire(.tick); withAnimation(MusicTab.queueSpring) { showing.on.toggle() }
                 }
                 .transition(.opacity)

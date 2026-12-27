@@ -54,8 +54,12 @@ enum MacFiles {
     }
 
     // Streams one file to the Mac and returns the name it was saved as ("name 2.ext" when the name was taken).
-    static func send(_ file: URL, as name: String, size: Int64, to base: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> String {
+    // `id`: this send's own number, the same on every try of it. A try whose answer was lost (a timeout after the Mac had
+    // the whole file) is sent again, and the Mac, knowing the number, keeps the one copy and answers with its name: it
+    // used to save a second, "name 2.ext" (12-25). A Mac from before that takes no notice of it.
+    static func send(_ file: URL, as name: String, size: Int64, to base: URL, id: String? = nil, progress: @escaping @Sendable (Double) -> Void) async throws -> String {
         guard var r = post(base, "/api/files/send?name=\(query(name))") else { throw SendError.say("The Mac’s address isn’t right.") }
+        if let id { r.setValue(id, forHTTPHeaderField: "X-Send-Id") }
         r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         r.setValue(String(size), forHTTPHeaderField: "Content-Length")
         // Without a word for a minute, it has stalled; a big file keeps going as long as bytes move.
@@ -227,7 +231,7 @@ final class SendQueue: ObservableObject {
         var firstMiss: Date?
         while !Task.isCancelled {
             do {
-                let saved = try await MacFiles.send(file, as: job.name, size: job.size, to: base) { p in
+                let saved = try await MacFiles.send(file, as: job.name, size: job.size, to: base, id: job.id.uuidString) { p in
                     Task { @MainActor in if case .sending = job.state { job.state = .sending(min(p, 0.99)) } }
                 }
                 job.state = .done(saved)
