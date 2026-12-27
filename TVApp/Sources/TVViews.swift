@@ -1070,6 +1070,11 @@ private struct RiseAsOne: ViewModifier, Animatable {
 @MainActor @Observable final class SearchKeys {
     static let shared = SearchKeys()
     private(set) var height: CGFloat = 0
+    // Known at once, before the page is told its height: the keyboard is up or on its way up, and when iOS last moved it.
+    @ObservationIgnored private(set) var up = false
+    @ObservationIgnored private(set) var movedAt: CFTimeInterval = 0
+    // Up and still: nothing iOS does to it is going on.
+    var standing: Bool { up && CACurrentMediaTime() - movedAt > 0.6 }
     @ObservationIgnored private var watching: [NSObjectProtocol] = []
     private init() {
         #if os(iOS)
@@ -1089,6 +1094,7 @@ private struct RiseAsOne: ViewModifier, Animatable {
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         let screen = window?.screen.bounds.height ?? UIScreen.main.bounds.height
         let h = CGFloat(KeyboardRule.room(top: r.map { Double($0.minY) }, height: Double(r?.height ?? 0), screen: Double(screen), foot: Double(window?.safeAreaInsets.bottom ?? 0)))
+        up = h > 1; movedAt = CACurrentMediaTime()
         Task { @MainActor in if abs(self.height - h) > 0.5 { self.height = h; SwipeLog.note("keyboard room \(Int(h))") } }
         #endif
     }
@@ -1098,6 +1104,8 @@ private struct RiseAsOne: ViewModifier, Animatable {
 enum KeyboardMove {
     nonisolated(unsafe) private static var until = Date.distantPast
     static var on: Bool { Date() < until }
+    // Counts the times the field took or gave up the keyboard: a wait begun for an earlier one stands down.
+    nonisolated(unsafe) static var ask = 0
     static func began(for t: TimeInterval) { until = max(until, Date().addingTimeInterval(t)) }
 }
 // The lip and Search's name, out of the page's way while the keyboard is up: they give up their room at once, as the page

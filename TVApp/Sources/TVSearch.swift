@@ -555,10 +555,6 @@ struct SearchPage: View {
     @ObservedObject private var store = SearchStore.shared
     @FocusState private var focused: Bool
     @State private var barAway = false
-    // The system's keyboard is up.
-    @State private var keysComing = false
-    // iOS has said the keyboard is on its way (it stands once keysComing is set).
-    @State private var keysOnWay = false
     // The keyboard takes no room from this page (TabPage): each list keeps clear of it at its foot.
     private var keys: SearchKeys { SearchKeys.shared }
     var body: some View {
@@ -639,40 +635,37 @@ struct SearchPage: View {
                 // The bar follows the keyboard only once it has settled: a focus that flickers on and off as the page lays
                 // out never flickers the bar (the review of 43a292b: an empty capsule open upright).
                 .hidesTabBar(while: barAway, "search")
-                // And it goes with the keyboard, not with the tap: the first keyboard of a launch holds the main thread for
-                // up to a second before it comes, and everything that made room for it at the tap stood half done
-                // meanwhile (gate A on r33). iOS says when it starts up; a focus it says nothing about (a keyboard that is
-                // up already) is taken at its word after 1.2 s.
+                // And it goes once the keyboard stands, not with the tap and not as it rises. The first keyboard of a launch
+                // holds the main thread for up to a second before it comes, and a new layout taken in while iOS moves the
+                // keyboard slid the glass field to its new place on the keyboard's curve while the page was drawn back whole:
+                // the field stood 60 pt low, on the list's first heading (search-typing folded, four runs of 12-27; the clock,
+                // iOS's own "did show" and a "no keyboard came" timer each went off too early). So: the keyboard is up, and the
+                // screen has drawn on time for 0.45 s since it last moved. With no keyboard at all (a hardware one), 1.5 s on.
                 #if os(iOS)
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                    guard !KeyboardWarm.warming else { return }
-                    KeyboardMove.began(for: 2)
-                    keysOnWay = true
-                    // The page makes its room once the keyboard stands, not as it rises: a new layout taken in while iOS
-                    // moves the keyboard slid the glass field to its new place on the keyboard's curve while the page was
-                    // drawn back whole: the field stood 60 pt low, on the list's first heading (runs of 12-27,
-                    // search-typing folded). iOS's own word that the keyboard is up came while it was still rising, and half a
-                    // second by the clock ran out while a launch's first keyboard still held the main thread, before it had
-                    // moved at all; so what counts is frames that came on time, 0.45 s of them in a row (SteadyFrames).
-                    Task { @MainActor in
-                        await SteadyFrames.wait(0.45, most: 3)
-                        guard keysOnWay, !keysComing else { return }
-                        KeyboardMove.began(for: 1)
-                        keysComing = true
-                        if focused { barAway = true }
-                    }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5); keysComing = false; keysOnWay = false }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5) }
                 #endif
                 .onChange(of: focused) { _, on in
-                    // Long enough for a launch's first keyboard, which holds the main thread for a second before the page can move.
-                    KeyboardMove.began(for: on ? 3 : 1.5)
-                    if on {
-                        if keysComing { barAway = true }
-                        else { Task { try? await Task.sleep(nanoseconds: 1_200_000_000); if focused, !keysOnWay { barAway = true } } }
+                    // Long enough for a launch's first keyboard.
+                    KeyboardMove.began(for: on ? 4 : 1.5)
+                    KeyboardMove.ask += 1
+                    let ask = KeyboardMove.ask
+                    guard on else {
+                        Task { try? await Task.sleep(nanoseconds: 400_000_000); if !focused { barAway = false } }
                         return
                     }
-                    Task { try? await Task.sleep(nanoseconds: 400_000_000); if !focused { barAway = false } }
+                    #if os(iOS)
+                    if keys.standing { barAway = true; return }
+                    Task { @MainActor in
+                        let began = Date()
+                        repeat { await SteadyFrames.wait(0.45, most: 3) } while ask == KeyboardMove.ask && !keys.up && Date().timeIntervalSince(began) < 1.5
+                        guard ask == KeyboardMove.ask, focused else { return }
+                        KeyboardMove.began(for: 1)
+                        SwipeLog.note("search makes room, keyboard \(keys.up ? "up" : "not up")")
+                        barAway = true
+                    }
+                    #else
+                    barAway = true
+                    #endif
                 }
                 .onChange(of: focused) { _, on in
                     if UserDefaults.standard.string(forKey: "pose") != nil { Task { _ = await TVBridge.data(TVBridge.url("/api/tv/applied?what=focus&on=\(on ? 1 : 0)"), timeout: 3) } }
@@ -1333,7 +1326,7 @@ extension SearchStore {
 
 #if os(iOS)
 // Waits until the screen has drawn without a hitch for a time: whatever iOS was moving for that long has arrived. A late
-// frame starts the count again; `most` seconds end it whatever happened.
+// frame, or the keyboard moving, starts the count again; `most` seconds end it whatever happened.
 @MainActor private final class SteadyFrames: NSObject {
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0, since: CFTimeInterval = 0, began: CFTimeInterval = 0
@@ -1353,6 +1346,7 @@ extension SearchStore {
         let now = CACurrentMediaTime()
         if began == 0 { began = now }
         if last == 0 || now - last > 0.05 { since = now }
+        since = max(since, SearchKeys.shared.movedAt)
         last = now
         guard now - since >= need || now - began >= most else { return }
         l.invalidate(); link = nil
