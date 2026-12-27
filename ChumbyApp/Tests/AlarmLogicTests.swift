@@ -2430,5 +2430,12 @@ do {
     expect(!ChumbyAPI.sentThenLost(ChumbyError.refused("no")), "a refusal is a refusal")
 }
 
+section("A Chumby that stopped answering: what to expect (12-27)")
+do {
+    expect(DeadWords.say(gone: nil) == DeadWords.restarting && DeadWords.say(gone: 599) == DeadWords.restarting, "at first: it restarts itself")
+    expect(DeadWords.say(gone: 600) == DeadWords.returning && DeadWords.say(gone: 3599) == DeadWords.returning, "after ten minutes: it comes back with the Wi-Fi")
+    expect(DeadWords.say(gone: 3600) == DeadWords.unplug, "after an hour: worth getting up")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

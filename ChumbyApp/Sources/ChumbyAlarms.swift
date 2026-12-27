@@ -419,7 +419,7 @@ struct RingingCard: View {
                     ZStack {
                         Text(model.ringWorking ?? (snoozed ? s.until.map { "Snoozed until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Snoozed" : "Ringing"))
                             .id(model.ringWorking ?? (snoozed ? "s" : "r"))
-                            .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.14))))
+                            .transition(.ringWord)
                     }
                     .font(.custom("Trebuchet MS", size: 24).weight(.bold))
                     Text(name(s.ring)).font(.custom("Trebuchet MS", size: 16)).foregroundStyle(.secondary).lineLimit(1)
@@ -471,6 +471,11 @@ struct RingingCard: View {
 }
 
 extension AnyTransition {
+    // A word changing in place on the ringing card, the ringing page and the backup beep's card ("Ringing" to "Stopping…"):
+    // the old one is all but gone before the new one can be read, and the line is never blank.
+    static var ringWord: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.05)), removal: .opacity.animation(.easeOut(duration: 0.08)))
+    }
     // Stopped: the card is gone by opacity alone within 0.12 s, before the controls under it start up (ChumbyModel.stopSpring).
     static var ringCard: AnyTransition {
         .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.2)))
@@ -1630,7 +1635,7 @@ struct AlarmsTab: View {
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
                                 RowNote(icon: "exclamationmark.circle.fill", text: "Not on the Chumby yet")
                                 Text("·").foregroundStyle(.secondary)
-                                Button("Retry") { Task { await wake.sync() } }.buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+                                Button("Retry") { Task { await wake.sync() } }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                             }
                         }
                         if status == .stillOn && !wake.running && !wake.queued { RowNote(icon: "exclamationmark.circle.fill", text: "Still on the Chumby; it’ll ring") }

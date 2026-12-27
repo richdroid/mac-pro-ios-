@@ -488,7 +488,7 @@ struct RingScreen: View {
                     statusLine.id(status)
                         .font(.custom("Trebuchet MS", size: 20).weight(.bold))
                         .foregroundStyle(quiet || stopping || shown == nil ? ChumbyPalette.sub(dark) : ChumbyPalette.warn(dark))
-                        .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.14))))
+                        .transition(.ringWord)
                 }
             }
             .animation(.easeOut(duration: 0.2), value: status)

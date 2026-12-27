@@ -164,11 +164,9 @@ final class ChumbyModel: ObservableObject {
     // Heard from within the last 15 minutes, so what was kept is near enough to show without waiting.
     var keptRecent: Bool { lastHeard.map { Date().timeIntervalSince($0) < 900 } ?? false }
     var seenAt: Date? { dead ? (lastSeen ?? lastHeard) : lastHeard }
-    // It restarts itself within a few minutes of hanging (chwd on the device), so only then is it worth getting up.
-    var deadText: String {
-        guard let lastSeen else { return "It should restart itself within a few minutes." }
-        return Date().timeIntervalSince(lastSeen) < 600 ? "It should restart itself within a few minutes." : "It hasn’t restarted. Try unplugging it for a moment."
-    }
+    // It restarts itself within a few minutes of hanging, and since the 12-25 build it finds the Wi-Fi again by itself
+    // after an outage. (When it was last seen is said in the line above.)
+    var deadText: String { DeadWords.say(gone: lastSeen.map { Date().timeIntervalSince($0) }) }
     private var fallback: String { Bundle.main.object(forInfoDictionaryKey: "ChumbyFallback") as? String ?? "" }
     private var usingFallback = false
     // Since when no reading has come through by any route, and which routes have been tried since. Nothing is said
