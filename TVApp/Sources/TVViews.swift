@@ -696,7 +696,11 @@ struct Page<C: View>: View {
                     if searchTyping { if typingTop.map({ abs($0 - y) > 0.5 }) ?? true { typingTop = y } }
                     else if restTop.map({ abs($0 - y) > 0.5 }) ?? true { restTop = y }
                 }
-                .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
+                // Search too: the keyboard takes no room from the page (its lists keep clear of it by their own margin,
+                // SearchKeys). The page made shorter as the keyboard came, inside the keyboard's own animation, the
+                // field was drawn up to half the keyboard's height low and eased back on the keyboard's curve while
+                // the list stood still (stab films: search-typing folded 11.868-12.04 s, flat 15.068-15.25 s).
+                .ignoresSafeArea(tab == 0 || tab == 6 ? .keyboard : [], edges: .bottom)
                 .underFlick(warms: alwaysInline)
                 // Not the Remote: nothing on it scrolls under the bar, and its last row stands just above it, so the fade took
                 // the foot of the lit play key (gate A on r34, open 2).
@@ -801,10 +805,10 @@ struct Page<C: View>: View {
         .task { await ShotPages.open(tab: tab, model: model) { push($0) } }
         // A note where this page has neither the lip nor the Remote's picture to say it (NoteBubble).
         .overlay { if tab == 0 { RemoteCoveredNote(pushed: pushed) } }
-        .overlay(alignment: .bottom) { if tab == 6 { NoteBubble(on: hSize == .compact && model.typingIn != nil).padding(.bottom, 8) } }
+        .overlay(alignment: .bottom) { if tab == 6 { NoteBubble(on: hSize == .compact && model.typingIn != nil).padding(.bottom, 8 + SearchKeys.shared.height) } }
         // The Remote's whole tab ignores the keyboard, not just the Remote under its name: the Remote moved 44 to 61 pt for
         // a frame as the keyboard came (gate on c6da256), so something above it took the keyboard's room.
-        .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
+        .ignoresSafeArea(tab == 0 || tab == 6 ? .keyboard : [], edges: .bottom)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in if tab == 0 { TypingLog.note("page at \(Int(r.minY)) \(Int(r.width))x\(Int(r.height))") } }
         .onChange(of: model.titleAsks) { _, _ in
             guard model.tab == tab, let t = model.titleAsk else { return }
@@ -1060,6 +1064,35 @@ private struct RiseAsOne: ViewModifier, Animatable {
         .opacity(fades ? max(0, 1 - p * 2.2) : 1)
     }
 }
+// How far the keyboard stands over the foot of a page that gives it no room of its own (Search): the page's lists keep
+// that much clear at their foot, and the note sits that much higher. Taken on the turn after iOS says it: iOS lays the
+// window out inside the keyboard's own animation, and whatever changed in that turn moved on the keyboard's curve.
+@MainActor @Observable final class SearchKeys {
+    static let shared = SearchKeys()
+    private(set) var height: CGFloat = 0
+    @ObservationIgnored private var watching: [NSObjectProtocol] = []
+    private init() {
+        #if os(iOS)
+        let nc = NotificationCenter.default
+        watching.append(nc.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { n in
+            let r = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            MainActor.assumeIsolated { SearchKeys.shared.took(r) }
+        })
+        watching.append(nc.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { SearchKeys.shared.took(nil) }
+        })
+        #endif
+    }
+    private func took(_ r: CGRect?) {
+        #if os(iOS)
+        guard !KeyboardWarm.warming else { return }
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        let screen = window?.screen.bounds.height ?? UIScreen.main.bounds.height
+        let h = CGFloat(KeyboardRule.room(top: r.map { Double($0.minY) }, height: Double(r?.height ?? 0), screen: Double(screen), foot: Double(window?.safeAreaInsets.bottom ?? 0)))
+        Task { @MainActor in if abs(self.height - h) > 0.5 { self.height = h; SwipeLog.note("keyboard room \(Int(h))") } }
+        #endif
+    }
+}
 // Search's keyboard on its way up or down: nothing in the page is moved by anything but the page's own move (RiseAsOne).
 // From the tap on the field, before iOS says anything, until a moment after the keyboard has begun to move.
 enum KeyboardMove {
@@ -1086,6 +1119,9 @@ private struct StepAside: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
                 if on { if away.map({ abs($0 - y) > 0.5 }) ?? true { away = y } } else if rest.map({ abs($0 - y) > 0.5 }) ?? true { rest = y }
             }
+            // At its own height while it hangs there: given none, the page's name was drawn at seven tenths of its size
+            // from that frame until it had gone (stab films: search-typing folded 11.868 s on).
+            .fixedSize(horizontal: false, vertical: on)
             // No height, and what is in it hangs above: the same foot, so it moves exactly as far as the page under it.
             .frame(height: on ? 0 : nil, alignment: .bottom)
             .transaction(value: on) { $0.animation = nil }

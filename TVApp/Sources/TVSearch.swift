@@ -557,6 +557,8 @@ struct SearchPage: View {
     @State private var barAway = false
     // The system's keyboard is up, or has said it is starting up.
     @State private var keysComing = false
+    // The keyboard takes no room from this page (TabPage): each list keeps clear of it at its foot.
+    private var keys: SearchKeys { SearchKeys.shared }
     var body: some View {
         let _ = Timing.body("search")
         // The field stays put above what scrolls, as the system's own search does. Inside the scroll view, open upright
@@ -567,13 +569,14 @@ struct SearchPage: View {
             if panes {
                 FoldSplit {
                     VStack(alignment: .leading, spacing: 14) {
-                        field.padding(.top, 12)
+                        field.padding(.top, 12).modifier(FieldPlace())
                         ScrollView {
                             VStack(alignment: .leading, spacing: 22) {
                                 if draft.text.isEmpty { SearchIdle(store: store, part: .left) } else { ResultList(results: store.results, part: .left) }
                             }
                             .padding(.bottom, 12)
                         }
+                        .contentMargins(.bottom, keys.height, for: .scrollContent)
                         .scrollDismissesKeyboard(.interactively)
                         .backToTop(posed: false)
                     }
@@ -584,12 +587,13 @@ struct SearchPage: View {
                         }
                         .padding(.vertical, 12)
                     }
+                    .contentMargins(.bottom, keys.height, for: .scrollContent)
                     .scrollDismissesKeyboard(.interactively)
                     .backToTop()
                 }
             } else {
                 VStack(alignment: .leading, spacing: 14) {
-                    field.padding(.top, 12)
+                    field.padding(.top, 12).modifier(FieldPlace())
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) {
                             // Idle: the recent searches, then things to search for and what was flicked lately. Never an
@@ -602,6 +606,7 @@ struct SearchPage: View {
                         }
                         .padding(.bottom, 12)
                     }
+                    .contentMargins(.bottom, keys.height, for: .scrollContent)
                     .scrollDismissesKeyboard(.interactively)
                     .backToTop()
                 }
@@ -640,8 +645,12 @@ struct SearchPage: View {
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                     guard !KeyboardWarm.warming else { return }
                     KeyboardMove.began(for: 2)
-                    keysComing = true
-                    if focused { barAway = true }
+                    // On the next turn: iOS lays the window out inside the keyboard's own animation, and a new layout
+                    // made in this one can be carried along on the keyboard's curve piece by piece.
+                    Task { @MainActor in
+                        keysComing = true
+                        if focused { barAway = true }
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5); keysComing = false }
                 #endif
@@ -1309,5 +1318,12 @@ extension SearchStore {
         let host = URL(string: link)?.host?.replacingOccurrences(of: "www.", with: "") ?? "Link"
         let item = MediaItem(title: host, subtitle: link, art: "", id: link, kind: "link")
         return FlickTarget(item: item, source: .stremio, send: ("send", ["text": link]))
+    }
+}
+
+// The build's films only: where the field is laid out on the screen, as it changes, into the swipe log.
+private struct FieldPlace: ViewModifier {
+    func body(content: Content) -> some View {
+        content.background { if SwipeLog.on { Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in SwipeLog.note("search field at \(Int(y))") } } }
     }
 }
