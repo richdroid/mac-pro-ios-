@@ -35,7 +35,16 @@ struct MacProApp: App {
                     }
                     // Coming to the front is arriving, as a tab coming forward is: the first readings are simply there, not
                     // rolled in while the page is still being drawn.
-                    if p == .active { AppModel.arrivedAt = Date(); Reach.shared.cameForward(); model.start(); PushToken.share(model.api) } else { model.stop(); UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey) }
+                    // Control Center pulled down, a system question or the app switcher is not leaving: the readings go on
+                    // through it. Each used to stop them, and coming back began everything again.
+                    if p == .active {
+                        if !model.running || AppModel.arrivedAt == .distantPast {
+                            AppModel.arrivedAt = Date(); Reach.shared.cameForward(); model.start(); PushToken.share(model.api)
+                        }
+                    } else {
+                        if p == .background { model.stop() }
+                        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppModel.leftAtKey)
+                    }
                     #if os(iOS)
                     if p == .background { AlertWatch.shared.scheduleRefresh(); WidgetCenter.shared.reloadAllTimelines() }
                     #endif

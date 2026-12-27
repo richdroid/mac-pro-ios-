@@ -18,7 +18,6 @@ jobs:
           persist-credentials: false
       - name: Launch pictures
         run: |
-          swift ci/launch-glow.swift Assets.xcassets/LaunchHero.imageset
           swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
       - name: Generate Xcode project
         run: |
