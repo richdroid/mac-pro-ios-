@@ -42,7 +42,7 @@ struct MacSettings: View {
     // both panes' first cards start level.
     func heading(_ shown: Bool) -> some View {
         Section { PaneHeading(title: "Settings", shown: shown, roomAbove: false) }
-            .pageNameRow()
+            .pageNameRow(headed: true)
     }
     // How the app looks and what it shows: on the left open flat.
     @ViewBuilder var looks: some View {

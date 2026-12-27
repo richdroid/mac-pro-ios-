@@ -827,10 +827,11 @@ struct PaneHeading: View {
 extension View {
     // On the section a pushed page's name stands alone in. The list rounds its last row's corners off, 14 pt of room under
     // the name keeps it clear of them (the feet of the P of Processes and the E of Everything were cut away), and the gap to
-    // the next block, `gap` in all, gives the 14 back, so nothing under the name moves.
-    func pageNameRow(gap: CGFloat = 35) -> some View {
+    // the next block, `gap` in all, gives the 14 back, so nothing under the name moves. A block with a heading of its own
+    // (`headed`) stands closer, as the list puts one: the heading brings its own room.
+    func pageNameRow(gap: CGFloat = 35, headed: Bool = false) -> some View {
         listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 14, trailing: 0)).listRowSeparator(.hidden)
-            .listSectionSpacing(.custom(gap - 14))
+            .listSectionSpacing(.custom(gap - 14 - (headed ? 16 : 0)))
     }
 }
 
@@ -2743,7 +2744,7 @@ struct MacOSPage: View {
     // tab's own stack. While an upgrade waits or runs it leads with Upgrade (its steps, Make room, the password and Hold
     // to install), then This Mac, the updates (macOS, the patcher, Homebrew, the apps that update themselves) and the log.
     var body: some View {
-        ConsolePage(title: Self.title, place: "macos", away: model.stale, lastRead: model.pulse.lastFresh, startAt: startAgain ? "upgrade" : nil) {
+        ConsolePage(title: Self.title, place: "macos", away: model.stale, lastRead: model.pulse.lastFresh, startAt: startAgain ? "upgrade" : nil, headed: (false, true)) {
             if upgradeShown { UpgradeView(model: model, embedded: true) }
             if let s = shown ?? model.status {
                 UpgradeTab(s, side: .all, inList: true, upgradeBeside: upgradeShown) { withAnimation(Motion.quick) { startAgain = true } }
@@ -3508,7 +3509,7 @@ struct SignInView: View {
     }
     func heading(shown: Bool) -> some View {
         Section { PaneHeading(title: "Connection", shown: shown) }
-            .pageNameRow()
+            .pageNameRow(headed: true)
     }
     var body: some View {
         NavigationStack {

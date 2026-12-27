@@ -111,7 +111,7 @@ struct AppInfoView: View {
         return ScrollViewReader { proxy in
         List {
             Section { PaneHeading(title: "App Info", shown: side != .right) }
-                .pageNameRow()
+                .pageNameRow(headed: side == .right || app == nil)
             if side != .right, let app { Section { header(app).place("header") } }
             if let history, side != .right {
                 whatsNew(history)

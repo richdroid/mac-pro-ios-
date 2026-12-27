@@ -620,7 +620,7 @@ struct UpgradeView: View {
                 leftSections
                 restSections
             } else {
-                ConsolePage(title: "Upgrade", place: "macupgrade", away: false, lastRead: feed.lastRead) {
+                ConsolePage(title: "Upgrade", place: "macupgrade", away: false, lastRead: feed.lastRead, headed: (false, true)) {
                     leftSections
                 } right: {
                     restSections

@@ -439,13 +439,15 @@ struct ConsolePage<Left: View, Right: View>: View {
     let lastRead: Date?
     // The build's film: the row to open the page at, once it's there (the public link, for its restart).
     var startAt: String? = nil
+    // Whether each pane begins with a block that has a heading (pageNameRow); one column begins as the left does.
+    var headed: (Bool, Bool) = (true, true)
     @ViewBuilder let left: () -> Left
     @ViewBuilder let right: () -> Right
     func list(_ side: Side) -> some View {
         ScrollViewReader { proxy in
             List {
                 Section { PaneHeading(title: title, shown: side != .right, roomAbove: false) }
-                    .pageNameRow()
+                    .pageNameRow(headed: (side == .right ? headed.1 : headed.0) && !(away && side != .right))
                 if away, side != .right { Section { StaleLine(lastRead: lastRead) } }
                 Group {
                     if side != .right { left() }
