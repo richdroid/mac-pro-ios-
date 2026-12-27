@@ -731,7 +731,7 @@ struct RootView: View {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 tabBinding.wrappedValue = model.tab
             } else {
-                func log(_ what: String) {
+                @MainActor func log(_ what: String) {
                     guard SwipeLog.on else { return }
                     SwipeLog.note("tabhop \(what): " + Self.railItems.map { "tab\($0.value) y \(TabTop.offsets($0.value))" }.joined(separator: ", "))
                 }
