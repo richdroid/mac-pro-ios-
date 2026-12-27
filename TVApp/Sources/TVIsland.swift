@@ -344,7 +344,7 @@ struct TVIslandPlayPause: LiveActivityIntent {
         }
         // The key that does what the glyph said, as the app's own ⏯ sends it, never the toggle: pressed on a card a few
         // seconds behind the TV, a toggle did the opposite. The toggle only when nothing says what's on.
-        do { try await TVBridge.post("key", ["key": before.map { $0.playing ? "pause" : "resume" } ?? "play"]) }
+        do { try await TVBridge.key(before.map { $0.playing ? "pause" : "resume" } ?? "play") }
         catch {
             TVIsland.pressed = nil
             if let current, let before { await current.update(ActivityContent(state: before, staleDate: TVIsland.staleDate(before))) }
@@ -373,8 +373,8 @@ struct TVIslandSkip: LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         let current = TVIsland.live, before = current?.content.state
         switch before?.app {
-        case "Mint": try await TVBridge.post("key", ["key": forward ? "next" : "previous"])
-        case "YouTube": try await TVBridge.post("key", ["key": forward ? "forward" : "rewind"])
+        case "Mint": try await TVBridge.key(forward ? "next" : "previous")
+        case "YouTube": try await TVBridge.key(forward ? "forward" : "rewind")
         default:
             // The bar moves at once, by the ten seconds asked for, and the TV's own word follows.
             if let current, var moved = before, let len = moved.length, len > 0 {
@@ -400,7 +400,7 @@ struct TVIslandSkip: LiveActivityIntent {
 // which on a locked phone asks for Face ID first, so a thumb a little off the play key got the unlock screen instead
 // (as Chumby's ChumbyRingCardIntent). Unlocked, the island still opens the app.
 struct TVIslandCardIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "What's on the TV"
+    static var title: LocalizedStringResource = "What’s on the TV"
     static var isDiscoverable = false
     static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
     func perform() async throws -> some IntentResult { .result() }

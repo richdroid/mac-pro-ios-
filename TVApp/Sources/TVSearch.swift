@@ -555,8 +555,8 @@ struct SearchPage: View {
     @ObservedObject private var store = SearchStore.shared
     @FocusState private var focused: Bool
     @State private var barAway = false
-    // The system's keyboard is up, or has said it is starting up.
-    @State private var keysComing = false
+    // The keyboard takes no room from this page (TabPage): each list keeps clear of it at its foot.
+    private var keys: SearchKeys { SearchKeys.shared }
     var body: some View {
         let _ = Timing.body("search")
         // The field stays put above what scrolls, as the system's own search does. Inside the scroll view, open upright
@@ -567,13 +567,14 @@ struct SearchPage: View {
             if panes {
                 FoldSplit {
                     VStack(alignment: .leading, spacing: 14) {
-                        field.padding(.top, 12)
+                        field.padding(.top, 12).modifier(FieldPlace())
                         ScrollView {
                             VStack(alignment: .leading, spacing: 22) {
                                 if draft.text.isEmpty { SearchIdle(store: store, part: .left) } else { ResultList(results: store.results, part: .left) }
                             }
                             .padding(.bottom, 12)
                         }
+                        .modifier(KeysRoom(height: keys.height))
                         .scrollDismissesKeyboard(.interactively)
                         .backToTop(posed: false)
                     }
@@ -584,12 +585,13 @@ struct SearchPage: View {
                         }
                         .padding(.vertical, 12)
                     }
+                    .modifier(KeysRoom(height: keys.height))
                     .scrollDismissesKeyboard(.interactively)
                     .backToTop()
                 }
             } else {
                 VStack(alignment: .leading, spacing: 14) {
-                    field.padding(.top, 12)
+                    field.padding(.top, 12).modifier(FieldPlace())
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) {
                             // Idle: the recent searches, then things to search for and what was flicked lately. Never an
@@ -602,11 +604,15 @@ struct SearchPage: View {
                         }
                         .padding(.bottom, 12)
                     }
+                    .modifier(KeysRoom(height: keys.height))
                     .scrollDismissesKeyboard(.interactively)
                     .backToTop()
                 }
             }
         }
+        #if os(iOS)
+        .background { KeyboardBlind().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true) }
+        #endif
         .onChange(of: draft.text, initial: true) { _, t in Timing.measure("search typed") { store.typed(t, model: model) } }
         .onScrollPhaseChange { _, p in if p == .interacting { store.touched = true } }
         // Another tab: the field lets the keyboard go, so it never rises over the page he went to.
@@ -632,28 +638,36 @@ struct SearchPage: View {
                 // The bar follows the keyboard only once it has settled: a focus that flickers on and off as the page lays
                 // out never flickers the bar (the review of 43a292b: an empty capsule open upright).
                 .hidesTabBar(while: barAway, "search")
-                // And it goes with the keyboard, not with the tap: the first keyboard of a launch holds the main thread for
-                // up to a second before it comes, and everything that made room for it at the tap stood half done
-                // meanwhile (gate A on r33). iOS says when it starts up; a focus it says nothing about (a keyboard that is
-                // up already) is taken at its word after 0.6 s.
+                // And it goes once the keyboard stands, not with the tap and not as it rises: the first keyboard of a launch
+                // holds the main thread for up to a second before it comes, and everything that made room for it at the tap
+                // stood half done meanwhile (gate A on r33). iOS's own "did show" and a "no keyboard came" timer each went off
+                // too early (12-27). So: the keyboard is up, and the screen has drawn on time for 0.45 s since it last moved.
+                // With no keyboard at all (a hardware one), 1.5 s on.
                 #if os(iOS)
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                    guard !KeyboardWarm.warming else { return }
-                    KeyboardMove.began(for: 2)
-                    keysComing = true
-                    if focused { barAway = true }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5); keysComing = false }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in KeyboardMove.began(for: 1.5) }
                 #endif
                 .onChange(of: focused) { _, on in
-                    // Long enough for a launch's first keyboard, which holds the main thread for a second before the page can move.
-                    KeyboardMove.began(for: on ? 3 : 1.5)
-                    if on {
-                        if keysComing { barAway = true }
-                        else { Task { try? await Task.sleep(nanoseconds: 600_000_000); if focused { barAway = true } } }
+                    // Long enough for a launch's first keyboard.
+                    KeyboardMove.began(for: on ? 4 : 1.5)
+                    KeyboardMove.ask += 1
+                    let ask = KeyboardMove.ask
+                    guard on else {
+                        Task { try? await Task.sleep(nanoseconds: 400_000_000); if !focused { barAway = false } }
                         return
                     }
-                    Task { try? await Task.sleep(nanoseconds: 400_000_000); if !focused { barAway = false } }
+                    #if os(iOS)
+                    if keys.standing { barAway = true; return }
+                    Task { @MainActor in
+                        let began = Date()
+                        repeat { await SteadyFrames.wait(0.45, most: 3) } while ask == KeyboardMove.ask && !keys.up && Date().timeIntervalSince(began) < 1.5
+                        guard ask == KeyboardMove.ask, focused else { return }
+                        KeyboardMove.began(for: 1)
+                        SwipeLog.note("search makes room, keyboard \(keys.up ? "up" : "not up")")
+                        barAway = true
+                    }
+                    #else
+                    barAway = true
+                    #endif
                 }
                 .onChange(of: focused) { _, on in
                     if UserDefaults.standard.string(forKey: "pose") != nil { Task { _ = await TVBridge.data(TVBridge.url("/api/tv/applied?what=focus&on=\(on ? 1 : 0)"), timeout: 3) } }
@@ -1293,7 +1307,7 @@ struct TitleFacts: View {
         .task(id: imdb) {
             if let c = TitleInfoStore.cached(type, imdb) { info = c; return }
             let i = await TitleInfoStore.load(type, imdb)
-            withAnimation(.easeOut(duration: 0.2)) { info = i }
+            withAnimation(.easeOut(duration: 0.25)) { info = i }
         }
     }
     func fact(_ label: String, _ value: String) -> some View {
@@ -1309,5 +1323,76 @@ extension SearchStore {
         let host = URL(string: link)?.host?.replacingOccurrences(of: "www.", with: "") ?? "Link"
         let item = MediaItem(title: host, subtitle: link, art: "", id: link, kind: "link")
         return FlickTarget(item: item, source: .stremio, send: ("send", ["text": link]))
+    }
+}
+
+#if os(iOS)
+// This page is never told of the keyboard: the controllers that hold it, up to the tab bar's, follow the screen's safe area
+// and not the keyboard's. The page ignored the keyboard already (TabPage), but was still laid out anew inside the keyboard's
+// own animation each time it came, and iOS drew the glass field on that curve: about 50 pt low, easing back, while the list
+// stood still (search-typing, run 6 of 12-27, folded and flat). Its lists keep clear of it by their own margin (KeysRoom).
+// A page pushed over it has a controller of its own and keeps the system's way. As the Remote does (KeyboardRoom), but only up
+// to the tab bar: what the tabs share is the Remote's to tell and to give back.
+private struct KeyboardBlind: UIViewRepresentable {
+    func makeUIView(context: Context) -> Finder { Finder() }
+    func updateUIView(_ v: Finder, context: Context) {}
+    final class Finder: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var r: UIResponder? = next, n = 0
+            while let at = r, !(at is UITabBarController), !(at is UIWindow) {
+                if let host = at as? HostingRegions, host.safeAreaRegions.contains(.keyboard) { host.safeAreaRegions = .container; n += 1 }
+                r = at.next
+            }
+            SwipeLog.note("search keyboard blind: \(n) controllers\(r is UITabBarController ? ", up to the tabs" : "")")
+        }
+    }
+}
+
+// Waits until the screen has drawn without a hitch for a time: whatever iOS was moving for that long has arrived. A late
+// frame, or the keyboard moving, starts the count again; `most` seconds end it whatever happened.
+@MainActor private final class SteadyFrames: NSObject {
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0, since: CFTimeInterval = 0, began: CFTimeInterval = 0
+    private let need: Double, most: Double
+    private var done: CheckedContinuation<Void, Never>?
+    private init(_ need: Double, _ most: Double) { self.need = need; self.most = most }
+    static func wait(_ need: Double, most: Double) async {
+        let w = SteadyFrames(need, most)
+        await withCheckedContinuation { c in
+            w.done = c
+            let l = CADisplayLink(target: w, selector: #selector(tick(_:)))
+            w.link = l
+            l.add(to: .main, forMode: .common)
+        }
+    }
+    @objc private func tick(_ l: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        if began == 0 { began = now }
+        if last == 0 || now - last > 0.05 { since = now }
+        since = max(since, SearchKeys.shared.movedAt)
+        last = now
+        guard now - since >= need || now - began >= most else { return }
+        l.invalidate(); link = nil
+        done?.resume(); done = nil
+    }
+}
+#endif
+
+// A list keeps clear of the keyboard by a margin at its foot, and is never made taller by it. A scroll view asks for at least
+// its margins: with the keyboard's 270 pt of them the page was 346 pt high in the 248 it had folded, and hung out at both
+// ends: the field jumped 55 pt up as the keyboard came, on the keyboard's own curve (2 pt open upright; run 5 of 12-27).
+private struct KeysRoom: ViewModifier {
+    let height: CGFloat
+    func body(content: Content) -> some View {
+        content.contentMargins(.bottom, height, for: .scrollContent).frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+// The build's films only: where the field is laid out on the screen, as it changes, into the swipe log.
+private struct FieldPlace: ViewModifier {
+    func body(content: Content) -> some View {
+        content.background { if SwipeLog.on { Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in SwipeLog.note("search field at \(Int(y))") } } }
     }
 }

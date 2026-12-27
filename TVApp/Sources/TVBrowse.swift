@@ -23,8 +23,10 @@ struct MediaRow: Codable, Identifiable, Hashable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         title = Self.worded(try c.decode(String.self, forKey: .title))
-        items = try c.decode([MediaItem].self, forKey: .items)
+        // A card with a field missing is left out; it used to cost the whole answer, every shelf with it.
+        items = try c.decode([Whole].self, forKey: .items).compactMap(\.item)
     }
+    private struct Whole: Decodable { let item: MediaItem?; init(from d: Decoder) { item = try? MediaItem(from: d) } }
     static func worded(_ t: String) -> String {
         t.split(separator: " ", omittingEmptySubsequences: false).map { w -> String in
             switch w { case "movies": "films"; case "Movies": "Films"; case "series": "shows"; case "Series": "Shows"; default: String(w) }

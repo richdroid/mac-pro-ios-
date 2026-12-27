@@ -187,7 +187,7 @@ enum StremioAPI {
 
     // One call to Stremio's API: its "result", or its own words for what went wrong.
     static func call(_ method: String, _ body: [String: Any], timeout: TimeInterval = 15) async throws -> Any {
-        guard let u = URL(string: "\(base)/api/\(method)") else { throw StremioError(message: "Stremio's address is wrong.") }
+        guard let u = URL(string: "\(base)/api/\(method)") else { throw StremioError(message: "Stremio’s address is wrong.") }
         var r = URLRequest(url: u, timeoutInterval: timeout)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -217,15 +217,15 @@ struct TVProvider: TimelineProvider {
     func load() async -> TVEntry {
         var e = TVEntry()
         let cache = WidgetFresh.statusFile
-        if let d = WidgetFresh.fresh(cache), let s = try? JSONDecoder().decode(TVStatus.self, from: d), s.online {
+        if let d = WidgetFresh.fresh(cache), let s = TVStatus.read(d), s.online {
             e.status = s
-        } else if let d = await TVBridge.data(TVBridge.url("/api/tv/status"), timeout: 5), let s = try? JSONDecoder().decode(TVStatus.self, from: d), s.online {
+        } else if let d = await TVBridge.data(TVBridge.url("/api/tv/status"), timeout: 5), let s = TVStatus.read(d), s.online {
             e.status = s
             try? d.write(to: cache, options: .atomic)
         } else {
             e.reachable = false
             if let d = try? Data(contentsOf: cache) {
-                e.status = try? JSONDecoder().decode(TVStatus.self, from: d)
+                e.status = TVStatus.read(d)
                 e.readAt = (try? cache.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             }
         }
@@ -357,7 +357,7 @@ struct TVPlayPause: AppIntent {
     func perform() async throws -> some IntentResult {
         let pressed = Date()
         TVPlayWanted.set(play)
-        do { try await TVBridge.post("key", ["key": play ? "resume" : "pause"], timeout: 6) }
+        do { try await TVBridge.key(play ? "resume" : "pause", timeout: 6) }
         catch { TVPlayWanted.clear(); throw error }
         await WidgetFresh.refresh(after: pressed)
         return .result()
@@ -711,7 +711,7 @@ struct TVBoxProvider: TimelineProvider {
             e.info = try? JSONDecoder().decode(TVBoxInfo.self, from: d)
             e.readAt = (try? infoFile.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         }
-        if let d = await status, let s = try? JSONDecoder().decode(TVStatus.self, from: d) { e.screen = s.screen ?? "" }
+        if let d = await status, let s = TVStatus.read(d) { e.screen = s.screen ?? "" }
         if let d = await photo, d.count > 100 { try? d.write(to: photoFile, options: .atomic) }
         if let d = try? Data(contentsOf: photoFile) { e.photo = ImageStore.decode(d, maxPixels: 480) }
         return e

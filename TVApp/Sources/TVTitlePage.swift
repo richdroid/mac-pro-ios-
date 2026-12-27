@@ -47,6 +47,9 @@ struct TitleRoute: Hashable { let id: UUID }
     var showsAllStreams = false
     // The token this page last sent, so its start's failure is this page's to answer.
     @ObservationIgnored var sentToken: String? { didSet { if sentToken != nil { picked = true } } }
+    // Counted up when a start is called off: the token above is not watched, and the card's chip must be drawn again in
+    // the step it is let go.
+    var letGo = 0
     @ObservationIgnored var sentAt = Date.distantPast
     // When the TV said this page's last start plays (the chip's "Loading…" holds from then until the TV names it).
     @ObservationIgnored var playedAt: Date?
@@ -263,8 +266,12 @@ struct TitlePage: View {
                                 .zIndex(1)
                             VStack(alignment: .leading, spacing: 6) {
                                 header
-                                if let a = aboutWords { Blurb(text: a, lines: 5) }
+                                // Other words (the episode's, once the episodes have come) fade in where these stood
+                                // (Arrives): they were swapped whole as the slide ended (stab films: open-show upright
+                                // 12.46-12.58 s).
+                                if let a = aboutWords { Blurb(text: a, lines: 5).id(a).transition(Arrives.transition) }
                             }
+                            .animation(Arrives.fade, value: aboutWords)
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                         }
                         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 14)
@@ -349,7 +356,18 @@ struct TitlePage: View {
             guard now == nil, let w = was, !w.played, !w.failed, let tok = st.sentToken, w.token == tok, w.title == st.cardItem.title,
                   model.landedToken != tok else { return }
             st.sentToken = nil
-            carry.dropBack()
+            // The card is in its place by now (it came back as the throw landed) and stays there: it was put at the lip and
+            // dropped from it, a cut of a whole card's height in one frame (stab films: calloff folded 33.685-33.773 s,
+            // flat 34.795-34.808 s). Still gone, it comes back where it rests, the way it does after any throw.
+            carry.calledOff()
+            // What the chip says now, said in this step: its words are read from the token, which nothing watches, so
+            // "Loading…" stood until the next reading redrew the page, 0.6 to 0.9 s on (the same films). If the TV had
+            // already been told to play it, the stop is still on its way and the film may come up: "Stopping…" until it
+            // is known, and "Playing on the TV" if the TV's reading then names it.
+            // Ended by something else (the TV taken for another app, the power key), nothing is on its way to be stopped.
+            if model.calledOff, CallOff.mayHaveStarted(phase: w.phase) { st.failWord = CallOff.word; st.failedAt = Date() }
+            else { st.failedAt = .distantPast }
+            st.letGo += 1
         }
         .onChange(of: st.chosen) { _, _ in readyTick() }
         .onChange(of: model.starting?.failed) { _, f in
@@ -528,6 +546,7 @@ struct TitlePage: View {
     // changed as it fades in: its words, a clock and the light's lap were made in the flight's first turns, behind the thrown
     // card, where nobody sees them (r37's stall stacks: 30 to 187 ms at the take-off in every posture, worst sideways).
     @ViewBuilder func chip(_ away: Bool) -> some View {
+        let _ = st.letGo
         let onTV = away ? wore.onTV : playsHere
         // Held from the throw until the TV shows it or it fails: not dropped back to the stream's chip in the moment between
         // the player answering and the TV's own word (gate on b97a5e7).
@@ -620,7 +639,7 @@ struct TitlePage: View {
                  later: starting && !onTV ? s.map { ($0.phaseAt, 8, "Still loading…") } : failedNow && !failing ? (failedSince, 1.5, card?.word ?? "") : nil,
                  live: (starting && !onTV) || failedNow,
                  follows: starting && !onTV ? token.map { ("lip \($0) \(st.cardItem.title)", st.sentAt) } : nil) { w in
-            StartChip(word: w.isEmpty ? nil : w, icon: onTV ? "play.tv.fill" : starting ? "tv" : w == failWord ? "exclamationmark.circle" : card?.icon, lit: lit,
+            StartChip(word: w.isEmpty ? nil : w, icon: onTV ? "play.tv.fill" : starting ? "tv" : w == CallOff.word ? "stop.circle" : w == failWord ? "exclamationmark.circle" : card?.icon, lit: lit,
                       still: Date().timeIntervalSince(carry.backAt) < 0.1)
                 .accessibilityElement(children: .ignore).accessibilityLabel(w).accessibilityHidden(w.isEmpty)
         }
@@ -821,7 +840,7 @@ struct TitlePage: View {
                 try? await Task.sleep(nanoseconds: UInt64(off * 1_000_000_000))
                 guard m.starting != nil else { HandLog.note("call off (build): nothing starting"); return }
                 HandLog.note(String(format: "start called off (build, as the lip pulled down) at %.3f", Date().timeIntervalSince1970))
-                m.post("stop-playing", ["pkg": "com.stremio.one"]); m.callOff()
+                m.stopStart()
             }
         }
         // The flight is drawn by the window's own layer (HandOverlay): inside the navigation stack the card was cut off at
@@ -959,12 +978,15 @@ struct TitlePage: View {
                 // A show whose episodes didn't come shows that here, under its right name: "Streams" over "Couldn't get
                 // the episodes" read wrong (later list 11-26).
                 SectionTitle(episodesOut ? "Episodes" : "Streams")
-                streamList
+                // The list comes in where it stands (Arrives): it took the waiting line's place whole, in one frame, a
+                // moment after the page's slide (stab films: open-show upright 12.68-12.72 s, folded 13.57-13.62 s, flat
+                // 20.365-20.395 s).
+                Group { streamList }.animation(Arrives.fade, value: st.streams.isEmpty)
             }
 
             if about, let a = aboutWords {
                 SectionTitle("About").padding(.top, 24).id("about")
-                Blurb(text: a)
+                Group { Blurb(text: a).id(a).transition(Arrives.transition) }.animation(Arrives.fade, value: a)
             }
         }
     }
@@ -998,6 +1020,7 @@ struct TitlePage: View {
             // As many as this title had last time (four the first time), so About under it doesn't move when they come
             // (gate A on r7: "Finding streams…" held three rows and the list pushed About down).
             .frame(minHeight: waitingForList ? Self.listHeight(StreamCache.keptCount(st.ref?.imdb ?? "")) : StreamRow.height, alignment: .topLeading)
+            .transition(.identity)
         } else {
             let all = st.streams
             let shown = st.showsAllStreams ? all : Array(all.prefix(5))
@@ -1047,6 +1070,7 @@ struct TitlePage: View {
                     .buttonStyle(.plain)
                 }
             }
+            .transition(Arrives.transition)
         }
     }
     // Still finding the list (or the episodes it comes after).
@@ -1305,6 +1329,14 @@ struct StreamRow: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .onAppear { if usedLastAtFirst == nil { usedLastAtFirst = self.usedLast } }
     }
+}
+
+// What comes to a title's page after the page itself (the streams, the episode's own words): faded in where it stands, a
+// quarter of a second, evenly. What it replaces goes at once, so two texts never stand in one place at part strength,
+// and nothing is moved to make the change.
+enum Arrives {
+    static let fade = Animation.linear(duration: 0.25)
+    static let transition = AnyTransition.asymmetric(insertion: .opacity.animation(fade), removal: .identity)
 }
 
 // Two full lines, and "More" to read the rest in place.

@@ -115,6 +115,15 @@ struct MusicTab: View {
     // keys; the same key closes it (rework 1202 §5.3; 12-16 designer review: a floating sheet with Done and Reorder).
     @ObservedObject private var showing = QueueStore.shared.showing
     @State private var listKept = false
+    // One column (upright, folded): Up next as the page shows it. It follows the key at once from the page's top, where
+    // the words are below the fold; from further down, where the words are what he is looking at, they go first (a tenth
+    // of a second) and then the list comes, as in the pane open flat (paneStep). Both at once, the words stood through
+    // the list's rows at part strength (stab films: showall upright 51.053 s, folded 45.583 s).
+    @State private var column = false
+    @State private var wordsOut = false
+    // The list in its slot, made ready but unseen, until the words have gone: it lies where they stand (run of 12-27: the
+    // list was drawn through the words for a tenth of a second, upright and folded).
+    @State private var listWaits = false
     // Open flat, Up next's pane: the words' strength and the list's place, one at a time (paneStep).
     @State private var paneWords = true
     @State private var paneList = false
@@ -156,12 +165,13 @@ struct MusicTab: View {
                         if q || listKept {
                             QueueList(dismiss: { withAnimation(Self.queueSpring) { showing.on = false } }, foot: pageFoot.covered)
                                 .modifier(FootFade(on: queueFades))
+                                .opacity(listWaits ? 0 : 1)
                         }
                     }
                     .allowsHitTesting(q)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in if atTop, !q, abs(stackTop - y) > 1 { stackTop = y } }
-                if !q { showOnTV.transition(Self.underPlayer) }
+                if !q { showOnTV.opacity(wordsOut ? 0 : 1).transition(Self.underPlayer) }
             } else if stale || model.status == nil {
                 // Not yet heard from the TV: nothing said rather than a guess (12-16 review: "A video is on the TV" showed
                 // for a second on opening, before the song).
@@ -262,6 +272,31 @@ struct MusicTab: View {
             withAnimation(.easeOut(duration: 0.2).delay(0.12)) { paneWords = true }
         }
     }
+    // One column: opening from the page's top, at once; from further down, the words out first (a tenth of a second), then
+    // the page on Up next's spring. Closing, the page at once on the same spring; the words come back by their own
+    // transition once it has settled (underPlayer).
+    func columnStep(_ on: Bool) {
+        guard !panes else { column = on; wordsOut = false; listWaits = false; return }
+        if !on {
+            withAnimation(Self.queueSpring) { column = false }
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { wordsOut = false }
+            return
+        }
+        if QueueOpen.wordsFirst(atTop: atTop) {
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { listWaits = true }
+            // By the words' own fade having ended on the screen, not by a clock: the list being made ready can hold the
+            // first frames, and a clock would bring it in over words still at full strength.
+            withAnimation(.easeOut(duration: QueueOpen.wordsOut)) { wordsOut = true } completion: {
+                guard showing.on && hasSong else { wordsOut = false; return }
+                withAnimation(.easeOut(duration: 0.15)) { listWaits = false }
+                withAnimation(Self.queueSpring) { column = true }
+            }
+        } else {
+            withAnimation(Self.queueSpring) { column = true }
+        }
+    }
     // What sits under the player (the words, the show-on-TV line) where Up next's list travels: gone in a tenth of a second as
     // it opens, before the list comes near, and back only once the close has settled, so the list never runs through the
     // Lyrics heading (gate A on r10, K: "Lyrics" through Lazy Days, Sail Away and To the Moon, 13.785-16.912 s).
@@ -330,7 +365,7 @@ struct MusicTab: View {
             } else {
                 // One scroll view in both states: Up next open, it stops scrolling and the player's own layout gives its
                 // list the rest of the page.
-                let q = showing.on && hasSong
+                let q = column && hasSong
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: q ? 0 : 32) {
@@ -340,7 +375,7 @@ struct MusicTab: View {
                             // peeked there alone with nothing under it (gate A on r10, note: music-rmint-sideways; upright too).
                             // Only under a song's player: with nothing on, "Recently played" sat 72 pt down under "Search music",
                             // an empty band r8 never had (gate A on r22, note).
-                            if !q { belowPlayer.padding(.horizontal, 20).padding(.top, hasSong && coverRoom > 0 ? 72 : 0).transition(Self.underPlayer) }
+                            if !q { belowPlayer.padding(.horizontal, 20).padding(.top, hasSong && coverRoom > 0 ? 72 : 0).opacity(wordsOut ? 0 : 1).transition(Self.underPlayer) }
                         }
                         .padding(.bottom, q ? 0 : 16)
                     }
@@ -372,6 +407,7 @@ struct MusicTab: View {
             HitchLog.shared.note(on ? "queue open" : "queue close")
             #endif
             if panes { paneStep(on) }
+            columnStep(on)
             if on {
                 listKept = true
                 // The clip is lifted once per open, never toggled as the page moves: at once from the page's top, else once
@@ -386,14 +422,14 @@ struct MusicTab: View {
             }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 700_000_000)
-                if !(showing.on && hasSong) { listKept = false; clipLifted = false }
+                if !(showing.on && hasSong) { listKept = false; clipLifted = false; listWaits = false }
             }
         }
         // Leaving the tab closes Up next, so Music opens on the player next time.
         .onDisappear { showing.on = false }
         // A fold or unfold with Up next open or shut: the pane shows its state at once.
-        .onAppear { paneList = showing.on && hasSong; paneWords = !paneList; if paneList { listKept = true } }
-        .onChange(of: panes) { _, _ in paneList = showing.on && hasSong; paneWords = !paneList }
+        .onAppear { paneList = showing.on && hasSong; paneWords = !paneList; column = paneList; wordsOut = false; listWaits = false; if paneList { listKept = true } }
+        .onChange(of: panes) { _, _ in paneList = showing.on && hasSong; paneWords = !paneList; column = paneList; wordsOut = false; listWaits = false }
     }
 }
 

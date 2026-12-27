@@ -1358,7 +1358,7 @@ struct ShowEpisodes: View {
                     if EpisodesPanel.shared.open { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(s.current, anchor: .center) } }
                     else { proxy.scrollTo(s.current, anchor: .center) }
                 }
-                if info == nil { let i = await SeriesInfo.load(s.imdb); withAnimation(.easeOut(duration: 0.2)) { info = i } }
+                if info == nil { let i = await SeriesInfo.load(s.imdb); withAnimation(.easeOut(duration: 0.25)) { info = i } }
             }
         }
     }

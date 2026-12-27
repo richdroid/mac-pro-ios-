@@ -206,7 +206,7 @@ struct SettingsAction: View {
                     sending = false
                     Haptic.fire(.fail)
                     model.say("The TV didn’t get that")
-                    withAnimation(.easeOut(duration: 0.2)) { note = nil }
+                    withAnimation(.easeOut(duration: 0.25)) { note = nil }
                 }
             }
         // In the row's own words' place, so the row keeps its one line and its height.
@@ -279,7 +279,7 @@ struct ManageAppsView: View {
                 FoldSplit { list } right: {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            PageHeading(" ").padding(.horizontal, 4).hidden()
+                            PageHeading(" ").hidden()
                             if let s = store.state {
                                 if s.canArrange {
                                     Button("Back to automatic order") { store.send("app-layout", ["order": [String]()]) { await store.load() } }
@@ -435,18 +435,18 @@ struct ManageSettingsView: View {
             if panes {
                 FoldSplit {
                     column {
-                        PageHeading("TV settings").padding(.horizontal, 4)
+                        PageHeading("TV settings")
                         if let s = store.state { controls(s) } else { waitingOrFailed }
                     }
                 } right: {
                     column {
-                        PageHeading(" ").padding(.horizontal, 4).hidden()
+                        PageHeading(" ").hidden()
                         if store.state != nil { openOnTV }
                     }
                 }
             } else {
                 column {
-                    PageHeading("TV settings").padding(.horizontal, 4)
+                    PageHeading("TV settings")
                     if let s = store.state { controls(s); openOnTV } else { waitingOrFailed }
                 }
             }

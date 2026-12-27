@@ -238,7 +238,7 @@ struct DeviceTab: View {
     // Asked for only while this tab is on screen, every 2 s (and so retried every 2 s while it fails). Leaving the tab, or
     // a push over it, cancels the task: whatever that cut short says nothing about the TV, and is dropped.
     func poll() async {
-        guard phase == .active, front else { return }
+        guard phase != .background, front else { return }
         store.arrived()
         while !Task.isCancelled {
             let d = await TVBridge.data(TVBridge.url("/api/tv/device"), timeout: 8)
@@ -267,7 +267,7 @@ struct DeviceTab: View {
                         // The tiles fade in over their waiting shapes (the first answer is set with no animation, so the
                         // name over them doesn't crossfade; the shapes here are theirs to replace).
                         .settledAnimation(.easeOut(duration: 0.25), value: info == nil)
-                        .task(id: "\(phase) \(front)") { await poll() }
+                        .task(id: "\(phase == .background) \(front)") { await poll() }
                 }
                 .backToTop()
                 .onChange(of: model.reachable) { _, back in if back { store.arrived(); if store.failed { store.failed = false } } }
@@ -281,7 +281,7 @@ struct DeviceTab: View {
                         .settledAnimation(.easeOut(duration: 0.25), value: info == nil)
                 }
                 .padding(.horizontal, 16).padding(.bottom, 16)
-                .task(id: "\(phase) \(front)") { await poll() }
+                .task(id: "\(phase == .background) \(front)") { await poll() }
             }
             .backToTop()
             .onChange(of: model.reachable) { _, back in if back { store.arrived(); if store.failed { store.failed = false } } }

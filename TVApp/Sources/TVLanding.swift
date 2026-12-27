@@ -30,7 +30,7 @@ enum LandRule {
         case readFirst
         // Not about this throw.
         case ignore
-        // About this throw, and heard long after it (the phone was in his pocket): nothing is felt for it. The start is over
+        // About this throw, and heard long after it (the phone was in a pocket): nothing is felt for it. The start is over
         // and what the TV shows now is what is said.
         case old
     }
@@ -137,5 +137,78 @@ enum PrepareRule {
     static func mayLeave(out: Bool, failed: Bool, unheard: Bool, clearSince: Bool) -> Bool {
         if unheard { return clearSince }
         return !out || failed
+    }
+}
+
+// A key the Mac says came too late is a fact about the line, not about that key: on a bad stretch every other key of a
+// quick run is late, and a note for each stood one over the other for as long as keys were pressed. Said once per stretch; a
+// stretch ends when no key has been late for a while.
+struct LateNotes {
+    static let quiet = 10.0
+    private(set) var last: Double?
+    // `now`: seconds, running. Whether this late key is said.
+    mutating func say(at now: Double) -> Bool {
+        defer { last = now }
+        guard let last else { return true }
+        return now - last > Self.quiet
+    }
+}
+// What is said of an edit to Mint's queue, or of typed words, that didn't go through. The Mac answering no is a fact; a line
+// that failed or ran out of time says nothing about whether it got there, and "didn’t get that" over an edit the TV had
+// taken was a lie (the list then showed it done).
+enum LostWords {
+    enum End: Equatable { case refused, unknown }
+    // `status`: the Mac's answer, nil when none came.
+    static func end(status: Int?) -> End { status == nil ? .unknown : .refused }
+    // `mint`: an edit to Mint's queue; else something sent to the TV.
+    static func words(_ e: End, mint: Bool) -> String {
+        switch e {
+        case .refused: return mint ? "Mint didn’t get that" : "The TV didn’t get that"
+        case .unknown: return mint ? "That may not have reached Mint" : "That may not have reached the TV"
+        }
+    }
+}
+
+// A start called off by him (the lip pulled down, Stop held). The card is not moved to be moved back: where it rests it
+// stays, and only one that is gone, with nothing bringing it back, comes back in its place. What the chip says is said in
+// the step it is called off. Once the TV has been told to play it, the stop is behind that and the film may still come
+// up, so the chip says the stop is going rather than "Flick up to play" as if nothing had left; the TV's reading has the
+// last word either way.
+enum CallOff {
+    enum Card: Equatable { case stays, comesBack }
+    static func card(resting: Bool, gone: Bool) -> Card { !resting && gone ? .comesBack : .stays }
+    static let word = "Stopping…"
+    // `phase`: the start's step as the Mac names it. From the link's leaving on, Stremio has it and the film may come up
+    // (the bridge's own linkIsOut, and what follows it).
+    static func mayHaveStarted(phase: String?) -> Bool { ["sent", "player", "retry", "again", "covered", "playing", "passed"].contains(phase ?? "") }
+}
+
+// Up next opening in one column. From the page's top the words are below the fold and the list comes at once. From
+// further down the words are on the screen where the list will travel: they go first, and only then does the list come,
+// so two texts never stand in one place at part strength.
+enum QueueOpen {
+    static let wordsOut = 0.1
+    static func wordsFirst(atTop: Bool) -> Bool { !atTop }
+}
+
+// A queue row swiped to the left. The row is under the finger: as far as the finger has gone, measured on the screen.
+// Not in the row's own space: that moves with the row. Let go far enough or fast enough it is removed, once; part
+// way it rests open on Remove; else shut. The lift that ends a swipe is not a tap on the row.
+enum SwipeRule {
+    enum End: Equatable { case remove, open, shut }
+    static let far = -190.0, fast = -300.0, part = -44.0, stop = -300.0
+    static func sideways(dx: Double, dy: Double) -> Bool { abs(dx) > abs(dy) * 1.6 }
+    static func follow(base: Double, travel: Double) -> Double { min(0, max(base + travel, stop)) }
+    static func end(x: Double, predicted: Double) -> End { x < far || predicted < fast ? .remove : x < part ? .open : .shut }
+    static func tapCounts(since swipeEnded: Double) -> Bool { swipeEnded > 0.35 }
+}
+
+// The keyboard over a page that gives it no room of its own: how much of the page's foot it covers, above what the
+// screen keeps clear there anyway. `top`: the keyboard's top edge on the screen, nil with none; `foot`: the screen's own
+// clear band at its foot.
+enum KeyboardRule {
+    static func room(top: Double?, height: Double, screen: Double, foot: Double) -> Double {
+        guard let top, height > 0, top < screen - 1 else { return 0 }
+        return max(0, screen - top - foot)
     }
 }

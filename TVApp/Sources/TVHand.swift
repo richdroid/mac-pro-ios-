@@ -583,6 +583,13 @@ import CoreHaptics
         if over { over = false; Hand.shared.committed = false }
         HandLog.note("dropped: no longer in the hand")
     }
+    // A start called off (the lip pulled down, Stop held): the card stays where it is. In its place it does not move; in
+    // the air its flight ends as any does and it comes back in its place; gone and nothing bringing it back, it comes back
+    // there now. Never put somewhere else first.
+    func calledOff() {
+        HandLog.note("called off: the card \(CallOff.card(resting: phase == .rest, gone: phase == .gone) == .comesBack ? "comes back in its place" : "stays where it is")")
+        if CallOff.card(resting: phase == .rest, gone: phase == .gone) == .comesBack { reappear(after: 0) }
+    }
     // A throw the TV refused: the card drops back out of the lip to its place.
     func dropBack() {
         var t = Transaction(); t.disablesAnimations = true
@@ -669,7 +676,7 @@ import CoreHaptics
         // What the TV was playing as this left: its landing is the TV's own word that something new plays (startSent).
         let was = model.status?.session.map(TVModel.mark) ?? ""
         let song = model.status?.music.map { $0.title + "|" + $0.artist } ?? ""
-        if video { model.beginStart(.init(title: item.title, art: item.art, line: nil, lands: target.lands ?? "", was: was), target: target) }
+        if video { model.beginStart(.init(title: item.title, art: item.art, line: nil, lands: target.lands ?? "", was: was), target: target, flick: receipt?["id"] as? String) }
         if video, doubted { model.startPhase("reaching") }
         let clock = FlickClock.current
         let order0 = order
@@ -748,7 +755,7 @@ import CoreHaptics
         }
         // The lip has the title from the release on, while the stream is looked for: never the TV's old state first.
         // Straight to "Starting…": "Finding the stream…" showed for a frame (gate on b9269a7).
-        model.beginStart(.init(title: item.title, art: item.art, line: nil), target: FlickTarget(item: item, source: .stremio))
+        model.beginStart(.init(title: item.title, art: item.art, line: nil), target: FlickTarget(item: item, source: .stremio), flick: receipt?["id"] as? String)
         let lineage = model.startingTarget?.lineage
         // A newer start (or one called off) owns the lip by the time an answer comes: this one says nothing over it.
         let ours = { model.startingTarget?.lineage == lineage && model.startOpen }
@@ -1300,7 +1307,7 @@ struct HandOverlay: View {
         .task {
             for _ in 0..<10 {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                guard let art = BrowseStore.shared(.stremio).rows.first?.items.first?.art, !art.isEmpty, ImageStore.shared.cached(URL(string: art)!) != nil else { continue }
+                guard let art = BrowseStore.shared(.stremio).rows.first?.items.first?.art, let u = URL(string: art), ImageStore.shared.cached(u) != nil else { continue }
                 Hand.shared.warm("card", .init(id: "warm card", art: art, wide: false, rect: CGRect(x: 0, y: 0, width: 126, height: 189)))
                 return
             }

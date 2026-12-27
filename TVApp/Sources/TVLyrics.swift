@@ -205,7 +205,8 @@ struct MusicDetailWatch: View {
     let playing: Bool
     // Where a paused song sits, in whole seconds: moved while paused (the phone's own bar), the words follow.
     let pausedAt: Int
-    var watching: Bool { model.tab == 2 && phase == .active }
+    // Not while away (the background); a glance at Control Center leaves it running, as the page is still on the screen.
+    var watching: Bool { model.tab == 2 && phase != .background }
     var body: some View {
         Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
             .onChange(of: song, initial: true) { _, s in store.follow(s) }
@@ -280,7 +281,7 @@ struct MusicExtras: View {
                             HStack(spacing: 18) {
                                 if queue.loaded, !queue.items.isEmpty { ArrangeButton() }
                                 if upNextTotal > shown {
-                                    Button { Haptic.fire(.tap); withAnimation(.easeOut(duration: 0.25)) { QueueStore.shared.showing.on = true } } label: {
+                                    Button { Haptic.fire(.tap); withAnimation(MusicTab.queueSpring) { QueueStore.shared.showing.on = true } } label: {
                                         Text("Show all \(upNextTotal)").font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
                                             .frame(minHeight: 44).contentShape(Rectangle())
                                     }
@@ -348,8 +349,9 @@ struct MusicExtras: View {
         // Coming to the page (or back to it): the sung line is where the song is from the first frame.
         .onAppear { appearedAt = Date(); store.settle(fresh: true) }
         // And coming back to the app with this page up, which is no appearance: the same, so the words don't glide
-        // across everything sung while it was away.
-        .onChange(of: phase) { _, now in if now == .active { appearedAt = Date(); store.settle(fresh: true) } }
+        // across everything sung while it was away. (Back from the background the app is first inactive, then active: the
+        // leaving of the background is what counts.)
+        .onChange(of: phase) { was, _ in if was == .background { appearedAt = Date(); store.settle(fresh: true) } }
     }
 }
 

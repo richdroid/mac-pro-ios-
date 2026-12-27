@@ -150,6 +150,23 @@ struct TVStatus: Decodable, Equatable {
         if c.input == "tv" { return .elsewhere(nil) }
         return nil
     }
+    // The Mac's answer, read. One part of it that doesn't parse (a song with a field missing, a session with a number
+    // where a word belongs) is left out and the rest is taken: the whole reading used to be dropped for it, without a
+    // word, and the Remote stood on the last one for as long as that part stayed odd. Only an answer that doesn't say
+    // whether the TV is there is no reading.
+    static let parts = ["music", "session", "apps", "airplay", "cec", "starting", "lastStart"]
+    static func read(_ d: Data) -> TVStatus? {
+        if let s = try? JSONDecoder().decode(TVStatus.self, from: d) { return s }
+        guard var j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], j["online"] is Bool else { return nil }
+        func whole(_ j: [String: Any]) -> TVStatus? { (try? JSONSerialization.data(withJSONObject: j)).flatMap { try? JSONDecoder().decode(TVStatus.self, from: $0) } }
+        // Each part on its own: the ones that don't parse go, one or several.
+        for k in parts { if let v = j[k], !(v is NSNull), whole(["online": true, k: v]) == nil { j[k] = nil } }
+        if let s = whole(j) { return s }
+        // Something odd among the plain fields: what's left is whether it is there, awake, and what is in front.
+        var plain: [String: Any] = ["online": j["online"] ?? false]
+        for k in ["screen", "app"] { if let v = j[k] as? String { plain[k] = v } }
+        return whole(plain)
+    }
 }
 
 // The words under a title: only what helps. Never the service a rec came from, what kind of thing it is, or the app
@@ -301,13 +318,39 @@ enum TVBridge {
         guard code == 200 else { throw TVIntentError.noAnswer }
         return d
     }
+    // Every key this process sends has a number of its own, the app's and the Lock Screen card's from one count, the
+    // widgets' from theirs: the Mac plays a number once, so a key can be sent again without being played twice.
+    private static let keyLock = NSLock()
+    nonisolated(unsafe) private static var keyCount = 0
+    static let keySession = UUID().uuidString.prefix(8).description
+    static func keyNumber() -> Int { keyLock.lock(); defer { keyLock.unlock() }; keyCount += 1; return keyCount }
+    // A key from the Lock Screen card, a widget or a shortcut: numbered and carried as the app's own are (KeyLine), so one
+    // pressed on a dead line, as the first after hours is, goes once more instead of failing. It throws what `post` throws.
+    static func key(_ name: String, timeout: TimeInterval = 30) async throws {
+        guard let u = url("/api/tv/key"), let base = URL(string: address) else { throw URLError(.badURL) }
+        var r = URLRequest(url: u); r.httpMethod = "POST"; r.timeoutInterval = timeout
+        r.setValue("\(base.scheme ?? "https")://\(base.host ?? "")\(base.port.map { ":\($0)" } ?? "")", forHTTPHeaderField: "Origin")
+        r.setValue("1", forHTTPHeaderField: "x-dash"); r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONSerialization.data(withJSONObject: ["key": name, "seq": keyNumber(), "session": keySession, "from": "card"])
+        let line = r, began = Date()
+        final class Kept: @unchecked Sendable { var error: Error?; var body: Data? }
+        let kept = Kept()
+        let out = await KeyLine.carry(repeating: false, clock: { Date().timeIntervalSince(began) }, pause: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
+            do { let (d, resp) = try await URLSession.shared.data(for: line); kept.body = d; return .answered(status: (resp as? HTTPURLResponse)?.statusCode, body: d) }
+            catch { kept.error = error; return .failed(code: (error as? URLError)?.code.rawValue) }
+        }
+        if out.took { return }
+        if out.status == nil, let e = kept.error { throw e }
+        if out.status == 502 || out.status == 504 { throw TVDown(reason: (kept.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["reason"] as? String ?? "tv-no-answer") }
+        throw TVIntentError.noAnswer
+    }
     static func data(_ url: URL?, timeout: TimeInterval = 8, cached: Bool = false) async -> Data? {
         guard let url else { return nil }
         var r = URLRequest(url: url); r.timeoutInterval = timeout; r.cachePolicy = cached ? .useProtocolCachePolicy : .reloadIgnoringLocalCacheData
         guard let (d, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return d
     }
-    static func status(timeout: TimeInterval = 8) async -> TVStatus? { (await data(url("/api/tv/status"), timeout: timeout)).flatMap { try? JSONDecoder().decode(TVStatus.self, from: $0) } }
+    static func status(timeout: TimeInterval = 8) async -> TVStatus? { (await data(url("/api/tv/status"), timeout: timeout)).flatMap { TVStatus.read($0) } }
 }
 
 // What a widget's press leaves behind for the reload WidgetKit runs once the press is done: the TV's status and, where
@@ -344,7 +387,7 @@ struct TVPress: AppIntent {
     func perform() async throws -> some IntentResult {
         let pressed = Date()
         // A short wait: a key answers in milliseconds, and a tunnel that's down shouldn't hold the widget's buttons.
-        try await TVBridge.post("key", ["key": key], timeout: 6)
+        try await TVBridge.key(key, timeout: 6)
         await WidgetFresh.refresh(after: pressed)
         return .result()
     }
@@ -443,5 +486,67 @@ struct FlickToTV: AppIntent {
         FlickRequest.wantsAirPlay = true
         NotificationCenter.default.post(name: FlickRequest.airPlay, object: nil)
         return .result()
+    }
+}
+
+// A key's own line. Keys are numbered, and the Mac plays each number once (`dup` for one it has played), so a key may be
+// sent again under its number without ever being played twice.
+enum KeyRule {
+    // How long after a line fails the key goes again.
+    static let pause = 0.3
+    // The line failed at once and without an answer: lost, never reached, or never left (URLError's codes). After hours in
+    // a pocket the phone's kept connections to the Mac are dead, and the first press on one fails so; the press itself
+    // was good. Once only, and only while the press is young: a key that lands seconds late is worse than one said lost.
+    // Never a timeout (10 s have gone), never a held key's repeats (the next one follows anyway).
+    static func again(_ code: Int?, tries: Int, repeating: Bool, waited: Double) -> Bool {
+        guard let code, tries < 2, !repeating, waited < 2 else { return false }
+        return [-1005, -1004, -1003, -1006, -1009, -1200].contains(code)
+    }
+    // The Mac's 200 with `ok: false` is a key that came too late to be played in its order (`late`): not taken.
+    static func took(status: Int?, body: Data?) -> Bool {
+        guard status == 200 else { return false }
+        guard let body, let j = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return true }
+        return j["ok"] as? Bool != false
+    }
+}
+
+// One key carried to the Mac: sent, and sent once more when its line failed at once (KeyRule), with nothing of the app in
+// it, so a test can be the line and the Mac (ci/throw-tests). The loop used to stand inside TVModel.key, where nothing
+// could run it.
+enum KeyLine {
+    // What one send came to: the Mac's answer, or the line's failure (URLError's code, nil for anything else).
+    enum Sent { case answered(status: Int?, body: Data?), failed(code: Int?) }
+    struct Outcome: Equatable {
+        // The Mac has it (played, or played already under that number).
+        var took = false
+        // Its ten seconds went by with no answer: nothing is known of it.
+        var unanswered = false
+        // The line failed and nothing came back: whether the Mac had it isn't known either.
+        var unheard = false
+        // The Mac answered that it came too late for its place and was not played.
+        var late = false
+        // The Mac's last answer, nil when the last send had none.
+        var status: Int?
+        var sends = 0
+    }
+    // `clock`: seconds, running. `pause`: waits that long. `send`: one send of the same request, the same number in it.
+    static func carry(repeating: Bool, clock: () -> Double, pause: (Double) async -> Void, send: () async -> Sent) async -> Outcome {
+        let from = clock()
+        var o = Outcome()
+        while true {
+            o.sends += 1
+            switch await send() {
+            case .answered(let status, let body):
+                o.unanswered = false; o.unheard = false; o.status = status
+                o.took = KeyRule.took(status: status, body: body)
+                o.late = !o.took && status == 200
+                return o
+            case .failed(let code):
+                o.unanswered = code == -1001
+                o.unheard = true; o.status = nil
+                guard KeyRule.again(code, tries: o.sends, repeating: repeating, waited: clock() - from) else { return o }
+                await pause(KeyRule.pause)
+            }
+        }
     }
 }

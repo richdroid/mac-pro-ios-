@@ -29,7 +29,7 @@ struct TVKeyIntent: AppIntent {
     static var title: LocalizedStringResource = "Press a TV Remote Button"
     static var description = IntentDescription("Any button on the TV’s remote.")
     @Parameter(title: "Button") var button: TVKey
-    func perform() async throws -> some IntentResult { try await TVBridge.post("key", ["key": button.rawValue]); return .result() }
+    func perform() async throws -> some IntentResult { try await TVBridge.key(button.rawValue); return .result() }
 }
 enum TVKey: String, AppEnum {
     case up, down, left, right, ok, back, home, menu, play, next, previous, rewind, forward, volup, voldown, mute, sleep, wake
