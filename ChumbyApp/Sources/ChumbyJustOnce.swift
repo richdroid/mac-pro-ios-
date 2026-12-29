@@ -312,9 +312,9 @@ struct JustOnceMenu: View {
             HStack(spacing: 18) {
                 if let u = j.usual {
                     Button("Skip the \(u.formatted(date: .omitted, time: .shortened))") { if model.pinWarning != nil { confirmReskip = true } else { run { await model.reskipJustOnce() } } }
-                        .confirmationDialog(model.pinWarning ?? "", isPresented: $confirmReskip, titleVisibility: .visible) {
-                            Button("Replace the skip") { run { await model.reskipJustOnce() } }
-                        }
+                        .asks("Replace that skip?", isPresented: $confirmReskip) {
+                            Button("Replace") { run { await model.reskipJustOnce() } }
+                        } message: { Text(model.pinWarning ?? "") }
                 }
                 Button("Remove the \(j.at.formatted(date: .omitted, time: .shortened)) ring") { run { await model.save(.delete(j.alarm)) } }
             }
@@ -416,9 +416,9 @@ struct JustOnceSheet: View {
                             Button { if !original.isCalendar, !moving, model.pinWarning != nil { confirm = true } else { save(replacing: false) } } label: { Label("Set", systemImage: "checkmark") }.fontWeight(.semibold)
                                 // What it replaces is said once, in the note at the top of the sheet; this only asks
                                 // (Richard, 2026-11-10: the same sentence twice).
-                                .confirmationDialog("Replace that skip?", isPresented: $confirm, titleVisibility: .visible) {
-                                    Button("Replace and set") { save(replacing: true) }
-                                }
+                                .asks("Replace that skip?", isPresented: $confirm) {
+                                    Button("Replace") { save(replacing: true) }
+                                } message: { Text(model.pinWarning ?? "") }
                         }
                     }
                 }

@@ -2143,3 +2143,15 @@ extension ChumbyRingAttributes: ActivityAttributes {}
 enum NightPress {
     static func afterFailure(wasNight: Bool) -> Int { wasNight ? 1 : 0 }
 }
+
+// What to expect of a Chumby that stopped answering, by how long it has been gone. Unplugging is asked for only after an
+// hour: a restart or a lost Wi-Fi mends itself well before that.
+enum DeadWords {
+    static let restarting = "It should restart itself within a few minutes."
+    static let returning = "It should come back by itself once the Wi-Fi is working."
+    static let unplug = "If the Wi-Fi is working, try unplugging it for a moment."
+    static func say(gone: TimeInterval?) -> String {
+        guard let gone, gone >= 600 else { return restarting }
+        return gone < 3600 ? returning : unplug
+    }
+}

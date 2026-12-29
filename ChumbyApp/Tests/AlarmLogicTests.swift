@@ -2571,6 +2571,12 @@ do {
     s.alarms = [usual, to]; expect(JustOnce.holds(s, one: to, skipping: usual, due: due), "the new time there and the skip kept: done")
     s.alarms = [usual, one]; one.arg = "Gong"
     expect(!JustOnce.holds(s, one: one, skipping: usual, due: due), "the same minute with another sound isn't done until the sound is there")
+
+section("A Chumby that stopped answering: what to expect (12-27)")
+do {
+    expect(DeadWords.say(gone: nil) == DeadWords.restarting && DeadWords.say(gone: 599) == DeadWords.restarting, "at first: it restarts itself")
+    expect(DeadWords.say(gone: 600) == DeadWords.returning && DeadWords.say(gone: 3599) == DeadWords.returning, "after ten minutes: it comes back with the Wi-Fi")
+    expect(DeadWords.say(gone: 3600) == DeadWords.unplug, "after an hour: worth getting up")
 }
 
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")

@@ -3094,8 +3094,7 @@ struct SoundsTab: View {
                         .frame(minHeight: 30)
                         .padding(.vertical, 4)
                         .animation(.snappy, value: editingStreams)
-                        // The question hangs off the row it came from, so it points at what's going.
-                        .confirmationDialog("Remove \(s.name.isEmpty ? "this stream" : s.name)?", isPresented: .init(get: { pendingRemoval?.key == s.key }, set: { if !$0 { pendingRemoval = nil } }), titleVisibility: .visible) {
+                        .asks("Remove \(s.name.isEmpty ? "this stream" : s.name)?", isPresented: .init(get: { pendingRemoval?.key == s.key }, set: { if !$0 { pendingRemoval = nil } })) {
                             Button("Remove", role: .destructive) {
                                 withAnimation(.snappy) {
                                     model.state.streams.removeAll { $0.key == s.key }
@@ -3326,17 +3325,17 @@ struct TinkerTab: View {
                         SettingRow(icon: "arrow.clockwise", tile: ChumbyPalette.hex(0x2c5bae), title: "Restart widgets", detail: "The screen’s back in about 2 minutes")
                     }
                     .buttonStyle(.plain)
-                    .confirmationDialog("Restart the widgets? The screen goes away for about two minutes.", isPresented: .init(get: { confirm == "restart" }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+                    .asks("Restart the widgets?", isPresented: .init(get: { confirm == "restart" }, set: { if !$0 { confirm = nil } })) {
                         Button("Restart", role: .destructive) { model.restart(false) }
-                    }
+                    } message: { Text("The screen goes away for about two minutes.") }
                     if let f = model.failed("restart") { FailNote(text: f, dismiss: model.dismissal("restart")) }
                     Button { confirm = "reboot" } label: {
                         SettingRow(icon: "power", tile: ChumbyPalette.hex(0xd9483b), title: "Reboot the Chumby", detail: "Back in a few minutes")
                     }
                     .buttonStyle(.plain)
-                    .confirmationDialog("Reboot the Chumby? It takes a few minutes to come back.", isPresented: .init(get: { confirm == "reboot" }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+                    .asks("Reboot the Chumby?", isPresented: .init(get: { confirm == "reboot" }, set: { if !$0 { confirm = nil } })) {
                         Button("Reboot", role: .destructive) { model.restart(true) }
-                    }
+                    } message: { Text("It takes a few minutes to come back.") }
                     if let f = model.failed("reboot") { FailNote(text: f, dismiss: model.dismissal("reboot")) }
                     // The connection, folded away while it works: one line saying so, in the Chumby's own card (alone it was a
                     // one-row capsule). Open by itself when it doesn't. No address on the line: that's plumbing while it
