@@ -796,6 +796,21 @@ struct HoldToScrub: ViewModifier {
 #endif
 extension View { func holdToScrub(_ onChange: @escaping (CGPoint?) -> Void) -> some View { modifier(HoldToScrub(onChange: onChange)) } }
 
+// A question before something that can't be taken back: always the same box, solid, in the middle of the screen, with Cancel.
+// The system's own confirmation dialog hangs off the row that asked: glass over the rows, above one row and below the next as
+// room allows, covering what was just pressed (12-29).
+extension View {
+    func asks<A: View, M: View>(_ title: String, isPresented: Binding<Bool>, @ViewBuilder actions: @escaping () -> A, @ViewBuilder message: @escaping () -> M) -> some View {
+        alert(title, isPresented: isPresented) { actions(); Button("Cancel", role: .cancel) {} } message: { message() }
+    }
+    func asks<A: View>(_ title: String, isPresented: Binding<Bool>, @ViewBuilder actions: @escaping () -> A) -> some View {
+        alert(title, isPresented: isPresented) { actions(); Button("Cancel", role: .cancel) {} }
+    }
+    func asks<T, A: View, M: View>(_ title: String, isPresented: Binding<Bool>, presenting: T?, @ViewBuilder actions: @escaping (T) -> A, @ViewBuilder message: @escaping (T) -> M) -> some View {
+        alert(title, isPresented: isPresented, presenting: presenting) { actions($0); Button("Cancel", role: .cancel) {} } message: { message($0) }
+    }
+}
+
 // Tapping the tab you're already on goes back to its start, at the top, as in Apple's own apps. TabView hands the same
 // value back on that tap, which a plain binding would ignore.
 // A drag that starts on the system's bar along the foot (open upright) and leaves it came back as the tab in front tapped

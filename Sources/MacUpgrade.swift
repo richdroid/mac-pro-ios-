@@ -321,10 +321,9 @@ struct CleanupRow: View {
                         .accessibilityIdentifier("cleanup." + item.id)
                 }
             }
-            .confirmationDialog("Remove \(item.name)?", isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible) {
+            .asks("Remove \(item.name)?", isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
                 if let a = asking {
                     Button("Remove", role: .destructive) { run(a.nonce) }
-                    Button("Cancel", role: .cancel) {}
                 }
             } message: { Text(asking.map { "This will " + MPActionRow.lowerFirst($0.say) } ?? "") }
             if let a = answer {

@@ -847,7 +847,7 @@ struct MacHealthView: View {
                     Divider()
                     Button { confirmCheck = true } label: { HStack { Text(checkRun.words).foregroundStyle(checkRun == .idle ? AnyShapeStyle(macBlue) : AnyShapeStyle(Color(white: 0.78))).fixedSize(horizontal: false, vertical: true); if checkRun.waiting { Spacer(minLength: 8); ProgressView().controlSize(.small) } }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle()) }
                         .buttonStyle(.plain)
-                        .confirmationDialog("Check for updates now?", isPresented: $confirmCheck, titleVisibility: .visible) {
+                        .asks("Check for updates now?", isPresented: $confirmCheck) {
                             Button("Check now") { checkFail = nil; Task { checkFail = await model.runUpdateCheck { s in withAnimation(Motion.quick) { checkRun = s } } } }
                         } message: { Text("This may restart the Mac.") }
                         .allowsHitTesting(checkRun == .idle)
@@ -1149,12 +1149,11 @@ struct RestartSection: View {
             .disabled(!ready || sending || quitting != nil)
             .accessibilityIdentifier("restart.go")
             // The program that isn't responding is offered a clean close first, so nothing in it is lost.
-            .confirmationDialog("Restart the Mac?", isPresented: $asking, titleVisibility: .visible) {
+            .asks("Restart the Mac?", isPresented: $asking) {
                 ForEach(stuckApps) { a in
                     Button("Quit \(a.name) first") { Task { await quitFirst(a) } }
                 }
                 Button("Restart", role: .destructive) { Task { await restart() } }
-                Button("Cancel", role: .cancel) {}
             } message: {
                 Text(stuckApps.isEmpty ? "The Mac restarts in a minute. The app reconnects by itself." : "\(stuckApps.map(\.name).joined(separator: " and ")) isn’t responding; anything unsaved in it is lost in a restart. The Mac restarts in a minute.")
             }

@@ -97,10 +97,9 @@ struct MPActionRow: View {
                 }
             }
             .disabled(busy)
-            .confirmationDialog(item.title + "?", isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible) {
+            .asks(item.title + "?", isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
                 if let a = asking {
                     Button(item.title, role: .destructive) { run(nonce: a.nonce) }
-                    Button("Cancel", role: .cancel) {}
                 }
             } message: { Text(asking.map { "This will " + Self.lowerFirst($0.say) } ?? "") }
             if let a = answer {

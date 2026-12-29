@@ -154,9 +154,8 @@ struct SavedLoginRow: View {
             .disabled(!deletes)
             .accessibilityLabel("Delete \(name)")
             .accessibilityIdentifier("logins.delete.\(name)")
-            .confirmationDialog("Delete “\(name)” from this iPhone?", isPresented: $asking, titleVisibility: .visible) {
+            .asks("Delete “\(name)” from this iPhone?", isPresented: $asking) {
                 Button("Delete", role: .destructive, action: delete)
-                Button("Cancel", role: .cancel) {}
             } message: { Text("Only this iPhone’s copy goes; the account itself is untouched.") }
         }
         .findSpot("logins.row.\(name)")

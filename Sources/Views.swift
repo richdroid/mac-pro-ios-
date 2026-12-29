@@ -2278,13 +2278,11 @@ struct AppsTab: View {
                                 .opacity(working == a.pid ? 0 : 1)
                                 .overlay { if working == a.pid { ProgressView() } }
                                 // One question from the row's Quit, hung off it; Force Quit is a second, only for an app that didn't go.
-                                .confirmationDialog("Quit \(a.name)?", isPresented: .init(get: { pending?.pid == a.pid }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
+                                .asks("Quit \(a.name)?", isPresented: .init(get: { pending?.pid == a.pid }, set: { if !$0 { pending = nil } })) {
                                     Button("Quit", role: .destructive) { Task { await quit(a, force: false) } }
-                                    Button("Cancel", role: .cancel) {}
                                 } message: { Text("It’s asked to close. Unsaved work may be lost.") }
-                                .confirmationDialog("\(a.name) didn’t quit. Force it?", isPresented: .init(get: { forcing?.pid == a.pid }, set: { if !$0 { forcing = nil } }), titleVisibility: .visible) {
+                                .asks("\(a.name) didn’t quit. Force it?", isPresented: .init(get: { forcing?.pid == a.pid }, set: { if !$0 { forcing = nil } })) {
                                     Button("Force Quit", role: .destructive) { Task { await quit(a, force: true) } }
-                                    Button("Cancel", role: .cancel) {}
                                 } message: { Text("Unsaved work is lost.") }
                                 .disabled(working != nil)
                                 .accessibilityLabel("Quit \(a.name)")
@@ -2434,7 +2432,7 @@ struct ClaudeTab: View {
                     }
                 }
                     .disabled(rcBusy)
-                    .confirmationDialog("Restart Claude remote sessions?", isPresented: $confirm, titleVisibility: .visible) {
+                    .asks("Restart Claude remote sessions?", isPresented: $confirm) {
                         Button("Restart", role: .destructive) {
                             Task { await restartRemote() }
                         }
@@ -2993,7 +2991,7 @@ struct UpgradeTab: View {
                 .buttonStyle(.plain)
                 // Takes no press while it answers, but isn't "disabled": that dimmed the answer itself.
                 .allowsHitTesting(checkRun == .idle)
-                .confirmationDialog("Check for updates now?", isPresented: $confirmRun, titleVisibility: .visible) {
+                .asks("Check for updates now?", isPresented: $confirmRun) {
                     Button("Check now") { fail = nil; Task { fail = await model.runUpdateCheck { s in withAnimation(Motion.quick) { checkRun = s } } } }
                 } message: { Text("This may restart the Mac.") }
                 // The build's shot of the question.
@@ -3383,7 +3381,7 @@ struct ControlTab: View {
                     }
                     actButton("Forget password", "forget", role: .destructive, glyph: "lock.slash") { confirmForget = true }
                         .task { await pose() }
-                        .confirmationDialog("Forget the Mac’s password?", isPresented: $confirmForget, titleVisibility: .visible) {
+                        .asks("Forget the Mac’s password?", isPresented: $confirmForget) {
                             Button("Forget password", role: .destructive) { act("forget") { await model.run("mac-logout") } }
                         } message: { Text("After its next restart, the Mac waits at the login window until you log in again from here.") }
                     failLine("forget")
@@ -3458,7 +3456,7 @@ struct ControlTab: View {
                                 if !v.running {
                                     if busy.contains("svc:" + v.label) { ProgressView().controlSize(.small) }
                                     Button("Restart") { restartService = v }.buttonStyle(.bordered).controlSize(.small).disabled(busy.contains("svc:" + v.label))
-                                        .confirmationDialog("Restart \(v.name)?", isPresented: .init(get: { restartService?.label == v.label }, set: { if !$0 { restartService = nil } }), titleVisibility: .visible) {
+                                        .asks("Restart \(v.name)?", isPresented: .init(get: { restartService?.label == v.label }, set: { if !$0 { restartService = nil } })) {
                                             Button("Restart") { act("svc:" + v.label) { await model.run("service-restart", ["label": v.label]) } }
                                         }
                                 }

@@ -637,9 +637,8 @@ private struct AskOnMac: ViewModifier {
     let end: () -> Void
     let open: () -> Void
     func body(content: Content) -> some View {
-        content.confirmationDialog("Open “\(name)” on the Mac?", isPresented: .init(get: { on }, set: { if !$0 { end() } }), titleVisibility: .visible) {
+        content.asks("Open “\(name)” on the Mac?", isPresented: .init(get: { on }, set: { if !$0 { end() } })) {
             Button("Open on the Mac", action: open)
-            Button("Cancel", role: .cancel) {}
         } message: { Text("It opens in its app on the Mac’s screen.") }
     }
 }

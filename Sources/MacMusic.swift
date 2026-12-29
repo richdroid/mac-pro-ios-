@@ -932,7 +932,7 @@ struct MacMusicSection: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .id("mac-music")
-        .confirmationDialog("End the session?", isPresented: $confirmEnd, titleVisibility: .visible) {
+        .asks("End the session?", isPresented: $confirmEnd) {
             Button("End Session", role: .destructive) { Task { await store.end(model) } }
         } message: { Text("Music stops, \(speakerName) is let go and the Mac’s display goes back as it was.") }
     }
@@ -1228,7 +1228,7 @@ struct MacMusicSection: View {
         .accessibilityValue(connected ? "Connected" : "Not connected")
         .accessibilityHint(connected ? (session ? "Lets it go, after asking" : "Lets it go") : "Connects it to the Mac")
         .accessibilityIdentifier("switch.speaker")
-        .confirmationDialog("Let \(speakerName) go?", isPresented: $confirmLetGo, titleVisibility: .visible) {
+        .asks("Let \(speakerName) go?", isPresented: $confirmLetGo) {
             Button("Let \(speakerName) Go", role: .destructive) { Task { await store.speaker(model, false) } }
         } message: { Text("The Mac stops playing through it, so your other devices can use it.") }
     }

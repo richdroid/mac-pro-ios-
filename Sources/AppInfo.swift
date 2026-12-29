@@ -376,9 +376,8 @@ struct AppRemoval: View {
         } footer: {
             if !finished { Text("\(app.name) comes off the Mac, which can’t install or update it any more. The Mac keeps it for 7 days, then deletes it. The app on this iPhone stays until you delete it there.") }
         }
-        .confirmationDialog("Remove \(app.name) from the Mac?", isPresented: $asking, titleVisibility: .visible) {
+        .asks("Remove \(app.name) from the Mac?", isPresented: $asking) {
             Button("Remove", role: .destructive) { Task { await remove() } }
-            Button("Cancel", role: .cancel) {}
         } message: {
             Text("The Mac keeps it for 7 days, then deletes it, and stops offering updates for it. The app on this iPhone stays until you delete it there.")
         }

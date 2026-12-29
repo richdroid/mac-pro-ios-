@@ -80,7 +80,7 @@ struct ProcessesView: View {
                 .disabled(working != nil).allowsHitTesting(!stale)
                 .accessibilityHint("Asks before quitting")
                 // The question hangs off the row that was tapped.
-                .confirmationDialog(dialogTitle, isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), titleVisibility: .visible, presenting: pending) { q in
+                .asks(dialogTitle, isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), presenting: pending) { q in
                     Button(q.force ? "Force Quit" : "Quit", role: .destructive) { Task { await quit(q) } }
                 } message: { q in
                     Text(q.force ? "Unsaved work is lost." : "It’s asked to close. Unsaved work may be lost.")
@@ -228,8 +228,8 @@ struct ProcessesCard: View {
                 .disabled(working != nil)
                 .accessibilityHint("Asks before quitting")
                 .accessibilityIdentifier("procs.row.\(p.pid)")
-                .confirmationDialog(pending.map { $0.force ? "\($0.process.plain) didn’t quit. Force it?" : "Quit \($0.process.plain)?" } ?? "",
-                                    isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), titleVisibility: .visible, presenting: pending) { q in
+                .asks(pending.map { $0.force ? "\($0.process.plain) didn’t quit. Force it?" : "Quit \($0.process.plain)?" } ?? "",
+                                    isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), presenting: pending) { q in
                     Button(q.force ? "Force Quit" : "Quit", role: .destructive) { Task { await quit(q) } }
                 } message: { q in Text(q.force ? "Unsaved work is lost." : "It’s asked to close. Unsaved work may be lost.") }
         }
@@ -392,7 +392,7 @@ struct SessionRow: View {
                 // Only a session that seems stuck has a reason to be restarted.
                 Button("Restart") { confirm = true }
                     .buttonStyle(.bordered).controlSize(.small)
-                    .confirmationDialog("Restart \(session.shownName)?", isPresented: $confirm, titleVisibility: .visible) {
+                    .asks("Restart \(session.shownName)?", isPresented: $confirm) {
                         Button("Restart", role: .destructive, action: restart)
                     } message: { Text(session.waiting == true ? "It will come back to the same question. To answer it, tap the session instead." : "It stops what it’s doing, then picks up the same conversation.") }
             }

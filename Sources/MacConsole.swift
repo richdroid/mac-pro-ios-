@@ -585,9 +585,8 @@ struct LinkRow: View {
                             Button(Self.actionName(a, link)) { act(a) }.buttonStyle(.bordered).controlSize(.small).disabled(busy)
                                 .accessibilityIdentifier("link.\(link.id).\(a)")
                                 .modifier(FilmTarget(on: MacConsole.pose == "linkrestartfilm" && link.id == "public" && a == "restart"))
-                                .confirmationDialog("\(Self.actionName(a, link)) \(link.name)?", isPresented: Binding(get: { asked == a }, set: { if !$0, asked == a { dismiss() } }), titleVisibility: .visible) {
+                                .asks("\(Self.actionName(a, link)) \(link.name)?", isPresented: Binding(get: { asked == a }, set: { if !$0, asked == a { dismiss() } })) {
                                     Button(Self.actionName(a, link), role: .destructive) { confirm(a) }
-                                    Button("Cancel", role: .cancel) {}
                                 } message: { Text(question(a)) }
                         }
                         if busy { ProgressView().controlSize(.small) }
@@ -901,11 +900,11 @@ struct FansView: View {
     @StateObject private var temps = FeedReader<TempsFeed>("/api/mac/temps")
     @State private var history: [Int: [TrendPoint]] = [:]
     @State private var historyRead = false
-    @State private var askFloor: FansFeed.Control.Preset?
     @State private var floorOutcome: MacActionResult?
     @State private var busy = false
     // The row tapped, while the Mac changes the fan: its spinner (0 for Automatic).
     @State private var pending: Int?
+    @State private var nextFloor: Int?
     var away: Bool { fans.away || temps.away }
 
     @ViewBuilder var fanSections: some View {
@@ -927,22 +926,18 @@ struct FansView: View {
             Section { ReadingRow("Reading the fan…", why: fans.noReading) }
         }
     }
-    // The slowest speed: how slow the fan may go, never how fast. Automatic is always there and needs no asking, nor does
-    // a lower floor; raising it is asked first. Not installed, the page says so and shows the one command that installs it.
+    // The slowest speed: how slow the fan may go, never how fast. A tap sets it, up or down: nothing is lost by it, the line
+    // under the rows says what it does, and Automatic takes it back. (It was asked first, in a box that opened over one row
+    // and under the next.) Not installed, the page says so and shows the one command that installs it.
     // On success the check moves to the tapped row, its spinner gone; only a failure is said in words (designer, 2a9957e).
     @ViewBuilder func fanControl(_ c: FansFeed.Control?) -> some View {
         if let c, c.ready {
             Section {
                 Button { setFloor(nil) } label: { floorRow("Automatic", detail: "The Mac sets the speed", on: c.mode != "floor", spinning: pending == 0) }
-                    .buttonStyle(.plain).disabled(busy || away)
+                    .buttonStyle(.plain).disabled(away)
                 ForEach(c.presets ?? []) { p in
-                    Button { pick(p, c) } label: { floorRow(p.name, detail: "Never slower than \(p.rpm.formatted()) rpm", on: c.mode == "floor" && c.floor == p.rpm, spinning: pending == p.rpm) }
-                        .buttonStyle(.plain).disabled(busy || away)
-                        // Hung off the row he tapped, so it points at it rather than the middle of the page.
-                        .confirmationDialog("Raise the slowest speed to \(p.rpm.formatted()) rpm?", isPresented: Binding(get: { askFloor?.rpm == p.rpm }, set: { if !$0, askFloor?.rpm == p.rpm { askFloor = nil } }), titleVisibility: .visible) {
-                            Button("Raise") { setFloor(p.rpm); askFloor = nil }
-                            Button("Cancel", role: .cancel) { askFloor = nil }
-                        } message: { Text("The fan gets louder and the Mac cooler. The Mac still speeds it up when it heats; Automatic or a restart puts it back.") }
+                    Button { setFloor(p.rpm) } label: { floorRow(p.name, detail: "Never slower than \(p.rpm.formatted()) rpm", on: c.mode == "floor" && c.floor == p.rpm, spinning: pending == p.rpm) }
+                        .buttonStyle(.plain).disabled(away)
                 }
                 if c.mode == "floor", let fl = c.floor, !(c.presets ?? []).contains(where: { $0.rpm == fl }) {
                     floorRow("Raised", detail: "Never slower than \(fl.formatted()) rpm", on: true, spinning: false)
@@ -964,11 +959,6 @@ struct FansView: View {
             }
         }
     }
-    // Faster than the floor now (the Mac's own when Automatic) is asked; slower is only ever quieter, so it isn't.
-    func pick(_ p: FansFeed.Control.Preset, _ c: FansFeed.Control) {
-        let now = c.mode == "floor" ? (c.floor ?? 0) : (c.factoryFloor ?? 0)
-        if p.rpm > now { askFloor = p } else { setFloor(p.rpm) }
-    }
     func floorRow(_ title: String, detail: String, on: Bool, spinning: Bool) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 1) { Text(title).foregroundStyle(Color.primary); Text(detail).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
@@ -980,11 +970,16 @@ struct FansView: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
     func setFloor(_ rpm: Int?) {
-        busy = true; pending = rpm ?? 0; floorOutcome = nil
+        // The rows keep their look while the Mac does it; dimmed and lit again, the whole card blinked at each tap. Another
+        // row tapped meanwhile is taken at once, and set as soon as the Mac has answered for the first.
+        withAnimation(Motion.quick) { pending = rpm ?? 0; floorOutcome = nil }
+        guard !busy else { nextFloor = rpm ?? 0; return }
+        busy = true
         Task {
             do { floorOutcome = try await model.api.macDo("/api/mac/fans/floor", rpm.map { ["rpm": $0, "confirm": true] } ?? ["auto": true], timeout: 20) }
             catch { floorOutcome = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether the fan changed. This page reads it again by itself." : AppModel.say(error)) }
             await fans.read(model.api)
+            if let n = nextFloor { busy = false; nextFloor = nil; setFloor(n == 0 ? nil : n); return }
             withAnimation(Motion.quick) { busy = false; pending = nil }
         }
     }
@@ -1243,7 +1238,7 @@ struct UpdatesView: View {
                             HStack { Text("Upgrade \(list.count == 1 ? list[0].name : "\(list.count) packages")…"); if brewAsked { Spacer(minLength: 8); ProgressView().controlSize(.small) } }
                         }
                             .disabled(brewAsked)
-                            .confirmationDialog("Upgrade Homebrew’s packages?", isPresented: $askBrew, titleVisibility: .visible) {
+                            .asks("Upgrade Homebrew’s packages?", isPresented: $askBrew) {
                                 Button("Upgrade") {
                                     brewAsked = true; brewOutcome = nil
                                     Task {
@@ -1253,7 +1248,6 @@ struct UpdatesView: View {
                                         await feed.read(model.api)
                                     }
                                 }
-                                Button("Cancel", role: .cancel) {}
                             } message: { Text("The Mac runs brew upgrade. It takes a few minutes; this page shows when it’s done.") }
                     }
                     if let r = brewOutcome { OutcomeLine(result: r) }
@@ -1493,13 +1487,11 @@ struct StartupRow: View {
                 HStack(spacing: 8) {
                     ForEach(actions, id: \.self) { a in
                         Button(Self.word(a)) { ask(a) }.buttonStyle(.bordered).controlSize(.small).disabled(busy)
-                            .confirmationDialog("\(Self.word(a)) \(Self.name(item))?", isPresented: Binding(get: { asked == a }, set: { if !$0, asked == a { dismiss() } }), titleVisibility: .visible) {
+                            .asks("\(Self.word(a)) \(Self.name(item))?", isPresented: Binding(get: { asked == a }, set: { if !$0, asked == a { dismiss() } })) {
                                 Button(Self.word(a), role: .destructive) { confirm(a) }
-                                Button("Cancel", role: .cancel) {}
                             } message: { Text(question(a)) }
-                            .confirmationDialog("Are you sure?", isPresented: Binding(get: { askedAgain == a }, set: { if !$0, askedAgain == a { dismiss() } }), titleVisibility: .visible) {
+                            .asks("Are you sure?", isPresented: Binding(get: { askedAgain == a }, set: { if !$0, askedAgain == a { dismiss() } })) {
                                 Button(Self.word(a), role: .destructive) { confirmAgain(a) }
-                                Button("Cancel", role: .cancel) {}
                             } message: { Text(questionAgain) }
                     }
                     if busy { ProgressView().controlSize(.small) }
