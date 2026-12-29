@@ -186,8 +186,11 @@ struct MusicTab: View {
     // Nothing from Mint now: said plainly, with the way to start something right under it (his last albums, and Search).
     var quiet: some View {
         VStack(spacing: 10) {
-            Text(videoOn ? "A video is on the TV" : "No music playing").font(.title3.weight(.semibold))
-            Text(videoOn ? "Its controls are on the Remote." : showsRecent ? "Tap something you played lately, or find a song in Search." : "Find a song, album or artist in Search.")
+            // A TV out of reach has not said it is playing nothing.
+            let away = TVModel.tvOut(model)
+            Text(away ? "Can’t reach the TV right now" : videoOn ? "A video is on the TV" : "No music playing").font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+            Text(away ? "What it’s playing shows here once it answers." : videoOn ? "Its controls are on the Remote." : showsRecent ? "Tap something you played lately, or find a song in Search." : "Find a song, album or artist in Search.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack(spacing: 10) {
                 if videoOn { Button { model.tick(); model.tab = 0 } label: { Label("Remote", systemImage: "av.remote") }.buttonStyle(.bordered) }
