@@ -418,7 +418,7 @@ struct JustOnceSheet: View {
                                 // (Richard, 2026-11-10: the same sentence twice).
                                 .asks("Replace that skip?", isPresented: $confirm) {
                                     Button("Replace") { save(replacing: true) }
-                                } message: { Text(model.pinWarning ?? "") }
+                                }
                         }
                     }
                 }

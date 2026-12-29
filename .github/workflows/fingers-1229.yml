@@ -87,11 +87,6 @@ jobs:
             mv "$c/Library/Caches/tab-log.txt" dist/$n-$P-tab-log.txt; cp "$c/Library/Caches/back-at.txt" dist/$n-$P-back-at.txt
           }
           for a in "$MAC" "$CHU" "$TVA"; do T 60 xcrun simctl launch "$DEVICE" $a -tab 0; sleep 12; T 60 xcrun simctl terminate "$DEVICE" ${a%% *}; done
-          still() { # name, seconds, app and launch args...
-            local n=$1 t=$2; shift 2
-            T 60 xcrun simctl launch "$DEVICE" "$@"; sleep $t
-            T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$n-$P.png; T 60 xcrun simctl terminate "$DEVICE" ${1}
-          }
           for P in openup closed open; do
             case $P in
               openup) $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; d=3 X=0.5 ;;
@@ -100,12 +95,6 @@ jobs:
             esac
             sleep 5; say "$P"
             press mac-status 0 1 $MAC
-            still mac-status 10 $MAC -tab 0
-            still mac-control 10 $MAC -tab 5
-            still mac-ask 9 $MAC -tab 5 -pose forget
-            still mac-fans 11 $MAC -tab 5 -openLink macproapp://control/fans -pose fanready
-            still tv-off-remote 12 local.macpro.TV -address http://127.0.0.1:9002/off -tab 0
-            still tv-off-music 12 local.macpro.TV -address http://127.0.0.1:9002/off -tab 2
             press mac-apps 1 2 $MAC
             press mac-claude 2 3 $MAC
             press chumby-home 0 1 $CHU
@@ -126,5 +115,95 @@ jobs:
           echo "$GITHUB_SHA ${{ job.status }}" > status.txt
           gh release view fingers-1229 >/dev/null 2>&1 || gh release create fingers-1229 --target "$GITHUB_SHA" --prerelease --title "Fingers (fingers-1229)" --notes "Branch-only logs and films. Not a build to install."
           for f in logs.zip films.zip status.txt; do
+            for i in 1 2 3; do gh release upload fingers-1229 "$f" --clobber && break; sleep 15; done
+          done
+  pages:
+    runs-on: xcode-27
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Project
+        run: |
+          swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          for s in MacPro Chumby TV; do
+            xcodebuild -project MacPro.xcodeproj -scheme $s -configuration Release -sdk iphonesimulator \
+              -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+          done
+      - name: Build notes on a failure
+        if: failure()
+        run: grep -E "error:" dist/build.log | sort -u | head -40 | tee dist/build-notes.txt || true
+      - name: Pages and films
+        continue-on-error: true
+        timeout-minutes: 75
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          node ci/mock-chumby.js &
+          sleep 2
+          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
+          say() { echo "== $(date -u +%H:%M:%S) $*"; }
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+          for a in MacPro Chumby TV; do T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/$a.app || true; done
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 \
+            && F=$(grep -rl 'args\[1\] == "touch" || args\[1\] == "drag"' Sources) \
+            && python3 -c 'import sys; f,p=sys.argv[1:]; m="if args[1] == \"touch\" || args[1] == \"drag\" {"; s=open(f).read(); assert m in s; open(f,"w").write(s.replace(m, open(p).read()+m, 1))' "$F" $GITHUB_WORKSPACE/ci/flick-hands/devicehub-path.swift \
+            && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+          MAC="local.macpro.MacPro -address http://127.0.0.1:9001"; CHU="local.macpro.Chumby -address http://127.0.0.1:9000/live"; TVA="local.macpro.TV -address http://127.0.0.1:9002/live"
+          shot() { # name, seconds, app and launch args...
+            local n=$1 t=$2; shift 2
+            T 60 xcrun simctl launch "$DEVICE" "$@"; sleep $t
+            T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$n-$P.png; T 60 xcrun simctl terminate "$DEVICE" ${1}
+          }
+          film() { # name, seconds, app and launch args...
+            local n=$1 t=$2; shift 2
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$n-$P.mp4 > /dev/null 2>&1 & local rec=$!; sleep 3
+            T 60 xcrun simctl launch "$DEVICE" "$@"; sleep $t; kill -INT $rec; wait $rec; T 60 xcrun simctl terminate "$DEVICE" ${1}
+          }
+          for a in "$MAC" "$CHU" "$TVA"; do T 60 xcrun simctl launch "$DEVICE" $a -tab 0; sleep 12; T 60 xcrun simctl terminate "$DEVICE" ${a%% *}; done
+          for P in openup closed open; do
+            case $P in
+              openup) $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; d=3 X=0.5 ;;
+              closed) $D "$DEVICE" rotate 3 || true; sleep 5; $D "$DEVICE" pose closed || true; d=1 X=0.4 ;;
+              open) $D "$DEVICE" pose open || true; d=3 X=0.7 ;;
+            esac
+            sleep 5; say "$P"
+            for l in health control/startup control/restart control/actions control/files macos control/fans control/storage control/updates; do shot mac-${l##*/} 11 $MAC -tab 5 -openLink macproapp://$l; done
+            shot mac-settings 11 $MAC -tab 5 -openLink macproapp://settings
+            shot mac-processes 11 $MAC -tab 0 -openProcesses cpu
+            shot mac-versions 11 $MAC -tab 1 -pose versions
+            for t in 0 6 1 2 5; do shot mac-tab$t 10 $MAC -tab $t; done
+            shot mac-forget 9 $MAC -tab 5 -pose forget
+            shot mac-startupask 11 $MAC -tab 5 -openLink macproapp://control/startup -pose startupconfirm
+            shot chumby-reskip 11 $CHU -tab 2 -pose reskip
+            shot chumby-ring 11 local.macpro.Chumby -address http://127.0.0.1:9000/liveringing -tab 0
+            for t in 0 1 2 4; do shot tv-off-$t 11 local.macpro.TV -address http://127.0.0.1:9002/roffline -tab $t; done
+            film mac-fantaps 30 $MAC -tab 5 -openLink macproapp://control/fans -pose fantaps
+            film mac-fanfail 28 local.macpro.MacPro -address http://127.0.0.1:9025 -tab 5 -openLink macproapp://control/fans -pose fantaps
+            film mac-slides 24 local.macpro.MacPro -address http://127.0.0.1:9021 -tab 0 -pose transitions -swipeLog YES
+          done
+          T 60 xcrun simctl shutdown "$DEVICE" || true
+          ls dist
+      - name: Publish
+        if: always()
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../pages.zip . -i '*.png' '*.log' '*.txt'; zip -qr ../pagefilms.zip . -i '*.mp4' || zip -q ../pagefilms.zip /dev/null)
+          echo "$GITHUB_SHA ${{ job.status }}" > pages-status.txt
+          gh release view fingers-1229 >/dev/null 2>&1 || gh release create fingers-1229 --target "$GITHUB_SHA" --prerelease --title "Fingers (fingers-1229)" --notes "Branch-only logs and films. Not a build to install."
+          for f in pages.zip pagefilms.zip pages-status.txt; do
             for i in 1 2 3; do gh release upload fingers-1229 "$f" --clobber && break; sleep 15; done
           done

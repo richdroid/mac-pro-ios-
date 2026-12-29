@@ -2571,6 +2571,7 @@ do {
     s.alarms = [usual, to]; expect(JustOnce.holds(s, one: to, skipping: usual, due: due), "the new time there and the skip kept: done")
     s.alarms = [usual, one]; one.arg = "Gong"
     expect(!JustOnce.holds(s, one: one, skipping: usual, due: due), "the same minute with another sound isn't done until the sound is there")
+}
 
 section("A Chumby that stopped answering: what to expect (12-27)")
 do {

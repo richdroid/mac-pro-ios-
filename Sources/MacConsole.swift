@@ -1029,6 +1029,14 @@ struct FansView: View {
         }
         .taskInFront {
             if MacConsole.pose == "fanready" { fans.set(Self.posedReady); return }
+            // The build's film of the taps: one, then three in a hurry, the ticked one again, and one the Mac refuses (9025).
+            if MacConsole.pose == "fantaps" {
+                Task { @MainActor in
+                    for (wait, rpm) in [(5.0, 1000), (3.0, 1300), (0.3, 1600), (0.3, 1000), (5.0, 1000), (2.0, 1600), (5.0, 0)] {
+                        try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)); setFloor(rpm == 0 ? nil : rpm)
+                    }
+                }
+            }
             await fans.loop(model, every: 2)
         }
         // Every 2 s, as often as the Mac reads its sensors: at 3 s every other reading was missed and the figures stepped.
