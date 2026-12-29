@@ -901,6 +901,7 @@ struct FansView: View {
     @StateObject private var temps = FeedReader<TempsFeed>("/api/mac/temps")
     @State private var history: [Int: [TrendPoint]] = [:]
     @State private var historyRead = false
+    @State private var fanLate = false
     @State private var floorOutcome: MacActionResult?
     @State private var busy = false
     // The row tapped, while the Mac changes the fan: its spinner (0 for Automatic).
@@ -996,8 +997,8 @@ struct FansView: View {
     static let posedReady = FansFeed(t: Date().timeIntervalSince1970 * 1000, stale: false, fans: [MacFan(index: 0, name: "Main fan", rpm: 1302, min: 1300, max: 1900, target: 1300, mode: "auto")],
                                      control: .init(state: "ready", mode: "floor", floor: 1300, factoryFloor: 790, max: 1900, presets: [.init(name: "A little cooler", rpm: 1000), .init(name: "Cooler", rpm: 1300), .init(name: "Coolest", rpm: 1600)]))
     @ViewBuilder var namedSection: some View {
-        // Below the fan, and never before it: read first, the temperatures jumped down when the fan came in above them.
-        if let t = temps.value, fans.value != nil || fans.away || fans.noReading != nil {
+        // Below the fan, and not before it unless it's slow (2 s): read first, the temperatures jumped down as it came in above.
+        if let t = temps.value, fans.value != nil || fanLate || fans.away || fans.noReading != nil {
             Section {
                 ForEach(t.named) { n in
                     LabeledContent(n.name) {
@@ -1044,6 +1045,7 @@ struct FansView: View {
             }
             await fans.loop(model, every: 2)
         }
+        .task { try? await Task.sleep(nanoseconds: 2_000_000_000); fanLate = true }
         // Every 2 s, as often as the Mac reads its sensors: at 3 s every other reading was missed and the figures stepped.
         .taskInFront { await temps.loop(model, every: 2) }
         .task(id: fans.value?.fans.map(\.index) ?? []) {

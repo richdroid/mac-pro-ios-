@@ -94,9 +94,9 @@ jobs:
               open) $D "$DEVICE" pose open || true; d=3 X=0.7 ;;
             esac
             sleep 5; say "$P"
-            press mac-status 0 1 $MAC
-            press chumby-home 0 1 $CHU
-            press tv-watch 3 1 $TVA
+            press chumby-alarms 2 3 $CHU
+            press chumby-sounds 3 4 $CHU
+            press mac-fanpage 5 4 $MAC -openLink macproapp://control/fans
           done
           ls dist
       - name: Publish
@@ -142,19 +142,17 @@ jobs:
               open) $D "$DEVICE" pose open || true; d=3 X=0.7 ;;
             esac
             sleep 5; say "$P"
-            for l in health control/startup control/restart control/actions control/files macos control/fans control/storage control/updates; do shot mac-${l##*/} 11 $MAC -tab 5 -openLink macproapp://$l; done
-            shot mac-settings 18 $MAC -tab 5 -openLink macproapp://settings
-            shot mac-processes 11 $MAC -tab 0 -openProcesses cpu
-            shot mac-versions 11 $MAC -tab 1 -pose versions
-            for t in 0 6 1 2 5; do shot mac-tab$t 10 $MAC -tab $t; done
-            shot mac-forget 9 $MAC -tab 5 -pose forget
-            shot mac-startupask 11 $MAC -tab 5 -openLink macproapp://control/startup -pose startupconfirm
-            shot chumby-reskip 11 $CHU -tab 2 -pose reskip
-            shot chumby-ring 11 local.macpro.Chumby -address http://127.0.0.1:9000/liveringing -tab 0
-            for t in 0 1 2 4; do shot tv-off-$t 11 local.macpro.TV -address http://127.0.0.1:9002/roffline -tab $t; done
+            for t in 3 6 2 0; do shot tv-off-$t 14 local.macpro.TV -address http://127.0.0.1:9002/roffline -tab $t; done
+            film mac-settingslink 26 $MAC -tab 5 -openLink macproapp://settings
+            # The gear itself, pressed where iOS put it.
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/mac-gear-$P.mp4 > /dev/null 2>&1 & rec=$!; sleep 3
+            T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $MAC -tab 5 -findBack YES; sleep 12
+            c=$(xcrun simctl get_app_container "$DEVICE" local.macpro.MacPro data)
+            xy=$(grep '^spot bar.Settings' "$c/Library/Caches/back-at.txt" | awk '{print $3, $4}'); say "gear at $xy"
+            [ -n "$xy" ] && $D "$DEVICE" touch $xy 0.08; sleep 4; kill -INT $rec; wait $rec
+            film mac-fansopen 16 $MAC -tab 5 -openLink macproapp://control/fans
             film mac-fantaps 30 $MAC -tab 5 -openLink macproapp://control/fans -pose fantaps
             film mac-fanfail 28 local.macpro.MacPro -address http://127.0.0.1:9025 -tab 5 -openLink macproapp://control/fans -pose fantaps
-            film mac-slides 24 local.macpro.MacPro -address http://127.0.0.1:9021 -tab 0 -pose transitions -swipeLog YES
           done
           T 60 xcrun simctl shutdown "$DEVICE" || true
           ls dist

@@ -44,6 +44,7 @@ struct MusicNowControls: View {
             // on the turn's curve, as the cover does over the old one (pictureSwap): cut in, the new song's bar and time stood
             // under last night's name and cover for the turn's first 0.25 s (gate A on r32, low: skip-music-upright
             // 20.485-20.72 s).
+            let out = TVModel.tvOut(model)
             let barUp = music.duration > 0 && (!model.staleStatus || model.keptFresh)
             ZStack {
                 if barUp { MusicProgress(music: model.barMusic(music)).transition(.pictureSwap) } else { ProgressPlaceholder().transition(.pictureSwap) }
@@ -53,6 +54,9 @@ struct MusicNowControls: View {
             // Before the TV's first answer, what the kept reading said (⏸ for a song that was playing), as the Remote's ⏯ does,
             // never ▶ swapping to ⏸ a moment later (gate A on r7).
             MusicTransport(playing: model.staleStatus ? music.playing : model.songEnded(music) ? false : model.songPlaying(music), compact: compact)
+                // The TV out of reach: no key here would land, so they dim and take no press, as the Remote's do.
+                .opacity(out ? 0.35 : 1).allowsHitTesting(!out)
+                .settledAnimation(.easeOut(duration: 0.35), value: out)
         }
     }
 }
@@ -207,7 +211,7 @@ struct MusicTab: View {
     // Less the key under the player when it's there ("Show the song on the TV", with Mint behind another app), so the key
     // stays on the first screen with the player rather than under the tab bar.
     var coverRoom: CGFloat { visibleBottom > 0 && stackTop > 0 ? visibleBottom - stackTop - (showsOnTVKey ? 58 : 0) : seen }
-    var showsOnTVKey: Bool { !model.staleStatus && model.status?.app != MediaSource.mint.pkg && model.nowMusic != nil }
+    var showsOnTVKey: Bool { !model.staleStatus && !TVModel.tvOut(model) && model.status?.app != MediaSource.mint.pkg && model.nowMusic != nil }
     // The song's cover, the one picture both as the player's and as Up next's thumbnail: its size, corner and shadow change
     // with the layout's move, never a second copy.
     func songCover(_ m: TVStatus.Music, queue q: Bool) -> some View {
