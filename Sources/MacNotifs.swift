@@ -2,7 +2,7 @@ import SwiftUI
 
 // The Mac's notifications from the phone (Richard, 2026-11-28: "give me the ability to dismiss notifs from the mac pro
 // app"). The banners and alerts macOS leaves on the Mac's screen ("App Background Activity", "Some iCloud Data Isn't
-// Syncing", a Calendar shift) stack over the Console; Status says how many there are, and this page lists them, each
+// Syncing", a Calendar shift) stack over the Console; Control says how many there are, and this page lists them, each
 // swiped away or all dismissed at once. The bridge (notifs.js) closes each with its own Close (Clear All for a stack),
 // as a swipe on the Mac would; a notification's buttons (Allow, Turn Off, Open …) are never pressed.
 
@@ -27,26 +27,24 @@ struct MacNotifsFeed: Decodable, Equatable {
     var say: String?
 }
 
-// Status's row, only while there are some: how many, and the page with them.
+// Control's row under Open Screen, only while there are some: how many, and the page with them. It headed Status until 12-29.
 struct MacNotifsRow: View {
     @EnvironmentObject var model: AppModel
     let count: Int
     var body: some View {
         if count > 0 {
-            Section {
-                Button { model.macPage = .notifications } label: {
-                    HStack {
-                        Text("On the Mac’s screen").foregroundStyle(Color.primary)
-                        Spacer()
-                        Text(count == 1 ? "1 notification" : "\(count) notifications").foregroundStyle(.secondary).monospacedDigit()
-                        RowChevron()
-                    }
-                    .contentShape(Rectangle())
+            Button { model.macPage = .notifications } label: {
+                HStack {
+                    Label("Notifications", systemImage: "bell")
+                    Spacer()
+                    Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
+                    RowChevron()
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("mac-notifs")
-                .place("mac-notifs")
+                .contentShape(Rectangle())
             }
+            .accessibilityLabel(count == 1 ? "1 notification on the Mac’s screen" : "\(count) notifications on the Mac’s screen")
+            .accessibilityIdentifier("mac-notifs")
+            .place("mac-notifs")
         }
     }
 }

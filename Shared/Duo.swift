@@ -829,14 +829,32 @@ enum TabReset {
         func updateUIView(_ v: UIView, context: Context) { TabTop.markers.setObject(v, forKey: NSNumber(value: tab)) }
     }
     private static func controller(_ tab: Int) -> UIViewController? {
-        var r: UIResponder? = markers.object(forKey: NSNumber(value: tab))
+        guard let mark = markers.object(forKey: NSNumber(value: tab)), mark.window != nil else { return front() }
+        var r: UIResponder? = mark
         while let n = r {
             if let c = n as? UIViewController { return c.navigationController ?? c }
             r = n.next
         }
-        return nil
+        return front()
     }
     static func tabPage(_ tab: Int) -> UIView? { controller(tab)?.view }
+    // The tab bar's own page in front, for a tab whose marker has gone (its view made again): a tap found nothing to move.
+    private static func front() -> UIViewController? {
+        func bars(_ c: UIViewController) -> UITabBarController? {
+            if let t = c as? UITabBarController { return t }
+            for k in c.children { if let t = bars(k) { return t } }
+            return nil
+        }
+        func stack(_ c: UIViewController) -> UINavigationController? {
+            if let n = c as? UINavigationController { return n }
+            for k in c.children { if let n = stack(k) { return n } }
+            return nil
+        }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            if let root = scene.keyWindow?.rootViewController, let page = bars(root)?.selectedViewController { return stack(page) ?? page }
+        }
+        return nil
+    }
     // Whether a page is open on the tab, read from its stack itself.
     static func isOpen(_ tab: Int) -> Bool { ((controller(tab) as? UINavigationController)?.viewControllers.count ?? 1) > 1 }
     // Closes every page open on the tab, back to its own, with the system's animated pop (Apple's habit); true if one was open.
@@ -857,10 +875,37 @@ enum TabReset {
         lists(in: page) { s in
             let top = -s.adjustedContentInset.top
             guard s.contentOffset.y > top + 1 else { return }
-            s.setContentOffset(CGPoint(x: s.contentOffset.x, y: top), animated: true)
+            glide(s)
             moved = true
         }
         return moved
+    }
+    // One tap ends at the top. A list still running from a fling is stopped first, and one whose rows are measured as they
+    // pass (every long page here) can come to rest short of its top, since its height changes on the way: it is watched
+    // until it has arrived and sent on if it stopped, never against a finger that has taken hold of it.
+    private static let gliding = NSHashTable<UIScrollView>.weakObjects()
+    private static func glide(_ s: UIScrollView) {
+        if s.isDecelerating { s.setContentOffset(s.contentOffset, animated: false) }
+        s.setContentOffset(CGPoint(x: s.contentOffset.x, y: -s.adjustedContentInset.top), animated: true)
+        guard !gliding.contains(s) else { return }
+        gliding.add(s)
+        Task { @MainActor [weak s] in
+            var last = CGFloat.infinity, still = 0, again = 0
+            for _ in 0..<60 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                guard let s, s.window != nil, !s.isTracking else { break }
+                let top = -s.adjustedContentInset.top, y = s.contentOffset.y
+                still = abs(y - last) < 0.5 ? still + 1 : 0
+                last = y
+                if still < 2 { continue }
+                if y <= top + 1 { break }
+                if again == 5 { break }
+                again += 1; still = 0
+                TouchTrail.note(String(format: "glide %d, stopped %.0f short", again, y - top))
+                s.setContentOffset(CGPoint(x: s.contentOffset.x, y: top), animated: true)
+            }
+            if let s { gliding.remove(s); TouchTrail.note(String(format: "glide over, %.0f from the top", s.contentOffset.y + s.adjustedContentInset.top)) }
+        }
     }
     // Each list's own offset from its top, for the build's logs: read from the scroll views, never from what a page noted.
     static func offsets(_ tab: Int) -> String {
@@ -886,24 +931,49 @@ enum TabReset {
 }
 #endif
 #if canImport(UIKit)
-// How far the last touch travelled, read by a recognizer on the window that never recognizes, delays or cancels anything:
-// it only watches.
+// Whether the touch that chose a tab was a drag, read by a recognizer on the window that never recognizes, delays or cancels
+// anything: it only watches. What counts is how far from its start the finger is when it lifts. A thumb rolls 5 to 20 pt in
+// an ordinary tap, and the system's tab bar takes the touch over within it; counted by its wobble, that tap was thrown away
+// as a drag, so the tab had to be pressed again and again. (The build's own taps are perfectly still, and never showed it.)
+enum TapJudge {
+    // Off the tab in front: a tab is about 50 to 90 pt, so this far away the finger has left where it pressed.
+    static let away: CGFloat = 40
+    // `from`: how far from its start the finger is now, nil when the touch can't be read any more. `moved`: the farthest it
+    // had been when last seen. `cancelled`: it was taken over while on its way, so `moved` may be short of the truth.
+    static func drag(from: CGFloat?, moved: CGFloat, cancelled: Bool, age: TimeInterval) -> Bool {
+        guard age < 0.8 else { return false }
+        if let from { return from > away }
+        return moved > (cancelled ? 16 : away)
+    }
+}
 @MainActor enum TouchTrail {
     static var moved: CGFloat = 0
     static var endedAt = Date.distantPast
     // The touch was taken over by another gesture before it ended (the system's tab bar, which takes a finger dragged
-    // along or off it): its trail stopped there, short, so a drag off the bar read as a tap (CI 1528a8c, open upright:
-    // a drag up from the tab in front threw the page to its top).
+    // along or off it): this trail stopped there. The touch itself goes on, and UIKit keeps its place up to date.
     static var cancelled = false
     private static var installed = false
-    // The touch that just ended (or is still down) went more than 20 pt, or was taken over while it was moving. A finger
-    // that stayed put is a tap even if the tab bar took it over (a slow press): those were dropped, and the tap did nothing.
-    static var wasDrag: Bool { (moved > 20 || (cancelled && moved > 6)) && Date().timeIntervalSince(endedAt) < 0.8 }
+    fileprivate static weak var touch: UITouch?
+    fileprivate static var start: CGPoint?
+    // How far from its start the finger is, or was when it lifted; nil when that can't be known.
+    static var away: CGFloat? {
+        guard let s = start, let t = touch, let w = t.window, t.phase != .cancelled else { return nil }
+        let p = t.location(in: w)
+        return hypot(p.x - s.x, p.y - s.y)
+    }
+    static var wasDrag: Bool { TapJudge.drag(from: away, moved: moved, cancelled: cancelled, age: age) }
+    // Since the touch was last heard of: from the touch itself, which goes on after this trail was taken over.
+    private static var age: TimeInterval {
+        if away != nil, let t = touch { return ProcessInfo.processInfo.systemUptime - t.timestamp }
+        return Date().timeIntervalSince(endedAt)
+    }
     // For the build's checks only (-findBack YES): each tab chosen again, with how the touch went, to Caches/tab-log.txt.
     private static let logs = UserDefaults.standard.bool(forKey: "findBack")
     static func note(_ what: String) {
         guard logs, let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
-        let line = String(format: "%@ moved=%.0f cancelled=%@ sinceEnd=%.2f drag=%@\n", what, moved, cancelled ? "yes" : "no", Date().timeIntervalSince(endedAt), wasDrag ? "yes" : "no")
+        let line = String(format: "%.2f %@ moved=%.0f away=%@ cancelled=%@ drag=%@ before=%@\n", Date().timeIntervalSince1970, what, moved, away.map { String(Int($0)) } ?? "?", cancelled ? "yes" : "no", wasDrag ? "yes" : "no",
+                          // What the rule until 12-29 said of the same touch: by its wobble alone.
+                          moved > 20 || (cancelled && moved > 6) ? "yes" : "no")
         let u = dir.appendingPathComponent("tab-log.txt")
         if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
         else { try? line.write(to: u, atomically: true, encoding: .utf8) }
@@ -914,25 +984,36 @@ enum TabReset {
         w.addGestureRecognizer(Watcher())
     }
     final class Watcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
-        private var start: CGPoint?
+        private var down = 0
         init() {
             super.init(target: nil, action: nil)
             cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false
             delegate = self
         }
+        // Every finger that lands is the one to judge from then on: a thumb or a palm resting on the open phone was taken
+        // for the finger that pressed, and its trail for the tap's.
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-            if start == nil, let p = touches.first?.location(in: view) { start = p; TouchTrail.moved = 0; TouchTrail.cancelled = false; TouchTrail.endedAt = .distantFuture }
+            down += touches.count
+            if let t = touches.first { TouchTrail.touch = t; TouchTrail.start = t.location(in: view); TouchTrail.moved = 0; TouchTrail.cancelled = false; TouchTrail.endedAt = .distantFuture }
             // Before the touch can choose a tab, the system's tab bar asks the guard (ReselectGuard).
             if let w = view as? UIWindow { ReselectGuard.ensure(in: w) }
         }
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-            guard let s = start, let p = touches.first?.location(in: view) else { return }
+            guard let t = TouchTrail.touch, touches.contains(t), let s = TouchTrail.start else { return }
+            let p = t.location(in: view)
             TouchTrail.moved = max(TouchTrail.moved, hypot(p.x - s.x, p.y - s.y))
         }
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish() }
-        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { if start != nil { TouchTrail.cancelled = true; TouchTrail.note("cancelled") }; finish() }
-        private func finish() { TouchTrail.endedAt = Date(); start = nil; state = .failed }
-        override func reset() { start = nil }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches, cancelled: false) }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches, cancelled: true) }
+        private func finish(_ touches: Set<UITouch>, cancelled: Bool) {
+            down = max(0, down - touches.count)
+            if let t = TouchTrail.touch, touches.contains(t) {
+                TouchTrail.cancelled = cancelled; TouchTrail.endedAt = Date()
+                if cancelled { TouchTrail.note("cancelled") }
+            }
+            if down == 0 { state = .failed }
+        }
+        override func reset() { down = 0 }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
         // Only watching: no other gesture taking the touch stops it seeing the rest of it.
         override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
@@ -1023,6 +1104,15 @@ enum BackFinder {
         guard UserDefaults.standard.bool(forKey: "findBack") else { return }
         Task { @MainActor in
             for _ in 0..<240 { try? await Task.sleep(nanoseconds: 500_000_000); write() }
+        }
+        // And where the page in front is, each time it has moved, for the films of a tab tapped again.
+        Task { @MainActor in
+            var was = ""
+            for _ in 0..<2400 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                let y = TabTop.offsets(-1)
+                if y != was { was = y; TouchTrail.note("at \(y)") }
+            }
         }
         #endif
     }

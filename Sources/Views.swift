@@ -2052,7 +2052,6 @@ struct StatusTab: View {
             // Updates waiting are the number on the Apps tab, not a problem with the Mac.
             // The disk is told by the orange indicator only, never a banner (2026-12-17: "im sick of the disk popup in app … keep it to the orange indicator").
             if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID && $0.kind != "disk" }), !alerts.isEmpty { AlertBanner(alerts: alerts) }
-            MacNotifsRow(count: s.macNotifications ?? 0)
             Section { Hero(s: s, model: model).equatable().place("top") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden)
             if showQuick { Section { QuickActions(displayOn: s.displayOn, displayOff: s.screen == "display off").place("quick") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden) }
         }
@@ -3343,11 +3342,13 @@ struct ControlTab: View {
     // The Screen from Control too, as in build 276 (Richard, 2026-11-12), now a row of the login card: its own card of one
     // row, with a line of gestures the Screen's own guide teaches, was a lone capsule between two cards (2026-11-18,
     // "the app is a mess and needs to be streamlined"). The login and the Mac's screen are one job: seeing the Mac.
-    var openScreen: some View {
+    @ViewBuilder var openScreen: some View {
         // A glyph like every other action row, Status's Screen glyph (designer gate, 2026-11-19: a bare blue line between
         // a status row and a red one).
         Button { model.openScreen() } label: { Label("Open Screen", systemImage: "macwindow") }
             .disabled(model.problem != nil || model.needsSignIn)
+        // What macOS has left on that screen (12-29: off Status, which stays clean).
+        MacNotifsRow(count: s.macNotifications ?? 0)
     }
     var displayOn: Bool { s.displayOn ?? (s.screen != "display off") }
     var typingReady: Bool { s.macLogin || s.typing == "trusted" }
