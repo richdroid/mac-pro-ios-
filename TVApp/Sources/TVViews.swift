@@ -3931,8 +3931,17 @@ struct AppsTab: View {
     var watch: [TVStatus.App] { Self.watching(all) }
     var listen: [TVStatus.App] { Self.listen.compactMap { p in all.first { $0.pkg == p } } }
     var tools: [TVStatus.App] { all.filter { Self.tools.contains($0.pkg) } }
+    var away: Bool { TVModel.tvOut(model) }
+    // Out of reach, the rows step back under the words for it. They still answer: Stremio's and Mint's open here on the
+    // phone, and the rest say the TV didn't get it.
     @ViewBuilder func row(_ title: String, _ apps: [TVStatus.App], across: Int, width: CGFloat) -> some View {
-        if !apps.isEmpty { BannerRow(title: title, apps: apps, across: across, width: width) }
+        if !apps.isEmpty { BannerRow(title: title, apps: apps, across: across, width: width).opacity(away ? 0.5 : 1) }
+    }
+    @ViewBuilder var awayNote: some View {
+        if away {
+            Label("Can’t reach the TV right now", systemImage: "wifi.slash")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 20)
+        }
     }
     // The room the rows have, inside the page's 20 pt sides: the whole column folded and open upright, each pane open flat
     // (both panes' tiles take the narrower pane's size, so the same kind of tile is one size on both sides; gate 276).
@@ -3996,6 +4005,7 @@ struct AppsTab: View {
                         // The field as wide as the grid under it, so the column has one right edge (fifth pass).
                         PageHeading("Apps").padding(.horizontal, 20)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if abs($0 - barRoom) > 0.5 { barRoom = $0 } }
+                        awayNote
                         row("Watch", watch, across: 2, width: paneTile).padding(.horizontal, 20)
                     }
                     .padding(.vertical, 12)
@@ -4024,6 +4034,7 @@ struct AppsTab: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     PageHeading("Apps").padding(.horizontal, 20)
+                    awayNote
                     rows.padding(.horizontal, 20)
                 }
                 .padding(.vertical, 12)

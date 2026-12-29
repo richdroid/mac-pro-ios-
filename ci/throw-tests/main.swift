@@ -322,5 +322,14 @@ do {
     check(!ReachRule.readsAsKept(sinceHeard: 5) && !ReachRule.readsAsKept(sinceHeard: 599), "a glance away: the reading still stands")
     check(ReachRule.readsAsKept(sinceHeard: 600) && ReachRule.readsAsKept(sinceHeard: 9 * 3600), "back after hours: the reading is only the one kept from last time")
 }
+// The apps stay on the phone while the TV is away.
+do {
+    func read(_ s: String) -> TVStatus { TVStatus.read(Data(s.utf8))! }
+    let on = read(#"{"online":true,"apps":[{"pkg":"a.b","name":"A","hasIcon":false}]}"#)
+    var off = read(#"{"online":false}"#); off.keepApps(of: on)
+    check(off.apps == on.apps && !off.online, "out of reach: the apps last heard of stay")
+    var empty = read(#"{"online":true}"#); empty.keepApps(of: on)
+    check(empty.apps == nil, "a TV that answers has the last word on its apps")
+}
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

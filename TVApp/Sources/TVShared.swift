@@ -150,6 +150,9 @@ struct TVStatus: Decodable, Equatable {
         if c.input == "tv" { return .elsewhere(nil) }
         return nil
     }
+    // An answer that the TV is out of reach names no apps: the ones last heard of stay, or the Apps page waits on grey
+    // shapes for as long as the TV is away.
+    mutating func keepApps(of last: TVStatus?) { if !online, apps == nil { apps = last?.apps } }
     // The Mac's answer, read. One part of it that doesn't parse (a song with a field missing, a session with a number
     // where a word belongs) is left out and the rest is taken: the whole reading used to be dropped for it, without a
     // word, and the Remote stood on the last one for as long as that part stayed odd. Only an answer that doesn't say

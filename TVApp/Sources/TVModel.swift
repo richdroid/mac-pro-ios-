@@ -134,6 +134,8 @@ final class TVModel {
     var retrying: Bool { failingSince != nil }
     // When the Mac last came back: a box failure counted from before then belongs to the outage, not to the TV.
     @ObservationIgnored private(set) var reachedAt = Date.distantPast
+    // The TV is known to be out of reach: by the Mac's own word, or the Mac's own silence past its grace.
+    static func tvOut(_ m: TVModel) -> Bool { !m.reachable || (!m.staleStatus && m.status?.online == false) }
     private func missed() {
         guard !Task.isCancelled else { return }
         let now = Date()
@@ -1426,7 +1428,9 @@ final class TVModel {
                 // The Mac answered; only this reading didn't parse. Not a reason to say it can't be reached.
                 return
             }
-            s = fresh
+            var f = fresh
+            f.keepApps(of: status)
+            s = f
         }
         let wasFailing = failingSince != nil
         failingSince = nil; heardAt = Date()
