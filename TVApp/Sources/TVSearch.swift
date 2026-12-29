@@ -249,6 +249,12 @@ final class SearchStore: ObservableObject {
         }
     }
 
+    private var inFront = false
+    func shown(_ on: Bool) {
+        inFront = on
+        let q = SearchQuery.key(text)
+        if on, q.count >= 2, answers[q]?.offline == true { ask(q) }
+    }
     // The words in the field changed.
     func typed(_ raw: String, model: TVModel) {
         self.model = model
@@ -294,9 +300,10 @@ final class SearchStore: ObservableObject {
             answers[q] = a
             arrived(q)
             // The page says "Trying again": so it does, for as long as those words are still the ones typed.
+            // Only with Search in front: left for another tab, it goes on when he is back (shown).
             guard a.offline == true else { return }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            if SearchQuery.key(text) == q { ask(q) }
+            if inFront, SearchQuery.key(text) == q { ask(q) }
         }
         // Titles only (2026-11-24: flicking, the remote and streams): Mint's songs are no longer asked for.
         do { var a = answers[q] ?? Answer(); if a.music == nil { a.music = [] }; answers[q] = a }
@@ -620,7 +627,7 @@ struct SearchPage: View {
         .onChange(of: draft.text, initial: true) { _, t in Timing.measure("search typed") { store.typed(t, model: model) } }
         .onScrollPhaseChange { _, p in if p == .interacting { store.touched = true } }
         // Another tab: the field lets the keyboard go, so it never rises over the page he went to.
-        .onChange(of: model.tab) { _, t in if t != 6, focused { focused = false } }
+        .onChange(of: model.tab, initial: true) { _, t in store.shown(t == 6); if t != 6, focused { focused = false } }
         // A pick (a tap on a result, Return on the field): focus cleared on the field itself, then the responder resigned.
         .onChange(of: store.putAway) { _, _ in focused = false; Keyboard.dismiss() }
         // A page pushed over the field (the streams page) never gets the keyboard back from it.

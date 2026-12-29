@@ -321,11 +321,9 @@ struct CleanupRow: View {
                         .accessibilityIdentifier("cleanup." + item.id)
                 }
             }
-            .asks("Remove \(item.name)?", isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
-                if let a = asking {
-                    Button("Remove", role: .destructive) { run(a.nonce) }
-                }
-            } message: { Text(asking.map { "This will " + MPActionRow.lowerFirst($0.say) } ?? "") }
+            .asks("Remove \(item.name)?", isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { a in
+                Button("Remove", role: .destructive) { run(a.nonce) }
+            } message: { a in Text("This will " + MPActionRow.lowerFirst(a.say)) }
             if let a = answer {
                 Label(a.say ?? (a.ok == true ? "Done" : "Not done"), systemImage: a.ok == true ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                     .font(.footnote).foregroundStyle(a.ok == true ? Color.green : Color.red).fixedSize(horizontal: false, vertical: true)

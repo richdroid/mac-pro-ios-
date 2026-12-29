@@ -803,8 +803,7 @@ struct PaneHeading: View {
     @Environment(\.statusBarTop) private var statusBarTop
     let title: String
     var shown = true
-    // false in a List row: the list's top margin gives the room (PaneHeading.roomAbove), since inside the row it pushed the
-    // title into the row's rounded corner and notched its first letter (CI d9c229c: the F of Fans, the M of Mac).
+    // false in a List row, whose top margin gives the room (PaneHeading.roomAbove).
     var roomAbove = true
     // Where a page's own structure leaves its title off the others' line (CI 9e5c096, measured): always, or only where
     // the clock is on the side (folded and open flat).
@@ -825,13 +824,17 @@ struct PaneHeading: View {
 }
 
 extension View {
-    // On the section a pushed page's name stands alone in. The list rounds its last row's corners off, 14 pt of room under
-    // the name keeps it clear of them (the feet of the P of Processes and the E of Everything were cut away), and the gap to
-    // the next block, `gap` in all, gives the 14 back, so nothing under the name moves. A block with a heading of its own
-    // (`headed`) stands closer, as the list puts one: the heading brings its own room.
+    // On the section a page's name stands alone in. The list rounds a row's corners off, and at the cards' edge the name
+    // stood in them: the F of Fans and the V of Version History had their heads cut, whatever room was above. So its row
+    // runs the list's full width and the name is set in by the cards' own 20 pt, clear of both corners.
+    func nameRow() -> some View {
+        listSectionMargins(.horizontal, 0)
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 14, trailing: 20)).listRowSeparator(.hidden)
+    }
+    // A pushed page's: 14 pt of the row under the name, and the gap to the next block, `gap` in all, gives the 14 back. A
+    // block with a heading of its own (`headed`) stands closer, as the list puts one: the heading brings its own room.
     func pageNameRow(gap: CGFloat = 35, headed: Bool = false) -> some View {
-        listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 14, trailing: 0)).listRowSeparator(.hidden)
-            .listSectionSpacing(.custom(gap - 14 - (headed ? 16 : 0)))
+        nameRow().listSectionSpacing(.custom(gap - 14 - (headed ? 16 : 0)))
     }
 }
 
@@ -977,7 +980,7 @@ struct Screen<Content: View>: View {
                 // At the cards' edge and as far down as the system's large title sat, so nothing moved but its behaviour.
                 // The row's foot sits 14 pt below the title, out of the corner the list rounds off: the A of Apps lost its left foot to
                 // it (designer gate, 2026-11-14). The gap to the next block gives the 14 pt back.
-                Section { paneTitle(side).padding(.top, statusBarTop < 20 ? 14 : 0).place("pagetop") }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 14, trailing: 0)).listRowSeparator(.hidden)
+                Section { paneTitle(side).padding(.top, statusBarTop < 20 ? 14 : 0).place("pagetop") }.nameRow()
                     // With the "Can't reach the Mac" banner under it, the gap above the banner is Status's on every tab: it
                     // sat 8 pt higher on the Dashboard than on Status (later list 11-24).
                     .listSectionSpacing(.custom(tab == 0 || (side != .right && Notice.shows(model)) ? 14 : 3))
@@ -1510,6 +1513,12 @@ struct RollingFigure: View {
             if !unit.isEmpty { Text(unit).font(unitFont) }
         }
         .onChange(of: number) { _, new in land(new) }
+        // A page setting off with a figure mid-roll (a reading that came in as Status slid back): simply there.
+        .onReceive(NotificationCenter.default.publisher(for: NavTransit.began)) { _ in if shown != number || slot != number || rolling != nil { step += 1; settle(number) } }
+    }
+    private func settle(_ new: String) {
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { shown = new; slot = new; rolling = nil }
     }
     // The new number in, rolled: with numericText on `roll`'s ease, or drawn (DigitRoll), its end put back to the plain
     // figure once every digit is at rest.
@@ -1533,9 +1542,8 @@ struct RollingFigure: View {
     private func land(_ new: String) {
         step += 1
         let mine = step
-        guard let roll, !LiveMotion.still else {
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { shown = new; slot = new; rolling = nil }
+        guard let roll, !LiveMotion.still, !NavTransit.shared.active else {
+            settle(new)
             return
         }
         if new.count > shown.count {
@@ -1544,7 +1552,7 @@ struct RollingFigure: View {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(Self.room * 1e9))
                 guard step == mine else { return }
-                put(new, roll)
+                if NavTransit.shared.active { settle(new) } else { put(new, roll) }
             }
         } else {
             // Losing one, or the same width: the roll first in the slot as it was, then the unit eases in.
@@ -3320,7 +3328,8 @@ struct ControlTab: View {
     func actButton(_ title: String, _ key: String, role: ButtonRole? = nil, glyph: String? = nil, _ action: @escaping () -> Void) -> some View {
         Button(role: role, action: action) {
             HStack {
-                if let glyph { Label(title, systemImage: glyph) } else { Text(title) }
+                // A destructive one is red whole: its glyph stayed the list's blue beside red words.
+                if let glyph { Label { Text(title) } icon: { Image(systemName: glyph).foregroundStyle(role == .destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.tint)) } } else { Text(title) }
                 Spacer(minLength: 8)
                 if busy.contains(key) { ProgressView() }
                 else if ticked.contains(key) { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.green).transition(.opacity).accessibilityLabel("Done") }

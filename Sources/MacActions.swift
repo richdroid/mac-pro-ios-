@@ -97,11 +97,9 @@ struct MPActionRow: View {
                 }
             }
             .disabled(busy)
-            .asks(item.title + "?", isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
-                if let a = asking {
-                    Button(item.title, role: .destructive) { run(nonce: a.nonce) }
-                }
-            } message: { Text(asking.map { "This will " + Self.lowerFirst($0.say) } ?? "") }
+            .asks(item.title + "?", isPresented: .init(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { a in
+                Button(item.title, role: .destructive) { run(nonce: a.nonce) }
+            } message: { a in Text("This will " + Self.lowerFirst(a.say)) }
             if let a = answer {
                 Label(a.say ?? (a.ok == true ? "Done" : "Not done"), systemImage: a.ok == true ? "checkmark.circle.fill" : a.needs == "yes" ? "hand.raised.fill" : "exclamationmark.circle.fill")
                     .font(.footnote).foregroundStyle(a.ok == true ? Color.green : a.needs == "yes" ? Color.orange : Color.red)

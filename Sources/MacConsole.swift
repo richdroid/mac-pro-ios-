@@ -933,14 +933,14 @@ struct FansView: View {
     @ViewBuilder func fanControl(_ c: FansFeed.Control?) -> some View {
         if let c, c.ready {
             Section {
-                Button { setFloor(nil) } label: { floorRow("Automatic", detail: "The Mac sets the speed", on: c.mode != "floor", spinning: pending == 0) }
+                Button { setFloor(nil) } label: { floorRow("Automatic", detail: "The Mac sets the speed", on: pending == nil && c.mode != "floor", spinning: pending == 0) }
                     .buttonStyle(.plain).disabled(away)
                 ForEach(c.presets ?? []) { p in
-                    Button { setFloor(p.rpm) } label: { floorRow(p.name, detail: "Never slower than \(p.rpm.formatted()) rpm", on: c.mode == "floor" && c.floor == p.rpm, spinning: pending == p.rpm) }
+                    Button { setFloor(p.rpm) } label: { floorRow(p.name, detail: "Never slower than \(p.rpm.formatted()) rpm", on: pending == nil && c.mode == "floor" && c.floor == p.rpm, spinning: pending == p.rpm) }
                         .buttonStyle(.plain).disabled(away)
                 }
                 if c.mode == "floor", let fl = c.floor, !(c.presets ?? []).contains(where: { $0.rpm == fl }) {
-                    floorRow("Raised", detail: "Never slower than \(fl.formatted()) rpm", on: true, spinning: false)
+                    floorRow("Raised", detail: "Never slower than \(fl.formatted()) rpm", on: pending == nil, spinning: false)
                 }
                 if let r = floorOutcome, !r.done { OutcomeLine(result: r) }
             } header: { Text("Slowest fan speed") } footer: {
@@ -969,7 +969,11 @@ struct FansView: View {
         .contentShape(Rectangle())
         .accessibilityAddTraits(on ? .isSelected : [])
     }
+    // The slowest speed the Mac has now: 0 for Automatic, nil while it isn't known.
+    private var floorNow: Int? { fans.value?.control.flatMap { $0.mode == "floor" ? $0.floor : 0 } }
     func setFloor(_ rpm: Int?) {
+        // The one it already has, or already on its way: nothing to do.
+        guard (rpm ?? 0) != (pending ?? floorNow) else { return }
         // The rows keep their look while the Mac does it; dimmed and lit again, the whole card blinked at each tap. Another
         // row tapped meanwhile is taken at once, and set as soon as the Mac has answered for the first.
         withAnimation(Motion.quick) { pending = rpm ?? 0; floorOutcome = nil }
@@ -979,8 +983,9 @@ struct FansView: View {
             do { floorOutcome = try await model.api.macDo("/api/mac/fans/floor", rpm.map { ["rpm": $0, "confirm": true] } ?? ["auto": true], timeout: 20) }
             catch { floorOutcome = MacActionResult(ok: false, error: MacFiles.unreachable(error) ? "The Mac didn’t answer, so it’s not known whether the fan changed. This page reads it again by itself." : AppModel.say(error)) }
             await fans.read(model.api)
-            if let n = nextFloor { busy = false; nextFloor = nil; setFloor(n == 0 ? nil : n); return }
-            withAnimation(Motion.quick) { busy = false; pending = nil }
+            busy = false
+            withAnimation(Motion.quick) { pending = nil }
+            if let n = nextFloor { nextFloor = nil; setFloor(n == 0 ? nil : n) }
         }
     }
     // The floor helper installed, the slowest speed raised to Cooler, for the shots.
@@ -1293,34 +1298,24 @@ struct FolderRow: View {
     let name: String
     let bytes: Double?
     let total: Double
+    var depth = 0
     @State private var open = false
     @State private var folder: FolderFeed?
     @State private var failed = false
+    private var inside: CGFloat { CGFloat(min(depth + 1, 5)) * 20 }
     var body: some View {
-        DisclosureGroup(isExpanded: $open) {
-            if let e = folder?.error {
-                FailText("Couldn’t read this folder.")
-            } else if let c = folder?.children {
-                ForEach(c.prefix(12)) { x in
-                    if x.dir == true, x.private != true {
-                        FolderRow(model: model, path: (path as NSString).appendingPathComponent(x.name), name: x.name, bytes: x.bytes, total: total)
-                    } else {
-                        LabeledContent(x.name, value: x.private == true ? "Private" : x.bytes.map { MacSendSize.bytes($0) } ?? "–").monospacedDigit()
-                    }
-                }
-                if folder?.measuring == true { HStack { ProgressView().controlSize(.small); Text("Measuring again…").font(.footnote).foregroundStyle(.secondary) } }
-            } else if failed {
-                FailText("Couldn’t measure it.")
-            } else {
-                HStack { ProgressView().controlSize(.small); Text("Measuring… big folders take a minute").font(.footnote).foregroundStyle(.secondary) }
-            }
-        } label: {
+        Button { withAnimation(Motion.quick) { open.toggle() } } label: {
             HStack {
-                Label(name, systemImage: "folder")
+                Label(name, systemImage: "folder").foregroundStyle(Color.primary)
                 Spacer()
                 Text(bytes.map { MacSendSize.bytes($0) } ?? "–").foregroundStyle(.secondary).monospacedDigit()
+                ExpandChevron(open: open)
             }
+            .padding(.leading, CGFloat(min(depth, 5)) * 20)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "Open" : "Closed")
         .taskInFront(id: open) {
             guard open else { return }
             while !Task.isCancelled {
@@ -1330,6 +1325,24 @@ struct FolderRow: View {
                     if f?.measuring != true { return }
                 } catch { if folder == nil { failed = true }; return }
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+        if open {
+            if folder?.error != nil {
+                FailText("Couldn’t read this folder.").padding(.leading, inside)
+            } else if let c = folder?.children {
+                ForEach(c.prefix(12)) { x in
+                    if x.dir == true, x.private != true {
+                        FolderRow(model: model, path: (path as NSString).appendingPathComponent(x.name), name: x.name, bytes: x.bytes, total: total, depth: depth + 1)
+                    } else {
+                        LabeledContent(x.name, value: x.private == true ? "Private" : x.bytes.map { MacSendSize.bytes($0) } ?? "–").monospacedDigit().padding(.leading, inside)
+                    }
+                }
+                if folder?.measuring == true { HStack { ProgressView().controlSize(.small); Text("Measuring again…").font(.footnote).foregroundStyle(.secondary) }.padding(.leading, inside) }
+            } else if failed {
+                FailText("Couldn’t measure it.").padding(.leading, inside)
+            } else {
+                HStack { ProgressView().controlSize(.small); Text("Measuring… big folders take a minute").font(.footnote).foregroundStyle(.secondary) }.padding(.leading, inside)
             }
         }
     }
@@ -1410,12 +1423,9 @@ struct StartupRow: View {
     // The action the page is asking about for this row, and its two answers: the question hangs off the button that asked it,
     // so it never lands across the fold.
     var asked: String? = nil
-    var askedAgain: String? = nil
     var confirm: (String) -> Void = { _ in }
-    var confirmAgain: (String) -> Void = { _ in }
     var dismiss: () -> Void = {}
     var question: (String) -> String = { _ in "" }
-    var questionAgain: String = ""
     @State private var open = false
     var stateText: String {
         if item.disabled == true { return "Disabled" }
@@ -1483,16 +1493,13 @@ struct StartupRow: View {
                 if let c = item.command { CommandRow(command: c) }
             }
             // The actions come with the tap, not thirteen capsules at once.
-            OpensInPlace(!actions.isEmpty && (open || busy || asked != nil || askedAgain != nil)) {
+            OpensInPlace(!actions.isEmpty && (open || busy || asked != nil)) {
                 HStack(spacing: 8) {
                     ForEach(actions, id: \.self) { a in
                         Button(Self.word(a)) { ask(a) }.buttonStyle(.bordered).controlSize(.small).disabled(busy)
                             .asks("\(Self.word(a)) \(Self.name(item))?", isPresented: Binding(get: { asked == a }, set: { if !$0, asked == a { dismiss() } })) {
                                 Button(Self.word(a), role: .destructive) { confirm(a) }
                             } message: { Text(question(a)) }
-                            .asks("Are you sure?", isPresented: Binding(get: { askedAgain == a }, set: { if !$0, askedAgain == a { dismiss() } })) {
-                                Button(Self.word(a), role: .destructive) { confirmAgain(a) }
-                            } message: { Text(questionAgain) }
                     }
                     if busy { ProgressView().controlSize(.small) }
                 }
@@ -1514,8 +1521,6 @@ struct StartupView: View {
     @State private var busy: Set<String> = []
     @State private var outcomes: [String: MacActionResult] = [:]
     @State private var asking: (item: StartupItem, action: String)?
-    // A protected item's second question: what will be lost.
-    @State private var askingAgain: (item: StartupItem, action: String)?
     var mine: [StartupItem] { (feed.value?.items ?? []).filter(\.mine) }
     var system: [StartupItem] { (feed.value?.items ?? []).filter { !$0.mine } }
     func rows(_ list: [StartupItem]) -> some View {
@@ -1523,15 +1528,11 @@ struct StartupView: View {
             StartupRow(item: i, busy: busy.contains(i.label), outcome: outcomes[i.label], ask: { a in
                 if a == "start" || a == "enable" { run(i, a, protectedOK: false) } else { asking = (i, a) }
             }, asked: asking?.item.label == i.label ? asking?.action : nil,
-               askedAgain: askingAgain?.item.label == i.label ? askingAgain?.action : nil,
-               confirm: { a in
-                   asking = nil
-                   if i.protected != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { askingAgain = (i, a) } } else { run(i, a, protectedOK: false) }
-               },
-               confirmAgain: { a in askingAgain = nil; run(i, a, protectedOK: true) },
-               dismiss: { asking = nil; askingAgain = nil },
-               question: { Self.question(i, $0) },
-               questionAgain: i.protected == "claude" ? "This ends what keeps the Claude sessions running. Sessions on the Mac stop until it’s started again." : "This is part of how the app reaches the Mac.")
+               // A protected one is asked once too, with what will be lost in the same box: a second box over the first said
+               // "Are you sure?" and could miss its turn while the first was closing.
+               confirm: { a in asking = nil; run(i, a, protectedOK: i.protected != nil) },
+               dismiss: { asking = nil },
+               question: { Self.question(i, $0) })
             .place(i.label)
         }
     }
@@ -1563,10 +1564,11 @@ struct StartupView: View {
     // Agents meant to keep running that aren't (timed ones idle between runs by design).
     static func stopped(_ items: [StartupItem]) -> [StartupItem] { items.filter { $0.keepAlive == true && $0.disabled != true && !$0.running } }
     static func question(_ i: StartupItem, _ a: String) -> String {
+        let lost = i.protected == "claude" ? " Sessions on the Mac stop until it’s started again." : i.protected != nil ? " The app reaches the Mac through it." : ""
         switch a {
-        case "stop": return "It stops now and stays stopped until the next login, or until you start it here."
-        case "disable": return "It stops now and won’t start at login until you enable it here."
-        case "restart": return "It stops and starts again now."
+        case "stop": return "It stops now and stays stopped until the next login, or until you start it here." + lost
+        case "disable": return "It stops now and won’t start at login until you enable it here." + lost
+        case "restart": return "It stops and starts again now." + lost
         default: return ""
         }
     }

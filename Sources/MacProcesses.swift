@@ -80,7 +80,7 @@ struct ProcessesView: View {
                 .disabled(working != nil).allowsHitTesting(!stale)
                 .accessibilityHint("Asks before quitting")
                 // The question hangs off the row that was tapped.
-                .asks(dialogTitle, isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), presenting: pending) { q in
+                .asks(pending?.force == true ? "\(p.plain) didn’t quit. Force it?" : "Quit \(p.plain)?", isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), presenting: pending) { q in
                     Button(q.force ? "Force Quit" : "Quit", role: .destructive) { Task { await quit(q) } }
                 } message: { q in
                     Text(q.force ? "Unsaved work is lost." : "It’s asked to close. Unsaved work may be lost.")
@@ -95,7 +95,7 @@ struct ProcessesView: View {
             // Under the name, as on a session and a history, and carried unseen in the right pane so both stay level.
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    PaneHeading(title: "Processes", shown: !panes || by == .cpu, nudgeSide: 3)
+                    PaneHeading(title: "Processes", shown: !panes || by == .cpu)
                     if stale { StaleLine(lastRead: lastRead).opacity(!panes || by == .cpu ? 1 : 0).accessibilityHidden(panes && by != .cpu) }
                 }
             }
@@ -176,10 +176,6 @@ struct ProcessesView: View {
             }
         }
     }
-    var dialogTitle: String {
-        guard let pending else { return "" }
-        return pending.force ? "\(pending.process.plain) didn’t quit. Force it?" : "Quit \(pending.process.plain)?"
-    }
 }
 
 // On the CPU and Memory history screens.
@@ -228,7 +224,7 @@ struct ProcessesCard: View {
                 .disabled(working != nil)
                 .accessibilityHint("Asks before quitting")
                 .accessibilityIdentifier("procs.row.\(p.pid)")
-                .asks(pending.map { $0.force ? "\($0.process.plain) didn’t quit. Force it?" : "Quit \($0.process.plain)?" } ?? "",
+                .asks(pending?.force == true ? "\(p.plain) didn’t quit. Force it?" : "Quit \(p.plain)?",
                                     isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), presenting: pending) { q in
                     Button(q.force ? "Force Quit" : "Quit", role: .destructive) { Task { await quit(q) } }
                 } message: { q in Text(q.force ? "Unsaved work is lost." : "It’s asked to close. Unsaved work may be lost.") }

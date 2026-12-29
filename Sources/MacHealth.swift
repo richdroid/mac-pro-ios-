@@ -889,9 +889,8 @@ struct MacHealthView: View {
         let flat = side != .all || roomy
         return ScrollViewReader { proxy in
             List {
-                // 4 pt lower than the list puts it: it sat 4 pt above every other pushed page's title (CI eb0450b: 51 against 55).
-                Section { PaneHeading(title: title, shown: side != .right, roomAbove: false).padding(.top, 4) }
-                    .pageNameRow(gap: 33)
+                Section { PaneHeading(title: title, shown: side != .right, roomAbove: false) }
+                    .pageNameRow(gap: 37)
                     // The page's usual room under its name (the list's 16 pt put the hero 20 pt under it against 43 elsewhere).
                 if side != .right {
                     // Sent here from Control's "Restart the Mac…": the Restart section leads, so the page arrives on it with

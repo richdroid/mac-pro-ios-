@@ -304,7 +304,6 @@ struct MacFilesView: View {
     @State private var said: (name: String, text: String, ok: Bool)?
     // The file the row's Mac key asks about: opening something on the Mac shows it there, so it is asked first (gate B
     // 12-22 #9: one tap 40 pt from the row's own opened it on the Mac with no question).
-    @State private var askOpen: (MacFolder, MacFolderList.Entry)?
 
     private var key: String { folder.id }
     private var list: MacFolderList? { store.lists[key] }
@@ -562,7 +561,7 @@ struct MacFilesView: View {
         // touch and to VoiceOver, which never found it (run on 098de44: files.onmac wasn't on the screen's list).
         return rowFrame(depth: depth, first: first) {
             Button {
-                if e.pkg == true { askOpen = (f, e); return }
+                if e.pkg == true { openOnMac(e, in: f); return }
                 let api = model.api
                 lookThumb = store.cachedThumb(f, e)
                 lookEntry = (f, e)
@@ -579,18 +578,16 @@ struct MacFilesView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("files.file.\(e.name)")
-            .modifier(AskOnMac(on: asks(e, f) && e.pkg == true, name: e.name, end: { askOpen = nil }) { openOnMac(e, in: f) })
             if progress == nil, e.pkg != true {
                 // Open on the Mac, seen on every file (flatten 12-22: only a long press had it). An app opens there anyway.
                 // The Mac's own glyph, as in the long-press menu; Screen's window glyph read as "see the Mac's screen"
                 // (gate A 12-22 #8).
-                Button { askOpen = (f, e) } label: {
+                Button { openOnMac(e, in: f) } label: {
                     Image(systemName: "desktopcomputer").font(.body).foregroundStyle(macBlue).frame(width: 40, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open \(e.name) on the Mac")
                 .accessibilityIdentifier("files.onmac.\(e.name)")
-                .modifier(AskOnMac(on: asks(e, f), name: e.name, end: { askOpen = nil }) { openOnMac(e, in: f) })
             }
         }
         // The row alone lifts for its menu, not the whole card.
@@ -601,7 +598,6 @@ struct MacFilesView: View {
             Button { openOnMac(e, in: f) } label: { Label("Open on the Mac", systemImage: "desktopcomputer") }
         }
     }
-    func asks(_ e: MacFolderList.Entry, _ f: MacFolder) -> Bool { askOpen.map { $0.0.id == f.id && $0.1.name == e.name } ?? false }
     func openOnMac(_ e: MacFolderList.Entry, in f: MacFolder) {
         let api = model.api, k = MacFilesStore.key(f.place, MacFilesStore.join(f.path, e.name))
         withAnimation(Motion.quick) { said = (k, "Opening on the Mac…", true) }
@@ -627,19 +623,6 @@ struct MacFilesView: View {
                     try? await Task.sleep(nanoseconds: 15_000_000_000)
                 }
             }
-    }
-}
-
-// The question before a file opens on the Mac, hung off the very key pressed (hung off the page, it pointed at another row).
-private struct AskOnMac: ViewModifier {
-    let on: Bool
-    let name: String
-    let end: () -> Void
-    let open: () -> Void
-    func body(content: Content) -> some View {
-        content.asks("Open “\(name)” on the Mac?", isPresented: .init(get: { on }, set: { if !$0 { end() } })) {
-            Button("Open on the Mac", action: open)
-        } message: { Text("It opens in its app on the Mac’s screen.") }
     }
 }
 

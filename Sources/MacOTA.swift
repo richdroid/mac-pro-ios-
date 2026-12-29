@@ -653,7 +653,7 @@ struct VersionHistoryView: View {
         ScrollViewReader { proxy in
         List {
             // As a tab's paneTitle: at the cards' edge, the same height in both panes so their first cards start level.
-            Section { PaneHeading(title: "Version History", shown: header, nudgeSide: 6) }
+            Section { PaneHeading(title: "Version History", shown: header) }
                 .pageNameRow()
             if header, let app {
                 Section {
