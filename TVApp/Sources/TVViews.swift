@@ -2177,12 +2177,18 @@ struct RemoteTab: View {
                                 Text("Can’t reach the TV right now")
                                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
                                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85).padding(.horizontal, 12)
-                                // The one way on (12-16 reviews: a dead end): Settings, where Connection leads.
-                                Button { model.tick(); model.tab = 9 } label: {
-                                    Text("Connection settings").font(.footnote.weight(.semibold)).foregroundStyle(TVLook.accent)
-                                        .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
+                                // The one way on (12-16 reviews: a dead end): Settings, where Connection leads. Only while the Mac
+                                // is what's quiet: with the Mac answering, its address is not the fault, and the way on is at the TV.
+                                if model.reachable {
+                                    Text("Is it on, and on Wi-Fi?")
+                                        .font(.footnote).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center).padding(.horizontal, 12)
+                                } else {
+                                    Button { model.tick(); model.tab = 9 } label: {
+                                        Text("Connection settings").font(.footnote.weight(.semibold)).foregroundStyle(TVLook.accent)
+                                            .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                         // Out of the way of a note: the note is laid over the picture's middle, where these are, and the
