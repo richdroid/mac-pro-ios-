@@ -930,6 +930,8 @@ final class TVModel {
     // the press, and not long before the note: with the key through and the readings lost, "The TV is still on" was a guess
     // (gate B on r31, B2).
     @ObservationIgnored private var tvReadAt = Date.distantPast
+    // When the Mac last answered, whatever it said of the TV.
+    @ObservationIgnored private var heardAt = Date.distantPast
     private func heardSince(_ d: Date) -> Bool { tvReadAt > d && Date().timeIntervalSince(tvReadAt) < 6 }
     // A press whose hold ran out while the phone was away (Wake pressed, the phone pocketed): the clock says it is over the
     // moment the app is back, before a single reading, and "Can’t reach the TV right now" was said on nothing (gate B on r33,
@@ -1283,6 +1285,8 @@ final class TVModel {
         Self.current = self
         stop()
         foregroundAt = Date(); failingSince = nil
+        // Back after hours: the reading in hand says nothing about now, and no key or running bar goes by it.
+        if !staleStatus, ReachRule.readsAsKept(sinceHeard: Date().timeIntervalSince(heardAt)) { staleStatus = true; keptAt = heardAt }
         // Back in the foreground: the polls take over from the background grace.
         grace?.cancel(); grace = nil
         #if canImport(UIKit)
@@ -1425,7 +1429,7 @@ final class TVModel {
             s = fresh
         }
         let wasFailing = failingSince != nil
-        failingSince = nil
+        failingSince = nil; heardAt = Date()
         if !reachable { reachedAt = Date(); reachable = true }
         // Which kind of Mac this is, by its own word in every reading (TVBridge.saysGot).
         TVBridge.saysGot = s.got == true
@@ -1698,7 +1702,7 @@ final class TVModel {
         // A blip leaves no trace: the TV not answering for a reading or two mid-film is held off for 8 s, as the Mac's own
         // reach is (ProblemBanner), and only then said, on the lip and the Remote alike (gate on eb040c7: "Can't reach the
         // TV" for 5 s mid-play).
-        if !s.online, let old = status, old.online, !staleStatus {
+        if !s.online, let old = status, old.online, !staleStatus, ReachRule.holdsBlip(sinceOnline: Date().timeIntervalSince(tvReadAt)) {
             let since = offlineSince ?? Date()
             offlineSince = since
             if Date().timeIntervalSince(since) < 8 { return }
