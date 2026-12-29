@@ -426,7 +426,7 @@ struct RingingCard: View {
                 }
                 // The way back to the full-screen ringing page once it was closed.
                 .frame(maxWidth: .infinity).contentShape(Rectangle())
-                .onTapGesture { model.ringScreen = true }
+                .onTapGesture { model.ringScreen = true; model.ringHere() }
                 .accessibilityAddTraits(.isButton).accessibilityHint("Opens the ringing alarm full screen")
                 // Snooze narrows to nothing while Stop widens into the room it leaves. Its glass is its own capsule, sized by
                 // the frame, so the glass narrows with it rather than vanishing; the word fades out before the frame reaches
@@ -2072,7 +2072,7 @@ struct AlarmEditor: View {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 RowNote(icon: "alarm.waves.left.and.right.fill", text: ringingNote)
                                 Spacer(minLength: 4)
-                                Button("Stop it") { model.ringScreen = true }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                                Button("Stop it") { model.ringScreen = true; model.ringHere() }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                             }
                         }
                         let off = switchesOff

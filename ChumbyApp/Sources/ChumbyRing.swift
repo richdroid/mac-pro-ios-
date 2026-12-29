@@ -575,7 +575,7 @@ struct RingScreen: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             // "Stop" in every state, as every other place says it: stopping a snoozed alarm ends it for good.
-            if !away { SlideToStop(busy: stopping) { stop() }.transition(.opacity) }
+            if !away { SlideToStop(busy: stopping || model.ringStopping) { stop() }.transition(.opacity) }
         }
         // Over, the keys fade where they are and keep their room: folded, the card slid down over them as they went (film, 12-25).
         .opacity(over ? 0 : 1).allowsHitTesting(!over).accessibilityHidden(over)

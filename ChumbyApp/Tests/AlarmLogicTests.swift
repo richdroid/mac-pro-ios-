@@ -2430,6 +2430,95 @@ do {
     expect(!ChumbyAPI.sentThenLost(ChumbyError.refused("no")), "a refusal is a refusal")
 }
 
+section("one ring, one alarm screen on the phone (12-29)")
+do {
+    // A ring from its minute, a second at a time, by the very rules the app runs: the phone's alarms at +90 s, +5 min and the
+    // repeats, the page as ChumbyModel.ringPage has it, the hold as ChumbyBackupAlarm.hold does it.
+    struct Sim {
+        let ring = at(2026, 11, 12, 14)
+        var lanes: [[BackupPlan.Entry]] = []
+        var t = 0.0, front = false, came: Double?, sounds = true, pressing = false, reach = true
+        var rule = RingOne.Page(), page = false, begun = false, up: UUID?, gone: Date?, both = 0, heardAt: [Double] = []
+        init() {
+            let leads: [TimeInterval] = [90, 300] + BackupPlan.againLeads
+            lanes = leads.map { [BackupPlan.Entry(id: UUID(), ringAt: ring, name: "Work", fireAt: ring.addingTimeInterval($0), again: $0)] }
+        }
+        var clock: Date { ring.addingTimeInterval(t) }
+        var here: Bool { front && RingOne.here(came: came.map { ring.addingTimeInterval($0) } ?? .distantPast, now: clock) }
+        mutating func open() { front = true; came = t; begun = false }
+        mutating func leave() { front = false }
+        mutating func stopAlarm() { if let u = up { lanes = lanes.map { $0.filter { $0.id != u } }; up = nil; gone = clock } }
+        mutating func look() {
+            guard sounds, reach else { if !sounds { rule.quiet(); page = false }; return }
+            guard front || page else { return }
+            page = rule.sounding(up: page, begins: !begun, front: front, here: here, alarmUp: up != nil, alarmGone: gone, pressing: pressing, now: clock)
+            if front { begun = true }
+            if front, RingOne.holds(front: front, page: page, here: here, heard: clock, pressing: pressing, now: clock), let r = RingOne.held(lanes, now: clock) {
+                lanes = r.map(\.entries); up = nil
+            }
+        }
+        mutating func run(to end: Double) {
+            while t < end {
+                t += 1
+                if let e = lanes.flatMap({ $0 }).first(where: { $0.fireAt == clock }) { up = e.id; heardAt.append(t); look() }
+                if Int(t) % 2 == 0 { look() }
+                if page && front && up != nil { both += 1 }
+            }
+        }
+    }
+    // The phone locked, or another app in front: the alarm at 90 s, as ever, and no page.
+    var s = Sim(); s.run(to: 120)
+    expect(s.heardAt == [90] && !s.page, "locked: the iPhone's alarm at 90 s, and nothing else")
+    // His Stop on it, and the app open a second later while the Chumby still answers: no page asks again.
+    s.stopAlarm(); s.pressing = true; s.t += 1; s.open(); s.run(to: 126)
+    expect(!s.page, "stopped on the iPhone's alarm, the app opened: nothing asks him to stop it again")
+    s.sounds = false; s.pressing = false; s.run(to: 140)
+    expect(!s.page, "nor once the Chumby has stopped")
+    // That Stop not landing: the page is the one, a moment later.
+    s = Sim(); s.run(to: 100); s.stopAlarm(); s.pressing = true; s.open(); s.run(to: 108); s.pressing = false; s.run(to: 112)
+    expect(s.page && s.up == nil, "a Stop that didn't land: the page comes up, with the keys")
+    // Before the app has word of the press, the alarm just gone is enough to wait.
+    s = Sim(); s.run(to: 100); s.stopAlarm(); s.open(); s.run(to: 103)
+    expect(!s.page, "the alarm only just taken down: the page waits for the press")
+    // The app opened at 20 s and in his hand: its page alone, the alarm kept ahead, then heard within a minute of three.
+    s = Sim(); s.run(to: 20); s.open(); s.run(to: 199)
+    expect(s.page && s.heardAt.isEmpty && s.both == 0, "the app in his hand: its page alone")
+    s.run(to: 270)
+    expect(s.heardAt.count == 1 && s.heardAt[0] <= 260 && !s.page, "three minutes with no sign of him: the alarm sounds within the next, and the page gives way")
+    // Left open on the table before the ring: no sign of him, so nothing waits.
+    s = Sim(); s.front = true; s.came = -600; s.run(to: 89)
+    expect(s.page, "an app left open shows its page")
+    s.run(to: 95)
+    expect(s.heardAt == [90] && !s.page && s.both == 0, "and the alarm sounds at 90 s all the same, in the page's place")
+    // Locked or ended while the page held it: it rings within the minute.
+    s = Sim(); s.run(to: 60); s.open(); s.run(to: 100); s.leave(); s.run(to: 170)
+    expect(s.heardAt.count == 1 && s.heardAt[0] <= 160, "the phone put down: the alarm within a minute")
+    expect(!s.page, "and the page isn't waiting behind it")
+    // The Chumby out of reach: the page can't know, so nothing holds the alarm.
+    s = Sim(); s.run(to: 20); s.open(); s.run(to: 40); s.reach = false; s.run(to: 95)
+    expect(s.heardAt == [90], "no word of the Chumby: the alarm at its time")
+    // The app opened under the sounding alarm: the page takes the ring and the alarm is set again, not dropped.
+    s = Sim(); s.run(to: 100); s.open(); s.run(to: 104)
+    expect(s.page && s.up == nil && s.lanes[0].first?.fireAt == s.ring.addingTimeInterval(162), "opened under the alarm: the page, and the alarm a minute on")
+    s.leave(); s.run(to: 170); expect(s.heardAt == [90, 162], "which rings if he goes")
+
+    let w = at(2026, 11, 12, 14), held = [BackupPlan.Entry(id: UUID(), ringAt: w, name: "Work", fireAt: w.addingTimeInterval(320), again: 90, held: true)]
+    let main = [BackupPlan.Entry(id: UUID(), ringAt: w, name: "Work", fireAt: w.addingTimeInterval(300), again: 60)], t = w.addingTimeInterval(295)
+    let r = RingOne.held([held, main], now: t)
+    expect(r?[0].entries.isEmpty == true && r?[1].add.first?.fireAt == t.addingTimeInterval(60) && r?[1].cancel == main, "two due together: one is kept, the later of the plan")
+    expect(RingOne.held([held, main], now: w.addingTimeInterval(200)) == nil, "nothing due: nothing is touched")
+    expect(RingOne.held([[BackupPlan.Entry(id: UUID(), ringAt: w.addingTimeInterval(3600), name: "Next", fireAt: w.addingTimeInterval(3690))]], now: w) == nil, "never a ring still to come")
+    let kept = r![1].entries, again = BackupPlan.reconcile(kept: kept, wanted: [], delay: 1, now: t)
+    expect(again.entries == kept && again.cancel.isEmpty, "planning again leaves a held one where it is")
+    expect(BackupPlan.handled(kept, now: t, name: "Work").cancel == kept, "his Stop takes a held one")
+    expect(BackupPlan.stoppedRing(kept, now: t, at: w).cancel == kept, "so does a Stop on the Chumby")
+    let until = w.addingTimeInterval(100).timeIntervalSince1970, snoozed = [RingEnd(t: w.addingTimeInterval(40).timeIntervalSince1970, kind: "snooze", name: "Work", until: until)]
+    let late = [BackupPlan.Entry(id: UUID(), ringAt: w, name: "Work", fireAt: w.addingTimeInterval(230), again: 90, held: true)]
+    expect(BackupPlan.fromEnds(late, ends: snoozed, now: w.addingTimeInterval(170), delay: 0).add.isEmpty, "held past a snooze gone by, it isn't put back to it")
+    let next = [RingEnd(t: w.addingTimeInterval(200).timeIntervalSince1970, kind: "snooze", name: "Work", until: w.addingTimeInterval(740).timeIntervalSince1970)]
+    expect(BackupPlan.fromEnds(late, ends: next, now: w.addingTimeInterval(201), delay: 0).add.first?.fireAt == w.addingTimeInterval(830), "a new snooze moves it as ever")
+}
+
 section("a save the Chumby has, though its answer was lost (12-29)")
 do {
     final class Box: @unchecked Sendable { var t = 0.0, asked: [AlarmWriter.Pass] = [], out: Swift.Result<AlarmWriter.Result, Error>?, data: Data? }
