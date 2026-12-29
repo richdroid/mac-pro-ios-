@@ -2064,7 +2064,7 @@ struct AlarmEditor: View {
                 // Above everything, beside Save: why it couldn't save, or what saving will do that isn't obvious.
                 if saving || problem != nil || ringingNow || !switchesOff.isEmpty || (original.map { !$0.isOn } ?? false) && !calendarTemplate {
                     Section {
-                        if saving { HStack(spacing: 10) { ProgressView(); Text("Reaching the Chumby…").foregroundStyle(.secondary) } }
+                        if saving { HStack(spacing: 10) { ProgressView(); Text(model.savingWords).foregroundStyle(.secondary) } }
                         if let problem { FailNote(text: problem) }
                         if ringingNow && !saving && problem == nil {
                             // Not a dead end: the ringing page (Snooze, Stop) comes up over this one and leaves what

@@ -224,6 +224,7 @@ final class ChumbyModel: ObservableObject {
         CalendarWake.shared.saved = { [weak self] s in self?.adopt(s) }
         // Said at the next alarm's card, where a skip not confirmed is, and it stays until put away.
         AlarmWriter.unsure = { why in Task { @MainActor [weak self] in self?.fail("skip", why) } }
+        AlarmWriter.waiting = { slow in Task { @MainActor [weak self] in self?.savingSlow = slow } }
         // Every save of his alarms carries the calendar's part with it (12-25, HeldDay).
         AlarmWriter.companion = { await MainActor.run { CalendarWake.shared.heldFix().map { fix in { (s: inout ChumbyState) in _ = fix(&s) } } } }
         ScrollHold.onRelease = { [weak self] in self?.releaseHeld() }
@@ -1260,6 +1261,9 @@ final class ChumbyModel: ObservableObject {
         }
         WidgetCenter.shared.reloadAllTimelines()
     }
+    // What a page waiting on its save says: once it takes longer than usual, that it is still being saved (12-29).
+    @Published var savingSlow = false
+    var savingWords: String { savingSlow ? "Still saving. Waiting for the Chumby…" : "Reaching the Chumby…" }
     // From the editor, which waits for it: nil once the Chumby has it, else why not. `alsoOff`: the alarms the editor said
     // saving turns off (keys), which the user saw before tapping Save.
     func save(_ c: AlarmChange, alsoOff: Set<String> = []) async -> String? {

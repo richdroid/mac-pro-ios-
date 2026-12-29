@@ -542,13 +542,21 @@ actor ChumbyAPI {
         }
         return r
     }
-    func fresh(_ action: String) async throws -> Data {
-        // Short steps: straight after a save the Mac marks its copy old and reads a new one, which is there in about a
-        // second, so a save right behind another waits that second and not two (the same 8 s of patience in all).
-        var r = try await raw(action)
-        for _ in 0..<16 where r.age >= 30 {
-            try await Task.sleep(nanoseconds: 500_000_000)
-            r = try await raw(action)
+    func fresh(_ action: String, patience: TimeInterval = 8) async throws -> Data {
+        try await Self.fresh(patience: patience, ask: { try await raw(action) })
+    }
+    // Short steps: straight after a save the Mac marks its copy old and reads a new one, which is there in about a
+    // second, so a save right behind another waits that second and not two. `patience`: how long an old copy is put up with
+    // (12-29: with a save it is longer, `saving`. The Chumby reading its list in after one save can take over 8 s, and the
+    // next said "Not answering"). One asking that fails among them is asked again; the first failing is said at once.
+    static let saving: TimeInterval = 24
+    static func fresh(patience: TimeInterval, ask: () async throws -> (data: Data, age: Double), clock: () -> Date = { Date() },
+                      sleep: (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) async throws -> Data {
+        var r = try await ask()
+        let began = clock()
+        while r.age >= 30, clock().timeIntervalSince(began) < patience {
+            try await sleep(0.5)
+            if let n = try? await ask() { r = n }
         }
         guard r.age < 30 else { throw ChumbyError.deviceDown }
         return r.data
@@ -1082,6 +1090,9 @@ actor AlarmWriter {
     static let unsureWords = "The Chumby’s alarms aren’t what was just saved. Look at them before you sleep."
     static let readBackWithin: TimeInterval = 20
     static var unsure: (@Sendable (String) -> Void)?
+    // A save taking longer than usual (true), and over (false), for the app's words.
+    static var waiting: (@Sendable (Bool) -> Void)?
+    static let slowAfter: TimeInterval = 5
     // Set by the app (ChumbyModel.init); nil in the widgets and the tests.
     static var companion: (@Sendable () async -> ((inout ChumbyState) -> Void)?)?
     private static func readBack(_ api: ChumbyAPI, _ r: Result) async {
@@ -1167,6 +1178,9 @@ actor AlarmWriter {
                 if !permit.calendarOnly { also?(&s) }
                 return permit
             }
+            // Longer than a save usually takes: the page that waits on it says it is still saving (12-29).
+            let slow = Task { try await Task.sleep(nanoseconds: UInt64(Self.slowAfter * 1_000_000_000)); Self.waiting?(true) }
+            defer { slow.cancel(); Self.waiting?(false) }
             let r = try await Self.run(api, quiet: quiet, force: force, template: template, expect: await self.expected(), change)
             if r.saved { await self.noteSaved(Self.listed(r.state.alarms)) }
             return r
@@ -1180,22 +1194,47 @@ actor AlarmWriter {
     // (another phone, its own screen, the panel), and once when the answer never came (12-24): the reading then says
     // whether the save had landed, and a change already there changes nothing the second time.
     private static func run(_ api: ChumbyAPI, quiet: Bool, force: Bool, template: (ChumbyState) -> Bool, expect: (list: String, at: Date)?, _ change: (inout ChumbyState) throws -> SavePermit) async throws -> Result {
-        var changed = 0, lost = false, lostForced = false
-        while true {
-            do {
-                var r = try await once(api, quiet: quiet, force: force, template: template, expect: changed > 0 || lost ? nil : expect, change)
-                // (the save that got no answer was the one that landed: what it carried is what was sent)
-                if lost, !r.saved { r.saved = true; r.forced = lostForced }
-                return r
-            }
-            catch ChumbyError.message("the list changed") where changed < 2 { changed += 1; try await Task.sleep(nanoseconds: 700_000_000) }
-            catch let e as SaveLost where !lost { lost = true; lostForced = e.forced; try await Task.sleep(nanoseconds: 1_500_000_000) }
-            catch let e as SaveLost { throw e.error }
+        try await persist { pass in
+            try await once(api, pass: pass, quiet: quiet, force: force, template: template, expect: pass == .first ? expect : nil, change)
         }
     }
-    private struct SaveLost: Error { let error: Error; var forced = false }
-    private static func once(_ api: ChumbyAPI, quiet: Bool, force: Bool, template: (ChumbyState) -> Bool, expect: (list: String, at: Date)?, _ change: (inout ChumbyState) throws -> SavePermit) async throws -> Result {
-        var s = try strict(await api.fresh("state"))
+    // 12-29: once a save has gone out and its answer was lost, a Chumby that can't be read for a while is not "Not
+    // answering": it was busy reading in the very list just saved, and he was told of a failure for a save that stood.
+    // It is looked at until its list says which, for `lookFor`; only then is it said, as what is known: sent, not confirmed.
+    // `pass`: the first try; the same again from a new reading; or a look alone, when it has gone out twice already.
+    enum Pass: Equatable { case first, again, look }
+    struct SaveLost: Error { let error: Error; var forced = false }
+    // A look found the change not (yet) there.
+    struct NotYet: Error {}
+    static let lookFor: TimeInterval = 45
+    static let sentWords = "Sent, but the Chumby hasn’t confirmed it. Look at its alarms before you sleep."
+    static func persist(clock: () -> Date = { Date() }, sleep: (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+                        _ once: (Pass) async throws -> Result) async throws -> Result {
+        var changed = 0, sent = 0, forced = false, sentAt = Date.distantFuture
+        while true {
+            do {
+                var r = try await once(sent == 0 ? changed == 0 ? .first : .again : sent == 1 ? .again : .look)
+                // (the save that got no answer was the one that landed: what it carried is what was sent)
+                if sent > 0, !r.saved { r.saved = true; r.forced = forced }
+                return r
+            }
+            catch ChumbyError.message("the list changed") where changed < 2 { changed += 1; try await sleep(0.7) }
+            catch let e as SaveLost { if sent == 0 { sentAt = clock() }; sent += 1; forced = e.forced; try await sleep(1.5) }
+            catch where sent > 0 && (error is NotYet || unread(error)) {
+                guard clock().timeIntervalSince(sentAt) < lookFor else { throw ChumbyError.refused(sentWords) }
+                try await sleep(1.5)
+            }
+        }
+    }
+    // No answer to a reading, as against an answer that says no.
+    static func unread(_ e: Error) -> Bool {
+        if case ChumbyError.deviceDown = e { return true }
+        if case ChumbyError.busy = e { return true }
+        if case ChumbyError.message("No answer") = e { return true }
+        return ChumbyAPI.lost(e)
+    }
+    private static func once(_ api: ChumbyAPI, pass: Pass, quiet: Bool, force: Bool, template: (ChumbyState) -> Bool, expect: (list: String, at: Date)?, _ change: (inout ChumbyState) throws -> SavePermit) async throws -> Result {
+        var s = try strict(await api.fresh("state", patience: ChumbyAPI.saving))
         let rev = s.rev
         // Straight after a save, a copy that isn't what that save left is read again until it is (or the moment has passed).
         if let expect {
@@ -1209,6 +1248,7 @@ actor AlarmWriter {
         let permit = try change(&s)
         let asTemplate = template(s)
         guard (force && asTemplate) || ChumbyAPI.form(s.alarmForm()) != ChumbyAPI.form(was) else { s.reindex(); return Result(state: s, saved: false) }
+        guard pass != .look else { throw NotYet() }
         if quiet {
             if let sys = try? JSONDecoder().decode(Sys.self, from: await api.fresh("sys")), sys.ringing != nil { throw ChumbyError.waiting("an alarm is ringing") }
             let soon = Date().addingTimeInterval(180)
@@ -1554,6 +1594,26 @@ enum JustOnce {
     static func name(for a: Alarm) -> String {
         let base = a.isCalendar ? String(a.name.dropFirst(Alarm.calendarPrefix.count)) : a.name.isEmpty ? "\(a.clock) \(a.meridiem) alarm" : a.name
         return String(base.prefix(40)).trimmingCharacters(in: .whitespaces) + suffix
+    }
+}
+
+// A ring already moved, moved again (12-29). It went back to its usual time first (the skip taken back, the one-off removed)
+// and was then set anew: three sends with a reading after each, up to a minute, and a failure said of any of them. The
+// Chumby's own "just this once" puts a new one-off in the place of the last one for that alarm and keeps the skip, in one
+// send, so a move is that alone. `standing`: the one there now, when that is all it takes.
+extension JustOnce {
+    static func standing(_ s: ChumbyState, original: Alarm, due: Date, now: Date = Date()) -> JustOnceNow? {
+        guard !original.isCalendar, let j = s.justOnce(now: now), j.pinned, j.alarm.name == name(for: original), j.original?.key == original.key,
+              let u = j.usual, abs(u.timeIntervalSince(due)) < 60, due.timeIntervalSince(now) >= 180 else { return nil }
+        return j
+    }
+    // The Chumby holds it as asked: there and switched on, with the sound asked for, and the usual ring skipped.
+    static func holds(_ s: ChumbyState, one: Alarm, skipping original: Alarm, due: Date) -> Bool { there(s, one) && skipped(s, original, due) }
+    static func there(_ s: ChumbyState, _ one: Alarm) -> Bool {
+        s.alarms.contains { $0.key == one.key && $0.isOn && $0.type == one.type && $0.arg == one.arg && $0.param == one.param && $0.duration == one.duration && $0.snooze == one.snooze }
+    }
+    static func skipped(_ s: ChumbyState, _ original: Alarm, _ due: Date) -> Bool {
+        s.skipped.map { $0.name == original.name && abs($0.date.timeIntervalSince(due)) < 60 } ?? false
     }
 }
 

@@ -2430,5 +2430,59 @@ do {
     expect(!ChumbyAPI.sentThenLost(ChumbyError.refused("no")), "a refusal is a refusal")
 }
 
+section("a save the Chumby has, though its answer was lost (12-29)")
+do {
+    final class Box: @unchecked Sendable { var t = 0.0, asked: [AlarmWriter.Pass] = [], out: Swift.Result<AlarmWriter.Result, Error>?, data: Data? }
+    func wait(_ work: @escaping @Sendable () async -> Void) { let s = DispatchSemaphore(value: 0); Task.detached { await work(); s.signal() }; s.wait() }
+    let t0 = now
+    func save(_ answers: @escaping @Sendable (Int, Double) throws -> AlarmWriter.Result) -> Box {
+        let b = Box()
+        wait {
+            do { b.out = .success(try await AlarmWriter.persist(clock: { t0.addingTimeInterval(b.t) }, sleep: { b.t += $0 }) { p in b.asked.append(p); return try answers(b.asked.count, b.t) }) }
+            catch { b.out = .failure(error) }
+        }
+        return b
+    }
+    func said(_ b: Box) -> String? { if case .failure(let e)? = b.out { return AlarmWriter.explain(e) }; return nil }
+    func saved(_ b: Box) -> Bool { if case .success(let r)? = b.out { return r.saved }; return false }
+    let lost = AlarmWriter.SaveLost(error: URLError(.timedOut))
+    let there = AlarmWriter.Result(state: state([]), saved: false)
+    var b = save { n, t in if n == 1 { throw lost }; if t < 20 { throw ChumbyError.deviceDown }; return there }
+    expect(saved(b), "sent, then unread for 20 s, and there: saved, never \"Not answering\"")
+    b = save { n, _ in if n <= 2 { throw lost }; if n < 6 { throw AlarmWriter.NotYet() }; return there }
+    expect(saved(b) && b.asked == [.first, .again, .look, .look, .look, .look], "sent twice at most; then it is only looked for")
+    b = save { n, _ in if n == 1 { throw lost }; throw ChumbyError.deviceDown }
+    expect(said(b) == AlarmWriter.sentWords && b.t >= 45 && b.t < 60, "never heard of again: said as sent and not confirmed")
+    b = save { _, _ in throw ChumbyError.deviceDown }
+    expect(said(b) == ChumbyWords.notAnswering + "." && b.asked.count == 1, "nothing sent: not answering, at once")
+    b = save { n, _ in if n == 1 { throw lost }; throw ChumbyError.refused("no") }
+    expect(said(b) == "no", "a refusal is said as it is")
+
+    func read(_ patience: Double, freshAt: Double, blip: Bool = false) -> Bool {
+        let b = Box()
+        wait { b.data = try? await ChumbyAPI.fresh(patience: patience, ask: { if blip, b.t == 1 { throw URLError(.timedOut) }; return (Data(), b.t >= freshAt ? 0 : 90) }, clock: { t0.addingTimeInterval(b.t) }, sleep: { b.t += $0 }) }
+        return b.data != nil
+    }
+    expect(!read(8, freshAt: 12) && read(ChumbyAPI.saving, freshAt: 12), "a save waits out a list that takes 12 s to come")
+    expect(read(8, freshAt: 3, blip: true), "one asking that fails among them is asked again")
+}
+
+section("a ring moved just this once, moved again in one act (12-29)")
+do {
+    let due = at(2026, 11, 12, 11), usual = alarm("omg", "daily", "660")
+    var one = once(JustOnce.name(for: usual), at(2026, 11, 12, 11, 20))
+    var s = state([usual, one]); s.skipped = SkippedAlarm(name: "omg", at: due.timeIntervalSince1970, when: "daily")
+    expect(JustOnce.standing(s, original: usual, due: due, now: now)?.alarm.key == one.key, "standing behind its skip: one send moves it")
+    var gone = s; gone.skipped = nil
+    expect(JustOnce.standing(gone, original: usual, due: due, now: now) == nil, "without its skip it takes the long way")
+    expect(JustOnce.standing(s, original: usual, due: due.addingTimeInterval(86400), now: now) == nil, "nor is it another day's")
+    expect(JustOnce.standing(s, original: usual, due: due, now: due.addingTimeInterval(-60)) == nil, "nor when the usual ring is about to come")
+    let to = once(one.name, at(2026, 11, 12, 11, 40))
+    expect(!JustOnce.holds(s, one: to, skipping: usual, due: due), "an old copy, skip and all, is not the move done")
+    s.alarms = [usual, to]; expect(JustOnce.holds(s, one: to, skipping: usual, due: due), "the new time there and the skip kept: done")
+    s.alarms = [usual, one]; one.arg = "Gong"
+    expect(!JustOnce.holds(s, one: one, skipping: usual, due: due), "the same minute with another sound isn't done until the sound is there")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)
