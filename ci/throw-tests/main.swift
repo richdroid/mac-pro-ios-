@@ -315,5 +315,21 @@ do {
     check(["sent", "player", "retry", "again", "covered", "playing", "passed"].allSatisfy { CallOff.mayHaveStarted(phase: $0) }, "from the link on it may, and the chip says so")
     check(CallOff.word != "Flick up to play" && !CallOff.word.isEmpty, "then the chip does not say nothing has left")
 }
+// What a reading in hand may still say.
+do {
+    check(ReachRule.holdsBlip(sinceOnline: 1) && ReachRule.holdsBlip(sinceOnline: 12), "the TV quiet for a reading or two after being heard: held off")
+    check(!ReachRule.holdsBlip(sinceOnline: 9 * 3600) && !ReachRule.holdsBlip(sinceOnline: 30), "back after hours to a TV that does not answer: said at once")
+    check(!ReachRule.readsAsKept(sinceHeard: 5) && !ReachRule.readsAsKept(sinceHeard: 599), "a glance away: the reading still stands")
+    check(ReachRule.readsAsKept(sinceHeard: 600) && ReachRule.readsAsKept(sinceHeard: 9 * 3600), "back after hours: the reading is only the one kept from last time")
+}
+// The apps stay on the phone while the TV is away.
+do {
+    func read(_ s: String) -> TVStatus { TVStatus.read(Data(s.utf8))! }
+    let on = read(#"{"online":true,"apps":[{"pkg":"a.b","name":"A","hasIcon":false}]}"#)
+    var off = read(#"{"online":false}"#); off.keepApps(of: on)
+    check(off.apps == on.apps && !off.online, "out of reach: the apps last heard of stay")
+    var empty = read(#"{"online":true}"#); empty.keepApps(of: on)
+    check(empty.apps == nil, "a TV that answers has the last word on its apps")
+}
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

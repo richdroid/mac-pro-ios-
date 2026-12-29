@@ -212,3 +212,14 @@ enum KeyboardRule {
         return max(0, screen - top - foot)
     }
 }
+
+// When a reading in hand may still stand for what the TV is doing now.
+enum ReachRule {
+    // A TV that stops answering is held off for a few seconds only over something heard just before. Over a reading from
+    // hours ago it held yesterday's film up as playing, with live keys, for 8 s after coming back to the app.
+    static let blipWithin: TimeInterval = 30
+    static func holdsBlip(sinceOnline: TimeInterval) -> Bool { sinceOnline < blipWithin }
+    // Back after this long with no word, the reading in hand is the one kept from last time, as on a fresh launch.
+    static let keptAfter: TimeInterval = 600
+    static func readsAsKept(sinceHeard: TimeInterval) -> Bool { sinceHeard >= keptAfter }
+}

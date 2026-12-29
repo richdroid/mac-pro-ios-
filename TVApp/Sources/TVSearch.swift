@@ -293,6 +293,10 @@ final class SearchStore: ObservableObject {
             if a.offline == true { asked[q] = nil }
             answers[q] = a
             arrived(q)
+            // The page says "Trying again": so it does, for as long as those words are still the ones typed.
+            guard a.offline == true else { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if SearchQuery.key(text) == q { ask(q) }
         }
         // Titles only (2026-11-24: flicking, the remote and streams): Mint's songs are no longer asked for.
         do { var a = answers[q] ?? Answer(); if a.music == nil { a.music = [] }; answers[q] = a }
