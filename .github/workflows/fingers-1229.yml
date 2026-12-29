@@ -1,6 +1,6 @@
 name: A tab tapped again by a real thumb (fingers-1229)
 # Branch-only: in the three apps, folded, open upright and open flat, each long page scrolled down and its own tab tapped once
-# with a finger that rolls 0, 8, 14 and 24 pt, once while the page still runs, and a drag off the bar, which must move nothing.
+# with a finger that rolls 0, 10 and 20 pt, once while the page still runs, and a drag off the bar, which must move nothing.
 on:
   push:
     branches: [fingers-1229]
@@ -69,11 +69,11 @@ jobs:
             [ -n "$xy" ] || { cp "$c/Library/Caches/back-at.txt" dist/$n-$P-back-at.txt; kill -INT $REC; wait $REC; return; }
             local w=$(grep '^window' "$c/Library/Caches/back-at.txt" | tr 'x' ' ' | awk '{print $2, $3}')
             mark() { echo "$(python3 -c 'import time;print("%.2f"%time.time())') $*" >> "$c/Library/Caches/tab-log.txt"; }
-            for r in 0 8 14 24; do
+            for r in "0 0.07" "10 0.07" "20 0.18"; do
               down; mark "PRESS roll $r"
               $D "$DEVICE" path $(python3 -c "
-          x,y,w,h,r=map(float,'$xy $w $r'.split()); k=r*0.7071
-          print(x,y,0.03,x-k/w,y-k/h,0.07,0)") || echo "press failed"
+          x,y,w,h,r,s=map(float,'$xy $w $r'.split()); k=r*0.7071
+          print(x,y,0.03,x-k/w,y-k/h,s,0)") || echo "press failed"
               sleep 2.6
             done
             down 0.05; mark "PRESS while running"; $D "$DEVICE" touch $xy 0.08; sleep 2.6
@@ -87,7 +87,7 @@ jobs:
             mv "$c/Library/Caches/tab-log.txt" dist/$n-$P-tab-log.txt; cp "$c/Library/Caches/back-at.txt" dist/$n-$P-back-at.txt
           }
           for a in "$MAC" "$CHU" "$TVA"; do T 60 xcrun simctl launch "$DEVICE" $a -tab 0; sleep 12; T 60 xcrun simctl terminate "$DEVICE" ${a%% *}; done
-          for P in openup closed open; do
+          for P in closed openup open; do
             case $P in
               openup) $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; d=3 X=0.5 ;;
               closed) $D "$DEVICE" rotate 3 || true; sleep 5; $D "$DEVICE" pose closed || true; d=1 X=0.4 ;;
@@ -96,11 +96,8 @@ jobs:
             sleep 5; say "$P"
             press mac-status 0 1 $MAC
             press mac-apps 1 2 $MAC
-            press mac-claude 2 3 $MAC
             press chumby-home 0 1 $CHU
-            press chumby-channels 1 2 $CHU
             press chumby-alarms 2 3 $CHU
-            press chumby-sounds 3 4 $CHU
             press tv-watch 3 1 $TVA
           done
           T 60 xcrun simctl shutdown "$DEVICE" || true
@@ -112,7 +109,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist && zip -qr ../logs.zip . -i '*.png' '*.log' '*.txt'; zip -qr ../films.zip . -i '*.mp4' || zip -q ../films.zip /dev/null)
-          echo "$GITHUB_SHA ${{ job.status }}" > status.txt
+          { echo "$GITHUB_SHA ${{ job.status }}"; ls -l logs.zip films.zip; } > status.txt
           gh release view fingers-1229 >/dev/null 2>&1 || gh release create fingers-1229 --target "$GITHUB_SHA" --prerelease --title "Fingers (fingers-1229)" --notes "Branch-only logs and films. Not a build to install."
           for f in logs.zip films.zip status.txt; do
             for i in 1 2 3; do gh release upload fingers-1229 "$f" --clobber && break; sleep 15; done

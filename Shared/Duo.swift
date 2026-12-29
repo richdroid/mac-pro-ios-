@@ -817,16 +817,24 @@ extension View {
 // again, so the page jumped to its top (CI a8f6ba1, Chumby and Mint Remote upright: a drag up from the bar reset Home and
 // Watch; later list 11-24, "swipes register on rest of screen"). Only a touch that stayed put is a tap again.
 enum TabReset {
+    // What a tap on the tab in front does, kept for a tap the system never hands back (TabPress), and when one last came.
+    nonisolated(unsafe) static var again: (() -> Void)?
+    nonisolated(unsafe) static var heardAt = Date.distantPast
+    nonisolated(unsafe) static var servedAt = Date.distantPast
     static func binding(_ tab: Binding<Int>, onRepeat: @escaping (Int) -> Void) -> Binding<Int> {
         #if canImport(UIKit)
         DispatchQueue.main.async { TouchTrail.install() }
         #endif
+        again = { onRepeat(tab.wrappedValue) }
         return Binding(get: { tab.wrappedValue }, set: { new in
+            heardAt = Date()
             if new == tab.wrappedValue {
                 #if canImport(UIKit)
                 TouchTrail.note("again \(new)")
                 if TouchTrail.wasDrag { return }
                 #endif
+                // This same tap was already answered (TabPress): a second answer would close a page, then move the one under it.
+                if Date().timeIntervalSince(servedAt) < 0.5 { return }
                 onRepeat(new)
             } else { tab.wrappedValue = new }
         })
@@ -960,6 +968,10 @@ enum TapJudge {
         if let from { return from > away }
         return moved > (cancelled ? 16 : away)
     }
+    // A tap on the tab in front that the system said nothing about: down on it, up near where it landed, and short.
+    static func missed(onTab: Bool, away d: CGFloat, held: TimeInterval, heard: Bool) -> Bool {
+        onTab && !heard && d <= away && held < 0.6
+    }
 }
 @MainActor enum TouchTrail {
     static var moved: CGFloat = 0
@@ -1011,7 +1023,10 @@ enum TapJudge {
             down += touches.count
             if let t = touches.first { TouchTrail.touch = t; TouchTrail.start = t.location(in: view); TouchTrail.moved = 0; TouchTrail.cancelled = false; TouchTrail.endedAt = .distantFuture }
             // Before the touch can choose a tab, the system's tab bar asks the guard (ReselectGuard).
-            if let w = view as? UIWindow { ReselectGuard.ensure(in: w) }
+            if let w = view as? UIWindow {
+                ReselectGuard.ensure(in: w)
+                if let t = touches.first { TabPress.follow(t, in: w) }
+            }
         }
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
             guard let t = TouchTrail.touch, touches.contains(t), let s = TouchTrail.start else { return }
@@ -1033,6 +1048,58 @@ enum TapJudge {
         // Only watching: no other gesture taking the touch stops it seeing the rest of it.
         override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
         override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    }
+}
+// A finger that rolls a few points on the tab in front is a tap to him, but the system's tab bar may take it as the start of
+// a slide along the bar and, let go on the same tab, says nothing: the page stayed where it was and the tab had to be
+// pressed again (the build's taps of 8 to 24 pt, 12-29: 3 of 39 were handed back, every still one was). Each touch that
+// lands on the tab in front is followed to its end, and one that was a tap and that nobody heard of is answered here.
+@MainActor enum TabPress {
+    static func follow(_ touch: UITouch, in w: UIWindow) {
+        guard let bar = barController(w.rootViewController), let page = bar.selectedViewController, onFront(touch, bar, page, w) else { return }
+        let start = touch.location(in: w), began = touch.timestamp, since = Date()
+        TouchTrail.note("down on the tab in front")
+        Task { @MainActor in
+            while touch.phase != .ended, touch.phase != .cancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000)
+                if Date().timeIntervalSince(since) > 1.5 { return }
+            }
+            let p = touch.location(in: w), away = hypot(p.x - start.x, p.y - start.y), held = touch.timestamp - began
+            let lifted = touch.phase == .ended
+            // The system's own answer comes with the finger's lift, or a moment after it.
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            let heard = TabReset.heardAt >= since
+            TouchTrail.note(String(format: "up %.0f away, held %.2f, %@", away, held, heard ? "heard" : "not heard"))
+            guard lifted, bar.selectedViewController === page, TapJudge.missed(onTab: true, away: away, held: held, heard: heard) else { return }
+            TouchTrail.note("answered here")
+            TabReset.servedAt = Date()
+            TabReset.again?()
+        }
+    }
+    private static func barController(_ c: UIViewController?) -> UITabBarController? {
+        guard let c, c.presentedViewController == nil else { return nil }
+        if let t = c as? UITabBarController { return t }
+        for k in c.children { if let t = barController(k) { return t } }
+        return nil
+    }
+    // The finger landed on the bar's own button for the tab in front, not on a page or on anything over the bar.
+    private static func onFront(_ touch: UITouch, _ bar: UITabBarController, _ page: UIViewController, _ w: UIWindow) -> Bool {
+        guard let hit = touch.view, !hit.isDescendant(of: page.view), let title = bar.selectedTab?.title ?? page.tabBarItem.title, !title.isEmpty else { return false }
+        var inBar = hit.isDescendant(of: bar.view)
+        var up: UIView? = hit
+        while !inBar, let v = up { inBar = NSStringFromClass(type(of: v)).contains("TabBar"); up = v.superview }
+        guard inBar else { return false }
+        let at = touch.location(in: w)
+        func find(_ v: UIView, _ depth: Int) -> Bool {
+            guard depth < 40, !v.isHidden, v !== page.view, !(v is UIScrollView) else { return false }
+            let r = v.convert(v.bounds, to: w)
+            if r.width > 4, r.height > 4 {
+                guard r.insetBy(dx: -24, dy: -24).contains(at) else { return false }
+                if r.width < 200, r.height < 120, let l = v.accessibilityLabel, l == title || l.hasPrefix(title + ",") { return r.insetBy(dx: -4, dy: -4).contains(at) }
+            }
+            return v.subviews.contains { find($0, depth + 1) }
+        }
+        return find(w, 0)
     }
 }
 // The system's tab bar does its own second-tap work: the tab in front chosen again throws its page to the top. A drag that

@@ -13,4 +13,13 @@ want(true, "a drag off the bar, seen whole", from: 238, moved: 238, cancelled: f
 want(false, "the touch gone, its trail short", from: nil, moved: 10, cancelled: true)
 want(true, "the touch gone, on its way when taken over", from: nil, moved: 30, cancelled: true)
 want(false, "a tab chosen by the app long after a swipe", from: 200, moved: 200, cancelled: false, age: 5)
+func miss(_ m: Bool, _ what: String, onTab: Bool = true, away: CGFloat, held: TimeInterval = 0.1, heard: Bool = false) {
+    if TapJudge.missed(onTab: onTab, away: away, held: held, heard: heard) != m { bad += 1; print("FAILED: \(what)") }
+}
+miss(true, "a rolled tap nobody heard of", away: 14)
+miss(true, "a rolled tap of 24 pt nobody heard of", away: 24, held: 0.3)
+miss(false, "a tap the system handed back", away: 14, heard: true)
+miss(false, "a drag off the bar", away: 190, held: 0.35)
+miss(false, "a finger resting on the tab", away: 2, held: 0.9)
+miss(false, "a tap on the page", onTab: false, away: 0)
 print(bad == 0 ? "tap tests: all pass" : "tap tests: \(bad) failed"); exit(bad == 0 ? 0 : 1)
