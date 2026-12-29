@@ -988,6 +988,9 @@ enum TapJudge {
         let p = t.location(in: w)
         return hypot(p.x - s.x, p.y - s.y)
     }
+    // How far from its start this finger was when it lifted, as the recognizer saw it; nil when it was taken over before.
+    static func lifted(_ t: UITouch) -> CGFloat? { t === touch && !cancelled ? lastAway : nil }
+    fileprivate static var lastAway: CGFloat = 0
     static var wasDrag: Bool { TapJudge.drag(from: away, moved: moved, cancelled: cancelled, age: age) }
     // Since the touch was last heard of: from the touch itself, which goes on after this trail was taken over.
     private static var age: TimeInterval {
@@ -1021,7 +1024,7 @@ enum TapJudge {
         // for the finger that pressed, and its trail for the tap's.
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
             down += touches.count
-            if let t = touches.first { TouchTrail.touch = t; TouchTrail.start = t.location(in: view); TouchTrail.moved = 0; TouchTrail.cancelled = false; TouchTrail.endedAt = .distantFuture }
+            if let t = touches.first { TouchTrail.touch = t; TouchTrail.start = t.location(in: view); TouchTrail.moved = 0; TouchTrail.lastAway = 0; TouchTrail.cancelled = false; TouchTrail.endedAt = .distantFuture }
             // Before the touch can choose a tab, the system's tab bar asks the guard (ReselectGuard).
             if let w = view as? UIWindow {
                 ReselectGuard.ensure(in: w)
@@ -1031,7 +1034,8 @@ enum TapJudge {
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
             guard let t = TouchTrail.touch, touches.contains(t), let s = TouchTrail.start else { return }
             let p = t.location(in: view)
-            TouchTrail.moved = max(TouchTrail.moved, hypot(p.x - s.x, p.y - s.y))
+            TouchTrail.lastAway = hypot(p.x - s.x, p.y - s.y)
+            TouchTrail.moved = max(TouchTrail.moved, TouchTrail.lastAway)
         }
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches, cancelled: false) }
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches, cancelled: true) }
@@ -1060,11 +1064,17 @@ enum TapJudge {
         let start = touch.location(in: w), began = touch.timestamp, since = Date()
         TouchTrail.note("down on the tab in front")
         Task { @MainActor in
+            // Where the finger last was: once lifted, its touch has left the window and gives no place any more (it read as
+            // 200 to 1,000 pt away, so no rolled tap was answered; the build of 12-29).
+            var p = start
+            func look() { if touch.window != nil { p = touch.location(in: w) } }
             while touch.phase != .ended, touch.phase != .cancelled {
-                try? await Task.sleep(nanoseconds: 15_000_000)
+                look()
+                try? await Task.sleep(nanoseconds: 8_000_000)
                 if Date().timeIntervalSince(since) > 1.5 { return }
             }
-            let p = touch.location(in: w), away = hypot(p.x - start.x, p.y - start.y), held = touch.timestamp - began
+            look()
+            let away = max(hypot(p.x - start.x, p.y - start.y), TouchTrail.lifted(touch) ?? 0), held = touch.timestamp - began
             let lifted = touch.phase == .ended
             // The system's own answer comes with the finger's lift, or a moment after it.
             try? await Task.sleep(nanoseconds: 120_000_000)
