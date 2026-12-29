@@ -706,10 +706,10 @@ struct Page<C: View>: View {
                 }
                 .contentMargins(.top, max(0, first), for: .scrollContent)
                 .contentMargins(.bottom, Win.foot(g), for: .scrollContent)
-                .stripKeepOut(under)
                 .ignoresSafeArea(.container, edges: [.horizontal, .top])
-                // No mask (the keep-out box's): pages stay inside the strip's inset since 12-10, and a mask on every page's
-                // scroll was an offscreen pass in every frame, folds and turns included.
+                // No mask: scrolled up beside the clock and Back a page passes under them whole, as iOS has it. Cut out of the
+                // strip's box, a cover lost its corner (run 251) and a graph a square (run 246), and the mask was an offscreen
+                // pass in every frame. What rests there stays clear of the box by itself (RestTop).
                 .padding(.bottom, -Win.foot(g))
                 // Only at a real edge of the screen: open flat a page is a pane and its edge the seam (Richard, 11-26).
                 .scrollIndicators(paned || side.trailing > 0 ? .hidden : .automatic)
@@ -938,41 +938,6 @@ struct StripMask: View {
             .compositingGroup()
             .allowsHitTesting(false)
     }
-}
-
-// Pages run under the side strip (Richard 12-16, "Every page under strip"), but nothing is drawn under its clock, Wi-Fi and
-// Back: the scroll is cut out of the strip's keep-out box (the strip's width plus 8 pt, from the screen's top to Back's
-// foot plus 8 pt). Run 157 lfm-bio: the first paragraph under Back.
-// Its two edges fade over 20 pt, half in the box's own slack: cut hard, a graph scrolled up beside Back had a square bitten
-// out of it (run 246, hub-reopen folded). Plain gradients side by side in the mask, not the old blend (12-10: that one's
-// second offscreen pass cost every frame of folds and turns).
-struct StripKeepOut: ViewModifier {
-    static let fade: CGFloat = 20
-    let strip: CGFloat
-    func body(content: Content) -> some View {
-        if strip > 0 {
-            content.mask {
-                GeometryReader { m in
-                    let f = m.frame(in: .global), w = Win.bounds.width, d = Self.fade, big: CGFloat = 4000
-                    // Where the page is whole left of the box, and where it is whole again under it, in the page's own space.
-                    let x = (w - strip - 8 - d / 2).rounded() - f.minX, y = (StripBox.bottom - d / 2).rounded() - f.minY
-                    ZStack(alignment: .topLeading) {
-                        Rectangle().frame(width: big + x, height: m.size.height + 2 * big).offset(x: -big, y: -big)
-                        Rectangle().frame(width: big, height: m.size.height + big).offset(x: x, y: y + d)
-                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: d, height: big + y).offset(x: x, y: -big)
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                            .frame(width: big, height: d).offset(x: x + d, y: y)
-                        RadialGradient(colors: [.clear, .black], center: .topTrailing, startRadius: 0, endRadius: d)
-                            .frame(width: d, height: d).offset(x: x, y: y)
-                    }
-                }
-            }
-        } else { content }
-    }
-}
-extension View {
-    func stripKeepOut(_ strip: CGFloat) -> some View { modifier(StripKeepOut(strip: strip)) }
 }
 
 // MARK: - A long list, made as it is needed (Rows)

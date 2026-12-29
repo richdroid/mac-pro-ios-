@@ -555,9 +555,6 @@ struct Pager: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .contentMargins(.top, max(0, head - cut), for: .scrollContent)
-            .stripKeepOut(under)
-                // No mask (the keep-out box's): pages stay inside the strip's inset since 12-10, and a mask on every page's
-                // scroll was an offscreen pass in every frame, folds and turns included.
             .padding(.top, cut + gap)
             .contentMargins(.bottom, foot, for: .scrollContent)
             // A scroll bar only at a real edge of the screen (Richard, 11-26 on build 81 open flat: "the way this scroll bar
