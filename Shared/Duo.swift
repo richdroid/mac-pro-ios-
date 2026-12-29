@@ -968,9 +968,9 @@ enum TapJudge {
         if let from { return from > away }
         return moved > (cancelled ? 16 : away)
     }
-    // A tap on the tab in front that the system said nothing about: down on it, up near where it landed, and short.
+    // A tap on the tab in front that the system said nothing about: down on it, up near where it landed, and no long rest.
     static func missed(onTab: Bool, away d: CGFloat, held: TimeInterval, heard: Bool) -> Bool {
-        onTab && !heard && d <= away && held < 0.6
+        onTab && !heard && d <= away && held < 1.2
     }
 }
 @MainActor enum TouchTrail {

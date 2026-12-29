@@ -878,6 +878,7 @@ struct FanDial: View {
 struct FanChart: View {
     let points: [TrendPoint]
     let fan: MacFan
+    static let height: CGFloat = 160
     var body: some View {
         Chart(points, id: \.t) { p in
             LineMark(x: .value("Time", p.date), y: .value("rpm", p.v)).foregroundStyle(macBlue).interpolationMethod(.monotone)
@@ -888,7 +889,7 @@ struct FanChart: View {
         .chartPlotStyle { $0.clipped() }
         .chartXAxis { AxisMarks(values: .stride(by: .hour, count: 6)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour()) } }
         .chartYAxis { AxisMarks(position: .trailing) { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text("\(Int(d))") } } } }
-        .frame(height: 160)
+        .frame(height: Self.height)
         .padding(.vertical, 6)
         .accessibilityLabel("\(fan.name) over the last day")
     }
@@ -917,6 +918,9 @@ struct FansView: View {
                     FanDial(fan: fan, control: f.control)
                     if let h = history[fan.index], h.count > 2 { FanChart(points: h, fan: fan) }
                     else if historyRead { Text("Its day fills in from now: speeds are kept each minute.").font(.footnote).foregroundStyle(.secondary) }
+                    // Its place is kept while the day is read: drawn a moment later, it pushed the speeds to choose from down
+                    // the page, out from under a finger.
+                    else { Color.clear.frame(height: FanChart.height).padding(.vertical, 6).accessibilityHidden(true) }
                 } header: { Text(f.fans.count == 1 ? "Fan" : fan.name) } footer: {
                     if f.fans.count == 1 { Text("This Mac Pro has one fan, under the top vent; it draws air up through the core.") }
                 }
@@ -992,7 +996,8 @@ struct FansView: View {
     static let posedReady = FansFeed(t: Date().timeIntervalSince1970 * 1000, stale: false, fans: [MacFan(index: 0, name: "Main fan", rpm: 1302, min: 1300, max: 1900, target: 1300, mode: "auto")],
                                      control: .init(state: "ready", mode: "floor", floor: 1300, factoryFloor: 790, max: 1900, presets: [.init(name: "A little cooler", rpm: 1000), .init(name: "Cooler", rpm: 1300), .init(name: "Coolest", rpm: 1600)]))
     @ViewBuilder var namedSection: some View {
-        if let t = temps.value {
+        // Below the fan, and never before it: read first, the temperatures jumped down when the fan came in above them.
+        if let t = temps.value, fans.value != nil || fans.away || fans.noReading != nil {
             Section {
                 ForEach(t.named) { n in
                     LabeledContent(n.name) {

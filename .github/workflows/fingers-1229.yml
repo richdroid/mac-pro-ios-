@@ -143,7 +143,7 @@ jobs:
             esac
             sleep 5; say "$P"
             for l in health control/startup control/restart control/actions control/files macos control/fans control/storage control/updates; do shot mac-${l##*/} 11 $MAC -tab 5 -openLink macproapp://$l; done
-            shot mac-settings 11 $MAC -tab 5 -openLink macproapp://settings
+            shot mac-settings 18 $MAC -tab 5 -openLink macproapp://settings
             shot mac-processes 11 $MAC -tab 0 -openProcesses cpu
             shot mac-versions 11 $MAC -tab 1 -pose versions
             for t in 0 6 1 2 5; do shot mac-tab$t 10 $MAC -tab $t; done
