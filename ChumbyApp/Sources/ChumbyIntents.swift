@@ -677,13 +677,24 @@ actor RingDesk {
         Task.detached { await ChumbyRingCard.pressing() }
         let id = UUID(), task = Task { await Self.run(kind, send: send, read: read) }
         running = (kind, Date(), id, task)
+        await Self.onItsWay(kind, id)
         let words = Task.detached { await ChumbyRingCard.holdWords() }
         let (out, how) = await task.value
         words.cancel(); await words.value
         if running?.id == id { running = nil }
         lastHow = how
         Self.note(kind, out)
+        await Self.answered(id)
         return out
+    }
+    // The press on its way now, from whichever door, for the open app (12-29): a Stop on the iPhone's own alarm or the Lock
+    // Screen was still being answered as he opened the app, and its ringing page came up asking him to stop it again.
+    static let pressNote = Notification.Name("ChumbyRingPress")
+    @MainActor private(set) static var pressing: (kind: Kind, id: UUID)?
+    @MainActor private static func onItsWay(_ k: Kind, _ id: UUID) { pressing = (k, id); NotificationCenter.default.post(name: pressNote, object: nil) }
+    @MainActor private static func answered(_ id: UUID) {
+        guard pressing?.id == id else { return }
+        pressing = nil; NotificationCenter.default.post(name: pressNote, object: nil)
     }
     // When the Chumby last confirmed a Stop (or said nothing was ringing) and a Snooze, from any door. The app reads
     // these against each reading of the Chumby: a copy of its status taken before the confirmation (the Mac's can be

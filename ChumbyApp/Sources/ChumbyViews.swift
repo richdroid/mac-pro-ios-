@@ -35,7 +35,7 @@ struct ChumbyApp: App {
                 .onChange(of: phase) { _, p in
                     // (12-25: Control Center pulled down, a system alert or the app switcher is not leaving: the readings go on
                     // through it. Each used to stop them, and coming back began everything again, the ring's sweep with it.)
-                    if p == .active { ChumbyBackupAlarm.shared.rearm(); if !model.running { model.start() }; RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); RingLink.reconcile(); RingPost.shared.kick(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() }; Task { await PinStore.shared.refresh() } } else if p == .background { model.stop() }
+                    if p == .active { ChumbyBackupAlarm.shared.rearm(); if !model.running { model.start() } else { model.ringHere() }; RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); RingLink.reconcile(); RingPost.shared.kick(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() }; Task { await PinStore.shared.refresh() } } else if p == .background { model.stop() }
                     #if os(iOS)
                     if p == .background { CalendarWake.shared.scheduleRefresh() }
                     if p != .active { model.widgetsOnLeaving() }
@@ -751,6 +751,8 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.confirmedNote).receive(on: DispatchQueue.main)) { n in
             model.ringConfirmedElsewhere(stop: n.userInfo?["stop"] as? Bool ?? true, until: (n.userInfo?["until"] as? Double).flatMap { $0 > 0 ? $0 : nil })
         }
+        .onReceive(NotificationCenter.default.publisher(for: RingDesk.pressNote).receive(on: DispatchQueue.main)) { _ in model.ringPressChanged() }
+        .onReceive(NotificationCenter.default.publisher(for: ChumbyBackupAlarm.upNote).receive(on: DispatchQueue.main)) { _ in model.phoneAlarmChanged() }
         // The Chumby says it holds a press for its panel (slow, or restarting): the page says so in place of "Stopping…".
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.waitingNote).receive(on: DispatchQueue.main)) { _ in model.ringWaiting() }
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.cannotNote).receive(on: DispatchQueue.main)) { n in model.ringCannotReach(stop: n.object as? String != RingDesk.Kind.snooze.rawValue) }
@@ -3092,8 +3094,7 @@ struct SoundsTab: View {
                         .frame(minHeight: 30)
                         .padding(.vertical, 4)
                         .animation(.snappy, value: editingStreams)
-                        // The question hangs off the row it came from, so it points at what's going.
-                        .confirmationDialog("Remove \(s.name.isEmpty ? "this stream" : s.name)?", isPresented: .init(get: { pendingRemoval?.key == s.key }, set: { if !$0 { pendingRemoval = nil } }), titleVisibility: .visible) {
+                        .asks("Remove \(s.name.isEmpty ? "this stream" : s.name)?", isPresented: .init(get: { pendingRemoval?.key == s.key }, set: { if !$0 { pendingRemoval = nil } })) {
                             Button("Remove", role: .destructive) {
                                 withAnimation(.snappy) {
                                     model.state.streams.removeAll { $0.key == s.key }
@@ -3324,17 +3325,17 @@ struct TinkerTab: View {
                         SettingRow(icon: "arrow.clockwise", tile: ChumbyPalette.hex(0x2c5bae), title: "Restart widgets", detail: "The screen’s back in about 2 minutes")
                     }
                     .buttonStyle(.plain)
-                    .confirmationDialog("Restart the widgets? The screen goes away for about two minutes.", isPresented: .init(get: { confirm == "restart" }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+                    .asks("Restart the widgets?", isPresented: .init(get: { confirm == "restart" }, set: { if !$0 { confirm = nil } })) {
                         Button("Restart", role: .destructive) { model.restart(false) }
-                    }
+                    } message: { Text("The screen goes away for about two minutes.") }
                     if let f = model.failed("restart") { FailNote(text: f, dismiss: model.dismissal("restart")) }
                     Button { confirm = "reboot" } label: {
                         SettingRow(icon: "power", tile: ChumbyPalette.hex(0xd9483b), title: "Reboot the Chumby", detail: "Back in a few minutes")
                     }
                     .buttonStyle(.plain)
-                    .confirmationDialog("Reboot the Chumby? It takes a few minutes to come back.", isPresented: .init(get: { confirm == "reboot" }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+                    .asks("Reboot the Chumby?", isPresented: .init(get: { confirm == "reboot" }, set: { if !$0 { confirm = nil } })) {
                         Button("Reboot", role: .destructive) { model.restart(true) }
-                    }
+                    } message: { Text("It takes a few minutes to come back.") }
                     if let f = model.failed("reboot") { FailNote(text: f, dismiss: model.dismissal("reboot")) }
                     // The connection, folded away while it works: one line saying so, in the Chumby's own card (alone it was a
                     // one-row capsule). Open by itself when it doesn't. No address on the line: that's plumbing while it

@@ -419,14 +419,14 @@ struct RingingCard: View {
                     ZStack {
                         Text(model.ringWorking ?? (snoozed ? s.until.map { "Snoozed until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Snoozed" : "Ringing"))
                             .id(model.ringWorking ?? (snoozed ? "s" : "r"))
-                            .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.14))))
+                            .transition(.ringWord)
                     }
                     .font(.custom("Trebuchet MS", size: 24).weight(.bold))
                     Text(name(s.ring)).font(.custom("Trebuchet MS", size: 16)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 // The way back to the full-screen ringing page once it was closed.
                 .frame(maxWidth: .infinity).contentShape(Rectangle())
-                .onTapGesture { model.ringScreen = true }
+                .onTapGesture { model.ringScreen = true; model.ringHere() }
                 .accessibilityAddTraits(.isButton).accessibilityHint("Opens the ringing alarm full screen")
                 // Snooze narrows to nothing while Stop widens into the room it leaves. Its glass is its own capsule, sized by
                 // the frame, so the glass narrows with it rather than vanishing; the word fades out before the frame reaches
@@ -471,6 +471,11 @@ struct RingingCard: View {
 }
 
 extension AnyTransition {
+    // A word changing in place on the ringing card, the ringing page and the backup beep's card ("Ringing" to "Stopping…"):
+    // the old one is all but gone before the new one can be read, and the line is never blank.
+    static var ringWord: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.05)), removal: .opacity.animation(.easeOut(duration: 0.08)))
+    }
     // Stopped: the card is gone by opacity alone within 0.12 s, before the controls under it start up (ChumbyModel.stopSpring).
     static var ringCard: AnyTransition {
         .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.2)))
@@ -1630,7 +1635,7 @@ struct AlarmsTab: View {
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
                                 RowNote(icon: "exclamationmark.circle.fill", text: "Not on the Chumby yet")
                                 Text("·").foregroundStyle(.secondary)
-                                Button("Retry") { Task { await wake.sync() } }.buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+                                Button("Retry") { Task { await wake.sync() } }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                             }
                         }
                         if status == .stillOn && !wake.running && !wake.queued { RowNote(icon: "exclamationmark.circle.fill", text: "Still on the Chumby; it’ll ring") }
@@ -2064,7 +2069,7 @@ struct AlarmEditor: View {
                 // Above everything, beside Save: why it couldn't save, or what saving will do that isn't obvious.
                 if saving || problem != nil || ringingNow || !switchesOff.isEmpty || (original.map { !$0.isOn } ?? false) && !calendarTemplate {
                     Section {
-                        if saving { HStack(spacing: 10) { ProgressView(); Text("Reaching the Chumby…").foregroundStyle(.secondary) } }
+                        if saving { HStack(spacing: 10) { ProgressView(); Text(model.savingWords).foregroundStyle(.secondary) } }
                         if let problem { FailNote(text: problem) }
                         if ringingNow && !saving && problem == nil {
                             // Not a dead end: the ringing page (Snooze, Stop) comes up over this one and leaves what
@@ -2072,7 +2077,7 @@ struct AlarmEditor: View {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 RowNote(icon: "alarm.waves.left.and.right.fill", text: ringingNote)
                                 Spacer(minLength: 4)
-                                Button("Stop it") { model.ringScreen = true }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                                Button("Stop it") { model.ringScreen = true; model.ringHere() }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                             }
                         }
                         let off = switchesOff
@@ -2185,7 +2190,7 @@ struct AlarmEditor: View {
                 else if let original, !calendarTemplate { Section {
                     // The question hangs off the button that asked it, so it points at what was tapped.
                     Button("Delete alarm", role: .destructive) { confirmDelete = true }.foregroundStyle(.red).disabled(saving)
-                        .confirmationDialog("Delete this alarm?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        .asks("Delete this alarm?", isPresented: $confirmDelete) {
                             Button("Delete alarm", role: .destructive) { run(.delete(original)) }
                         }
                 } }

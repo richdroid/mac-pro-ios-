@@ -789,7 +789,7 @@ struct DayOnChumby: View {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             RowNote(icon: "exclamationmark.circle.fill", text: "Not on the Chumby yet")
                             Text("·").foregroundStyle(.secondary)
-                            Button("Retry") { model.tick(); Task { await wake.sync() } }.buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+                            Button("Retry") { model.tick(); Task { await wake.sync() } }.buttonStyle(.borderless).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                         }
                         if let n = wake.note { Text(n).font(.subheadline).foregroundStyle(.secondary) }
                     }

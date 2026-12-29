@@ -104,7 +104,7 @@ struct BirdsongCard: View {
     private func title(_ working: String?, size: CGFloat) -> some View {
         ZStack {
             Text(working ?? "Backup beep").id(working ?? "birdsong")
-                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.14))))
+                .transition(.ringWord)
         }
         .font(.custom("Trebuchet MS", size: size).weight(.bold))
     }

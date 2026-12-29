@@ -81,7 +81,7 @@ extension ChumbyModel {
         // Fresh from the Chumby: that ring is still ahead and not about to ring, and what the one skip is on now.
         var old: JustOnceNow?
         do {
-            let s = try JSONDecoder().decode(ChumbyState.self, from: await api.fresh("state"))
+            let s = try JSONDecoder().decode(ChumbyState.self, from: await api.fresh("state", patience: ChumbyAPI.saving))
             let pending = s.skipped.map { $0.date > Date() } == true
             guard !pending || replacing else { return "Another alarm is already skipped. Nothing was changed." }
             guard let d = s.ring(of: original), abs(d.timeIntervalSince(due)) < 60 else { return "That alarm’s next ring has changed. Nothing was changed." }
@@ -91,11 +91,7 @@ extension ChumbyModel {
                 old = j
             }
         } catch { return AlarmWriter.explain(error) }
-        var one = settings
-        one.name = JustOnce.name(for: original)
-        one.own = ""
-        one.enabled = "1"; one.when = "once"; one.time = String(Int((at.timeIntervalSince1970 / 60).rounded())); one.backup = "0"
-        if one.backupDelay.isEmpty || one.backupDelay == "0" { one.backupDelay = "5" }
+        let one = oneOff(original, at: at, settings: settings)
         if old?.alarm.key == one.key { return "That’s already set just this once." }
         // In one request where the Chumby can (a=once): the one-off added and the usual ring skipped in a few seconds,
         // rather than three saves and a skip over 20 to 70. An older Chumby goes the long way below.
@@ -144,13 +140,39 @@ extension ChumbyModel {
         }
         return nil
     }
+    // A ring already moved just this once, to another time or sound: one send, one wait (JustOnce.standing). `.older` when it
+    // takes the long way round: a Chumby without a=once, or a one-off that doesn't stand behind its skip.
+    func moveOnce(_ original: Alarm, due: Date, at: Date, settings: Alarm) async -> OnceOutcome {
+        guard let api, !original.isCalendar else { return .older }
+        let late = at.timeIntervalSince(due)
+        guard late >= 0, late <= Double(JustOnce.longest * 60) else { return .older }
+        let slow = Task { try await Task.sleep(nanoseconds: UInt64(AlarmWriter.slowAfter * 1_000_000_000)); savingSlow = true }
+        defer { slow.cancel(); savingSlow = false }
+        let s: ChumbyState
+        do { s = try AlarmWriter.strict(await api.fresh("state", patience: ChumbyAPI.saving)) } catch { return .failed(AlarmWriter.explain(error) + " Nothing was changed.") }
+        guard let was = JustOnce.standing(s, original: original, due: due) else { return .older }
+        tick()
+        let one = oneOff(original, at: at, settings: settings)
+        if JustOnce.holds(s, one: one, skipping: original, due: due) { adoptFresh(s); return .done }
+        return await onceInOne(original, due: due, one: one, was: was)
+    }
+    // The one-off that rings in `original`'s place.
+    private func oneOff(_ original: Alarm, at: Date, settings: Alarm) -> Alarm {
+        var one = settings
+        one.name = JustOnce.name(for: original)
+        one.own = ""
+        one.enabled = "1"; one.when = "once"; one.time = String(Int((at.timeIntervalSince1970 / 60).rounded())); one.backup = "0"
+        if one.backupDelay.isEmpty || one.backupDelay == "0" { one.backupDelay = "5" }
+        return one
+    }
     enum OnceOutcome { case done, older, failed(String) }
     // The Chumby's own "just this once" (a=once, chumby 9d3c1a1): it writes the one-off into its list switched on, with
     // no other alarm touched, and asks its panel to skip the usual ring, in that order, so a failure part-way leaves
     // both ringing. Whatever it answers (or if the answer is lost on the way), the Chumby's state is then read until it
     // shows both the one-off switched on and the skip on that ring; only that counts as done. The one-off there
     // without its skip is taken away again, so it's as it was; the skip never stands without the one-off.
-    private func onceInOne(_ original: Alarm, due: Date, one: Alarm) async -> OnceOutcome {
+    // `was`: the one-off this one takes the place of (moveOnce). Then it is there, new time or old, and nothing is put back.
+    private func onceInOne(_ original: Alarm, due: Date, one: Alarm, was: JustOnceNow? = nil) async -> OnceOutcome {
         guard let api else { return .failed("No Chumby address set.") }
         let minute = Int((due.timeIntervalSince1970 / 60).rounded())
         let body = ChumbyAPI.form([("name", original.name), ("at", "\(minute)"), ("to", one.time), ("oname", one.name),
@@ -167,8 +189,9 @@ extension ChumbyModel {
         // Turned down by the Chumby in its own words: nothing was changed.
         catch ChumbyError.message(let m) where m != "No answer from the Chumby." { return .failed(AlarmWriter.explain(ChumbyError.message(m))) }
         catch { lost = true }      // no answer: it may still have been done, so the state decides
-        func there(_ s: ChumbyState) -> Bool { s.alarms.contains { $0.key == one.key && $0.isOn } }
-        func skipped(_ s: ChumbyState) -> Bool { s.skipped.map { $0.name == original.name && abs($0.date.timeIntervalSince(due)) < 60 } ?? false }
+        // (its sound is looked at only where the same minute is kept: there an old copy looks the same without it)
+        func there(_ s: ChumbyState) -> Bool { was?.alarm.key == one.key ? JustOnce.there(s, one) : s.alarms.contains { $0.key == one.key && $0.isOn } }
+        func skipped(_ s: ChumbyState) -> Bool { JustOnce.skipped(s, original, due) }
         var last: ChumbyState?
         // Up to 24 s: the Mac renews its copy of the list every 20 s when nothing told it to sooner (an answer lost on the
         // way told it nothing), and the panel may take that long to pin the skip while it's loading the list.
@@ -183,6 +206,13 @@ extension ChumbyModel {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
         }
         guard let s = last else { return .failed(ChumbyWords.notAnswering + ". Check the alarm before you sleep.") }
+        // Moved again, and not as asked: the one-off from before may stand as it was, and its skip with it. Then nothing is
+        // taken back.
+        if let was, !there(s), skipped(s), s.alarms.contains(where: { $0.key == was.alarm.key && $0.isOn }) {
+            adoptFresh(s)
+            let still = was.at.formatted(date: .omitted, time: .shortened)
+            return .failed(lost ? "The Chumby hasn’t confirmed it. It still says \(still): look again before you sleep." : "The Chumby didn’t take the change. It still rings at \(still).")
+        }
         // Not as asked. Whatever is put back, the skip goes first: a skip request still waiting on the panel would
         // otherwise land after the one-off had been removed, and nothing would ring. (An undo with nothing to undo
         // is harmless.) Then the one-off, if it's there, so it's as it was.
@@ -282,9 +312,9 @@ struct JustOnceMenu: View {
             HStack(spacing: 18) {
                 if let u = j.usual {
                     Button("Skip the \(u.formatted(date: .omitted, time: .shortened))") { if model.pinWarning != nil { confirmReskip = true } else { run { await model.reskipJustOnce() } } }
-                        .confirmationDialog(model.pinWarning ?? "", isPresented: $confirmReskip, titleVisibility: .visible) {
-                            Button("Replace the skip") { run { await model.reskipJustOnce() } }
-                        }
+                        .asks("Replace that skip?", isPresented: $confirmReskip) {
+                            Button("Replace") { run { await model.reskipJustOnce() } }
+                        } message: { Text(model.pinWarning ?? "") }
                 }
                 Button("Remove the \(j.at.formatted(date: .omitted, time: .shortened)) ring") { run { await model.save(.delete(j.alarm)) } }
             }
@@ -386,9 +416,9 @@ struct JustOnceSheet: View {
                             Button { if !original.isCalendar, !moving, model.pinWarning != nil { confirm = true } else { save(replacing: false) } } label: { Label("Set", systemImage: "checkmark") }.fontWeight(.semibold)
                                 // What it replaces is said once, in the note at the top of the sheet; this only asks
                                 // (Richard, 2026-11-10: the same sentence twice).
-                                .confirmationDialog("Replace that skip?", isPresented: $confirm, titleVisibility: .visible) {
-                                    Button("Replace and set") { save(replacing: true) }
-                                }
+                                .asks("Replace that skip?", isPresented: $confirm) {
+                                    Button("Replace") { save(replacing: true) }
+                                } message: { Text(model.pinWarning ?? "") }
                         }
                     }
                 }
@@ -405,7 +435,7 @@ struct JustOnceSheet: View {
         let warning = original.isCalendar || moving ? nil : model.pinWarning
         if saving || problem != nil || warning != nil {
             Section {
-                if saving { HStack(spacing: 10) { ProgressView(); Text("Reaching the Chumby…").foregroundStyle(.secondary) } }
+                if saving { HStack(spacing: 10) { ProgressView(); Text(model.savingWords).foregroundStyle(.secondary) } }
                 if let problem { FailNote(text: problem) }
                 if let w = warning, !saving { RowNote(icon: "exclamationmark.circle.fill", text: w) }
             }
@@ -480,11 +510,20 @@ struct JustOnceSheet: View {
         if minutes == (movedAlready ? Int((model.state.justOnce()?.at.timeIntervalSince(due) ?? 0) / 60) : later) && soundKey(a) == loadedSound { dismiss(); return }
         saving = true; problem = nil
         Task {
-            // A ring already moved goes back to its usual time first (the skip taken back, the one-off removed), so the
+            // Moved already, and to be moved again: one send, where the Chumby can (12-29).
+            let usualAgain = minutes == 0 && soundKey(a) == soundKey(model.deviceState.alarms.first { $0.key == original.key } ?? original)
+            if moving, !usualAgain {
+                switch await model.moveOnce(original, due: due, at: at, settings: a) {
+                case .done: saving = false; dismiss(); return
+                case .failed(let why): saving = false; problem = why; return
+                case .older: break
+                }
+            }
+            // Else a ring already moved goes back to its usual time first (the skip taken back, the one-off removed), so the
             // new time is set from the same footing as the first; a failure in between leaves the usual alarm ringing.
             if moving, let why = await model.undoJustOnce() { saving = false; problem = why; return }
             // Back at its usual time with its usual sound is all he asked for.
-            if moving && minutes == 0 && soundKey(a) == soundKey(model.deviceState.alarms.first { $0.key == original.key } ?? original) { saving = false; dismiss(); return }
+            if moving && usualAgain { saving = false; dismiss(); return }
             let why = await model.justOnce(original, due: due, at: at, settings: a, replacing: replacing)
             saving = false
             if let why { problem = moving ? (original.setOnce ? "It’s back at the time it’s set for. \(why)" : "It’s back at its usual time. \(why)") : why } else { dismiss() }

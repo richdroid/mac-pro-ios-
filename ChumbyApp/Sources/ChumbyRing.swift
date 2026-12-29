@@ -488,7 +488,7 @@ struct RingScreen: View {
                     statusLine.id(status)
                         .font(.custom("Trebuchet MS", size: 20).weight(.bold))
                         .foregroundStyle(quiet || stopping || shown == nil ? ChumbyPalette.sub(dark) : ChumbyPalette.warn(dark))
-                        .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.14))))
+                        .transition(.ringWord)
                 }
             }
             .animation(.easeOut(duration: 0.2), value: status)
@@ -575,7 +575,7 @@ struct RingScreen: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             // "Stop" in every state, as every other place says it: stopping a snoozed alarm ends it for good.
-            if !away { SlideToStop(busy: stopping) { stop() }.transition(.opacity) }
+            if !away { SlideToStop(busy: stopping || model.ringStopping) { stop() }.transition(.opacity) }
         }
         // Over, the keys fade where they are and keep their room: folded, the card slid down over them as they went (film, 12-25).
         .opacity(over ? 0 : 1).allowsHitTesting(!over).accessibilityHidden(over)
