@@ -2406,7 +2406,8 @@ struct RemoteTab: View {
                 // on the picture's foot in the other pane (side).
                 Group {
                     padRow(grid).frame(maxHeight: .infinity)
-                    keys(grid, transport: false)
+                    // Out of reach they dim with the pad, as in one column: open flat they stood lit under a dark picture.
+                    keys(grid, transport: false).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flatPad = $0; logFlat("pad") }
                 #if os(iOS)
