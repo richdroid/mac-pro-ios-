@@ -569,10 +569,11 @@ struct TitlePage: View {
     @State private var underShows = true
     // The list closes at once, the page at its top, and what it had pushed down fades in where it stands: slid back up
     // through a season's rows, the row's words left their row and "Streams" crossed its own list for a quarter of a second.
-    private func closeEpisodes() {
+    // `with`: what is chosen, in the same change, so nothing of it animates the move either.
+    private func closeEpisodes(with choice: () -> Void = {}) {
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { choosingEpisode = false; underShows = false }
-        NextFrame.then { withAnimation(Arrives.fade) { underShows = true } }
+        withTransaction(t) { choosingEpisode = false; underShows = false; choice() }
+        Task { @MainActor in try? await Task.sleep(nanoseconds: 35_000_000); underShows = true }
     }
     @State private var wore = CardFace()
     // What the card wears: the stream it carries, and where it starts.
@@ -1024,7 +1025,8 @@ struct TitlePage: View {
                     Group { Blurb(text: a).id(a).transition(Arrives.transition) }.animation(Arrives.fade, value: a)
                 }
             }
-            .opacity(underShows ? 1 : 0)
+            // The fade alone is animated, never the places of what fades.
+            .animation(underShows ? Arrives.fade : nil) { $0.opacity(underShows ? 1 : 0) }
             // Room under a season's last episodes for them to come up to the top like any other.
             if choosingEpisode { Color.clear.frame(height: 160) }
         }
@@ -1192,7 +1194,7 @@ struct TitlePage: View {
         let playing = model.isOn(imdb: r.imdb, title: st.item.title, episode: e.id)
         // The tap iOS reports with the release of a held still is that release (the lift's own onTap chose it already).
         // The one the card already has, tapped: the list closes on it too.
-        let pick = { Haptic.fire(.tick); if on { closeEpisodes() } else { st.choose(e) } }
+        let pick = { Haptic.fire(.tick); closeEpisodes { if !on { st.choose(e) } } }
         let at = whereHeIs
         let seen = at.map { e.season > 0 && ((e.season, e.episode) < ($0.episode.season, $0.episode.episode) || (e == $0.episode && !playing && $0.progress > 0.9)) } ?? false
         return Button { guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; pick() } label: {

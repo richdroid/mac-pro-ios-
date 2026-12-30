@@ -26,11 +26,13 @@ class Film:
     def say(s, *a): line = f'{time.time() - s.t0:7.2f} ' + ' '.join(map(str, a)); print(s.name, line, flush=True); s.log.write(line + '\n'); s.log.flush()
     def launch(s, tab, *more, fresh=True):
         s.say('launch' if fresh else 'back to the app')
-        a = ['xcrun', 'simctl', 'launch'] + (['--terminate-running-process'] if fresh else []) + [U, APP] + (['-address', BASE, '-tab', str(tab), '-handLog', 'YES', *more] if fresh else [])
+        a = ['xcrun', 'simctl', 'launch'] + (['--terminate-running-process'] if fresh else []) + [U, APP] + ['-address', BASE, '-tab', str(tab), '-handLog', 'YES', *more]
         s.box = sh('xcrun', 'simctl', 'get_app_container', U, APP, 'data').stdout.strip() + '/Library/Caches/'
         if fresh and os.path.exists(s.box + 'hand-log.txt'): os.remove(s.box + 'hand-log.txt')
         r = sh(*a)
         if r.returncode: s.say('launch said', r.stderr.strip()[-200:])
+        was, s.pid = getattr(s, 'pid', ''), r.stdout.strip().split(' ')[-1]; s.kept = fresh or was == s.pid
+        if not s.kept: s.say(f'NOT the same app: {was} was gone, {s.pid} opened afresh')
     def ask(s, order='', wait=8):
         s.n += 1; k = f'{int(time.time() * 1000)}'; f = f'{s.box}eyes-{k}.txt'
         with open(s.box + 'eyes-ask.tmp', 'w') as h: h.write(f'{k} {order}\n')
@@ -132,18 +134,17 @@ def row(f, rx):  # a row's still: its left end, wherever its middle is
 def pick():  # an episode chosen, the page after it; the list closed by its own row; an episode thrown from its row
     get('/reset'); f = Film('8-pick'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap(NEXT, rest=2.5)
     f.tap('^Other episodes', rest=2); f.screen('the list'); f.tap('^10. Low Water, Part Two', rest=2.5, foot=.92); f.screen('S2 E10 chosen')
-    f.tap('^Other episodes', rest=2); f.screen('the list again')
-    for i in range(9):
-        if f.find('^Choose an episode', top=.12, foot=.85): break
-        x, y = (.72, .4) if POSE == 'open' else (.5, .7); f.say('scrolls up'); f.drag(x, y, x, .97, .12); time.sleep(1.2)
-    f.tap('^Choose an episode', rest=2.5, top=.12); f.screen('closed by its own row')
+    f.tap('^Other episodes', rest=2); f.screen('the list again'); f.tap('^10. Low Water, Part Two', rest=2.5, foot=.92); f.screen('closed by the chosen one')
     f.tap('^Other episodes', rest=2); f.screen('the list a third time'); at = row(f, '^11. A Lamp')
     if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('thrown from its row'); f.wait('^Pause$', 14); time.sleep(2.5); f.screen('playing')
-    f.end()
+    for i in range(10):
+        if f.find('^Choose an episode', top=.12, foot=.9): break
+        x, y = (.72, .4) if POSE == 'open' else (.5, .72); f.say('scrolls up'); f.drag(x, y, x, .97, .1); time.sleep(1.2)
+    f.tap('^Choose an episode', rest=2.5, top=.12, most=2); f.screen('closed by its own row'); f.end()
 def held():  # a card in his hand while the answer to coming back lands, then flicked; then one episode soon after another
     get('/reset'); f = Film('9-held'); f.launch(3); f.wait('S2 E9', 25); time.sleep(3)
     leave(f, 2); get('/set?watched=S2E11'); get('/set?late=1'); time.sleep(62)
-    f.launch(3, fresh=False); e = f.wait('S2 E9', 12)
+    f.launch(3, fresh=False); e = f.wait('S2 E9', 15)
     if e:
         n = open(f.box + 'hand-log.txt').read().count('haptic pickup') if os.path.exists(f.box + 'hand-log.txt') else 0
         p = threading.Thread(target=lambda: f.flick(e[2], e[3], hold=9)); p.start(); end = time.time() + 40

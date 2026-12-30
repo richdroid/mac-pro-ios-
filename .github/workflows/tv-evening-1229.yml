@@ -66,6 +66,8 @@ jobs:
             sleep 5; echo "== $P"
             case " ${POSES:-openup closed open} " in *" $P "*) python3 ci/tv-evening/evening.py "$DEVICE" "$D" $P $d dist $PARTS ;; esac
           done
+          cp ~/Library/Logs/DiagnosticReports/TV-*.ips dist/ 2>/dev/null; for f in dist/TV-*.ips; do [ -f "$f" ] && mv "$f" "$f.txt"; done
+          xcrun simctl spawn "$DEVICE" log show --last 25m --style compact --predicate 'eventMessage CONTAINS "local.macpro.TV" AND (eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "exited" OR eventMessage CONTAINS[c] "jetsam")' 2>/dev/null | tail -60 > dist/ends.txt
           T 60 xcrun simctl shutdown "$DEVICE" || true
           ls -l dist
       - name: Publish
