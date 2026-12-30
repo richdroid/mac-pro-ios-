@@ -181,6 +181,7 @@ enum RingLink {
     // Up and still: its slide up over, and not yet on its way out. Only then does the page see the fold (RingFoldRule).
     private static var settled = false
     static var atRest: Bool { shown != nil && settled }
+    static var up: Bool { shown != nil }
     private static func uncover(_ model: ChumbyModel?) { if shown == nil, model?.ringCover == true { model?.ringCover = false } }
     static func sync(_ model: ChumbyModel) {
         if !model.ringScreen {
@@ -216,9 +217,47 @@ enum RingLink {
     }
     #else
     static var atRest: Bool { false }
+    static var up: Bool { false }
     static func sync(_ model: ChumbyModel) {}
     #endif
 }
+
+#if canImport(UIKit)
+// The app opened, for "is he here" (RingOne.Door), by iOS's own word of it: SwiftUI's can skip the background when the app is
+// put to sleep at once, and a view "appears" again whenever the ringing page over it closes (12-30, on film: the page that
+// had given way to the iPhone's alarm came back three seconds later and put the alarm off, with nobody there).
+@MainActor enum RingDoor {
+    private static var door = RingOne.Door(), watching = false
+    static func watch(_ opened: @escaping @MainActor () -> Void) {
+        guard !watching else { return }
+        watching = true
+        let c = NotificationCenter.default
+        _ = c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { door.left() } }
+        _ = c.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { if door.active() { opened() } } }
+        if UIApplication.shared.applicationState == .active, door.active() { opened() }
+    }
+}
+// Any touch in the app, for "is he here" (RingOne): it only looks, and never takes a touch from anything.
+final class HandWatch: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private let touched: () -> Void
+    private static weak var on: UIWindow?
+    static func install(_ touched: @escaping () -> Void) {
+        guard on == nil, let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        on = w
+        w.addGestureRecognizer(HandWatch(touched))
+    }
+    private init(_ touched: @escaping () -> Void) {
+        self.touched = touched
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false
+        delegate = self
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { touched(); state = .failed }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+}
+#endif
 
 // Where the Duo's fold crosses this page, in the page's own space: nil folded, or on a phone with no fold. Read at
 // rest; while the page slides up or away it can't see the fold, and goes by what a page of its size last read at rest,
@@ -651,7 +690,7 @@ struct SlideToStop: View {
                     }
                     .frame(width: Self.key, height: Self.key)
                     .padding(.leading, Self.inset)
-                    .offset(x: k * run)
+                    .modifier(KeyRun(k: k, run: run))
             }
             .animation(.spring(response: 0.22, dampingFraction: 0.8), value: busy)
             .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -680,6 +719,15 @@ struct SlideToStop: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { if !busy { done() } }
     }
+}
+
+// The key's place on its bar, never past either end. Let go at speed, the spring takes the finger's own speed on with it: the
+// key shot off the end of the bar, over the page, and came back a quarter of a second later (film a-in-front 117.5, 12-29).
+struct KeyRun: GeometryEffect {
+    var k: CGFloat
+    let run: CGFloat
+    var animatableData: CGFloat { get { k } set { k = newValue } }
+    func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: min(max(k, 0), 1) * run, y: 0)) }
 }
 
 // The ringing page's octopus: his rattle's phase carried frame to frame, its reach eased in and out.
