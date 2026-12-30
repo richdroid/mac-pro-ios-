@@ -8,6 +8,7 @@
 //   /evening/set?watched=S2E11   he watched on at the TV while the phone lay elsewhere: Continue watching says so.
 //   /evening/set?screen=asleep   the box asleep.
 //   /evening/set?refuse=1     the next key is refused.
+//   /evening/set?late=1       Continue watching isn't answered until late=0.
 const fs = require('fs');
 const LOG = '/tmp/tv-evening.log';
 const SHOW = 'tt1234567', SONGS = ['First Light', 'Second Wind', 'Third Rail', 'Fourth Wall', 'Fifth Season', 'Sixth Sense of Direction', 'Seventh Wave', 'Eighth Note'];
@@ -41,7 +42,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
     if (v && v.ended && Date.now() - v.ended > 5000) { if (v.ep) put(v.title, v.imdb, [v.ep[0], v.ep[1] + 1], 0); else { keep(v); E.video = null; E.app = 'com.google.android.tvlauncher'; } }
     if (E.music && E.music.playing && here(E.music) >= E.music.len) song(E.music.n + 1);
   }, 200).unref();
-  return (q, s) => {
+  const scene = (q, s) => {
     if (!q.url.startsWith('/evening/')) return false;
     q.url = q.url.slice(8);
     const u = new URL(q.url, 'http://x'), path = u.pathname, now = Date.now(), P = u.searchParams;
@@ -54,6 +55,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       if (P.has('left') && E.video) { E.video.pos = E.video.len - P.get('left') * 1000; E.video.at = now; }
       if (P.has('screen')) { E.screen = P.get('screen'); if (E.screen === 'asleep') { keep(E.video); E.video = null; E.app = 'com.google.android.tvlauncher'; if (E.music) { settle(E.music); E.music.playing = false; } } }
       if (P.has('refuse')) E.refuse = +P.get('refuse');
+      if (P.has('late')) { E.late = P.get('late') !== '0'; if (!E.late) (E.held || []).splice(0).forEach(f => f()); }
       const w = /^S(\d+)E(\d+)$/.exec(P.get('watched') || '');
       if (w) { E.cont = E.cont.filter(c => c.imdb !== SHOW); E.cont.unshift({ title: 'Harbour Lights', imdb: SHOW, video: [+w[1], +w[2]], progress: 0.12 }); }
       s.end('{}'); return true;
@@ -70,6 +72,8 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       return json(v);
     }
     if (path === '/api/tv/stremio' && !P.get('q')) {
+      if (E.late) { log('home asked, held'); (E.held = E.held || []).push(() => { log('home answered late'); q.url = '/evening' + q.url; scene(q, s); }); return true; }
+      log('home asked');
       const items = E.cont.map(c => ({ title: c.title, subtitle: c.video ? `S${c.video[0]} E${c.video[1]}` : `${Math.round((1 - c.progress) * 100)} min left`, art: posterFor(c.title), id: c.video ? `stremio:///detail/series/${c.imdb}/${encodeURIComponent(c.imdb + ':' + c.video.join(':'))}` : c.imdb, kind: c.video ? 'series' : 'movie', progress: c.progress, about: 'A made-up story of a harbour at night.' }));
       return json({ rows: [{ title: 'Continue watching', items }, { title: 'Popular movies', items: ['The Night Ferry', 'Paper Town', 'Seven Bridges', 'Low Tide', 'Up North', 'The Glass Orchard', 'Late Train', 'Signal'].map((title, n) => ({ title, subtitle: '2011 · ★ 7.4', art: posterFor(title), id: 'tt765432' + (n + 1), kind: 'movie', about: 'A made-up film.' })) }] }, 500);
     }
@@ -126,4 +130,5 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
     });
     return false;
   };
+  return scene;
 };

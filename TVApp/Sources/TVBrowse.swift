@@ -174,6 +174,8 @@ final class BrowseStore: ObservableObject {
             if let name, a.rows.count == 1 { return a.rows[0].items.isEmpty ? [] : [MediaRow(title: name, items: a.rows[0].items)] }
             return folds ? Self.fold(Self.once(a.rows)) : a.rows.filter { !$0.items.isEmpty }
         }.value
+        // Never under a card in his hand; one asked for since has the newer answer.
+        if await Hand.shared.free(), mine != generation { return }
         guard q == query.trimmingCharacters(in: .whitespaces) + (genre.isEmpty ? "" : "\u{1}" + genre) else { return }
         guard let decoded else {
             // Results for some other search aren't an answer to this one.
@@ -194,9 +196,14 @@ final class BrowseStore: ObservableObject {
     // each other's bookkeeping through the search guards (r27, open: the row stayed four grey boxes). Applied whenever no
     // search or genre is up. The mock is told by the row itself once it's on screen (DiscoverColumn), not from here.
     private var homeTask: Task<[MediaRow]?, Never>?
+    // Which ask the rows are from, so a slow older answer never replaces a newer one's.
+    private var homeAsks = 0, homeFrom = 0
     func loadHome(force: Bool = false) async {
         if !force && !rows.isEmpty && loadedFor == "" && Date().timeIntervalSince(loadedAt) < 60 { return }
-        let task = homeTask ?? Task {
+        // Forced, it asks again whatever is on its way: that was asked before what has changed.
+        if force || homeTask == nil { homeAsks += 1 }
+        let ask = homeAsks
+        let task = (force ? nil : homeTask) ?? Task {
             let data = await TVBridge.data(TVBridge.url(source.endpoint("")), timeout: 20)
             let rows = await Task.detached(priority: .userInitiated) { () -> [MediaRow]? in
                 guard let data, let a = try? JSONDecoder().decode(BrowseAnswer.self, from: data) else { return nil }
@@ -207,13 +214,16 @@ final class BrowseStore: ObservableObject {
         }
         homeTask = task
         let decoded = await task.value
+        await Hand.shared.free()
         if homeTask == task { homeTask = nil }
+        guard ask >= homeFrom else { return }
         guard query.trimmingCharacters(in: .whitespaces).isEmpty && genre.isEmpty else { return }
         guard let decoded else {
             if failed != rows.isEmpty { failed = rows.isEmpty }
             if fromDisk, stillMissing(), keptSince != keptDate { keptSince = keptDate }
             return
         }
+        homeFrom = ask
         if failed { failed = false }
         if decoded != rows { rows = decoded }
         loadedFor = ""; loadedAt = Date(); fromDisk = false; missSince = nil
@@ -271,21 +281,25 @@ final class BrowseStore: ObservableObject {
 // stood on yesterday's, and a card thrown from it went by yesterday's place.
 @MainActor enum WatchFresh {
     private static var task: Task<Void, Never>?
-    // `after`: a change of what's on is asked about once its turn is over, so new rows never redraw a page in the middle of it.
+    // What's on has changed since the last ask went out.
+    private static var changed = false
+    // What's on has changed: asked once its turn is over, so new rows never redraw a page in the middle of it, and however
+    // lately it was asked before (an episode begun just after another ended was skipped by the minute's rule).
+    static func onChanged() { changed = true; ask(after: 3) }
     static func ask(after: Double = 0) {
         guard task == nil else { return }
         task = Task {
-            defer { task = nil }
+            defer { task = nil; if changed { ask(after: 3) } }
             if after > 0 { try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000)) }
             let home = BrowseStore.shared(.stremio), shelves = BrowseStore.discover(UserDefaults.standard.string(forKey: "watchKind") ?? "movie")
-            let began = Date()
+            var began = Date(), must = false
             // The phone's first ask after hours away often dies on a dead line: a few more goes, then the next occasion's.
             for _ in 0..<4 {
-                // Never under a card in his hand.
-                while Hand.shared.lifted != nil { try? await Task.sleep(nanoseconds: 300_000_000) }
-                await home.loadHome()
+                await Hand.shared.free()
+                if changed { changed = false; must = true; began = Date() }
+                await home.loadHome(force: must)
                 await shelves.load()
-                if [home, shelves].allSatisfy({ began.timeIntervalSince($0.freshAt) < 60 }) { return }
+                if began.timeIntervalSince(home.freshAt) < (must ? 0 : 60), began.timeIntervalSince(shelves.freshAt) < 60 { return }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }

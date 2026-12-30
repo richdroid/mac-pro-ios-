@@ -2,7 +2,7 @@
 """An evening with the TV app, played by a real finger: evening.py UDID DEVICEHUBCTL POSTURE DISPLAY OUT [part...]
 Each part is one film with a log beside it (seconds into the film, what was done, what the screen said). Elements are found by
 their words (Eyes.swift); a check that fails is written as NOT and never stops the evening."""
-import os, re, signal, subprocess, sys, time, urllib.request
+import os, re, signal, subprocess, sys, threading, time, urllib.request
 U, HUB, POSE, DISP, OUT = sys.argv[1:6]
 PARTS = sys.argv[6:]
 APP, BASE = 'local.macpro.TV', 'http://127.0.0.1:9002/evening'
@@ -124,7 +124,42 @@ def lock():  # locked mid-film and back; the TV put to sleep and woken; the netw
     get('/set?refuse=1'); f.say('the next key is refused'); f.tap('^(Pause|Play)$', rest=1); f.screen('refused'); time.sleep(3); f.screen('and after')
     get('/set?screen=asleep'); f.say('the TV asleep'); time.sleep(4); f.screen('asleep'); f.tap('Turn.*on|^Power|Wake', rest=.3); f.screen('waking'); time.sleep(4.5); f.screen('awake')
     f.end()
-ALL = dict(away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock)
+NEXT = 'Harbour Lights'  # the show Continue watching has first
+def row(f, rx):  # a row's still: its left end, wherever its middle is
+    e = f.wait(rx, 5, top=.25, foot=.9 if POSE != 'open' else .97)
+    return e and (f'{float(e[2]) - float(e[4]) / 2 + 74 / dict(openup=669, closed=466, open=951)[POSE]:.4f}', e[3])
+def pick():  # an episode chosen, the page after it; the list closed by its own row; an episode thrown from its row
+    get('/reset'); f = Film('8-pick'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap(NEXT, rest=2.5)
+    f.tap('^Other episodes', rest=2); f.screen('the list'); f.tap('^10. Low Water, Part Two', rest=2.5, foot=.92); f.screen('S2 E10 chosen')
+    f.tap('^Other episodes', rest=2); f.screen('the list again')
+    for i in range(4):
+        if f.find('^Choose an episode', top=.12, foot=.85): break
+        x = .75 if POSE == 'open' else .5; f.say('scrolls up'); f.drag(x, .55, x, .8, .3); time.sleep(1.2)
+    f.tap('^Choose an episode', rest=2.5, top=.12); f.screen('closed by its own row')
+    f.tap('^Other episodes', rest=2); f.screen('the list a third time'); at = row(f, '^11. A Lamp')
+    if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('thrown from its row'); f.wait('^Pause$', 14); time.sleep(2.5); f.screen('playing')
+    f.end()
+def held():  # a card in his hand while the answer to coming back lands, then flicked; then one episode soon after another
+    get('/reset'); f = Film('9-held'); f.launch(3); f.wait('S2 E9', 25); time.sleep(3)
+    leave(f, 2); get('/set?watched=S2E11'); get('/set?late=1'); time.sleep(62)
+    f.launch(3, fresh=False); e = f.wait('S2 E9', 12)
+    if e:
+        n = open(f.box + 'hand-log.txt').read().count('haptic pickup') if os.path.exists(f.box + 'hand-log.txt') else 0
+        p = threading.Thread(target=lambda: f.flick(e[2], e[3], hold=9)); p.start(); end = time.time() + 40
+        while time.time() < end and p.is_alive():
+            if os.path.exists(f.box + 'hand-log.txt') and open(f.box + 'hand-log.txt').read().count('haptic pickup') > n: f.say('in his hand'); break
+            time.sleep(.1)
+        time.sleep(1.5); get('/set?late=0'); f.say('the answer lands'); p.join()
+        f.wait('Starting|Loading|Sending|Opening', 3); f.screen('thrown'); f.wait('^Pause$', 14); time.sleep(6); f.screen('Watch, after')
+        for ep in ('S2 E10', 'S2 E11'): get('/set?left=1'); f.say('one ends, the next begins'); f.wait('TV.*' + ep, 14); time.sleep(7); f.screen('Watch, ' + ep)
+    f.end()
+def out():  # Music with the TV out of reach
+    get('/reset'); f = Film('10-out'); f.launch(2); f.wait('Sample Album', 25); time.sleep(2); e = f.find('Sample Album')
+    if e: f.flick(e[0][2], e[0][3]); f.wait('First Light', 8); time.sleep(3)
+    f.tab('Music', 2.5); f.screen('the album on'); get('/set?outage=45'); f.say('the TV goes out of reach')
+    for i in range(12): time.sleep(4); f.screen(f'out, look {i + 1}')
+    time.sleep(6); f.screen('back in reach'); f.end()
+ALL = dict(away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out)
 for p in PARTS or ALL:
     try: ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)

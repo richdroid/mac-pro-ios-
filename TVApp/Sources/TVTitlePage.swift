@@ -405,7 +405,7 @@ struct TitlePage: View {
     func words<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         let page = content()
         return ScrollViewReader { sp in
-            ScrollView { page }
+            ScrollView { page.id(Self.pageTop) }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
                 .modifier(SoftTop())
@@ -433,12 +433,24 @@ struct TitlePage: View {
                     }
                 }
                 // The list opens on the episode he's on: a long season opened on its first, and he scrolled to where he is.
+                // Closed, by a pick or by its own row, the page goes back to its top in the same move: left where the list
+                // had been, it rested part-way down, the show's name cut in half through the whole start.
                 .onChange(of: choosingEpisode) { _, open in
-                    guard open, let id = st.episode?.id, let i = st.seasonEpisodes.firstIndex(where: { $0.id == id }), i > 1 else { return }
+                    guard open else { withAnimation(.snappy(duration: 0.28)) { sp.scrollTo(Self.pageTop, anchor: .top) }; return }
+                    let rows = st.seasonEpisodes
+                    guard let i = rows.firstIndex(where: { $0.id == st.episode?.id }) else { return }
                     Task { @MainActor in
                         // A frame on, so the rows it goes to are laid out.
                         try? await Task.sleep(nanoseconds: 50_000_000)
-                        if choosingEpisode { withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(id, anchor: .center) } }
+                        guard choosingEpisode, let page = seen.rect, let head = chooserRow.rect else { return }
+                        // In sight already with the one after it, under the seasons: nothing moves.
+                        let first = head.maxY + 8 + Self.seasonsHeight
+                        if first + Self.episodeHeight * CGFloat(min(i + 2, rows.count)) <= page.maxY { return }
+                        // On whole rows, as the streams land: the row before the top one wholly out, the top one's words clear
+                        // of the soft edge. His own leads and the next stands under it; with room for three, the one before too.
+                        let gap: CGFloat = 14, room = max(listRoom.rect?.height ?? 0, page.height)
+                        let top = rows[max(0, page.height >= gap + Self.episodeHeight * 3 ? i - 1 : i)]
+                        withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(top.id, anchor: UnitPoint(x: 0.5, y: min(0.5, gap / max(1, room - Self.episodeHeight)))) }
                     }
                 }
                 // The build's film of an episode's row thrown from this page ("-openEpisodes YES", under a pose): the episodes
@@ -467,6 +479,10 @@ struct TitlePage: View {
     // The list's own frame, whole (what scrollTo measures in).
     @State private var listRoom = FrameBox()
     @State private var seen = FrameBox()
+    // The row that opens and closes the episodes, and the sizes of what comes under it.
+    @State private var chooserRow = FrameBox()
+    static let seasonsHeight: CGFloat = 48, episodeHeight: CGFloat = 96
+    private static var pageTop: String { "page top" }
     // What the card's pill says for a start that failed, read off the start itself: kept by the page a step later, the pill
     // showed the last failure's word first ("Didn’t start" for 0.15 s before "Can’t reach the TV": gate A on r33).
     static func failWord(_ s: TVModel.Starting?) -> String {
@@ -997,6 +1013,8 @@ struct TitlePage: View {
                 SectionTitle("About").padding(.top, 24).id("about")
                 Group { Blurb(text: a).id(a).transition(Arrives.transition) }.animation(Arrives.fade, value: a)
             }
+            // Room under a season's last episodes for them to come up to the top like any other.
+            if choosingEpisode { Color.clear.frame(height: 160) }
         }
     }
     // MARK: streams
@@ -1109,6 +1127,7 @@ struct TitlePage: View {
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(.plain)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { chooserRow.rect = $0 }
             .accessibilityHint(choosingEpisode ? "Closes the episode list" : "Shows the seasons and episodes")
             if choosingEpisode {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1189,7 +1208,7 @@ struct TitlePage: View {
                 }
             }
             .padding(10)
-            .frame(height: 96, alignment: .top)
+            .frame(height: Self.episodeHeight, alignment: .top)
             .background(on ? AnyShapeStyle(TVLook.accent.opacity(0.16)) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay { if on { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TVLook.accent.opacity(0.7), lineWidth: 1.5) } }
             .contentShape(Rectangle())

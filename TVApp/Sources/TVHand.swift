@@ -248,6 +248,20 @@ import CoreHaptics
     // The card a still finger is on, swelling toward the lift (from 0.08 s, in the hand at 0.2 s): the swell is the
     // lesson that resting a finger picks it up (rework spec 1202, 5.2.1).
     var swelling: String?
+    // Waits until nothing is held, in the air or on its way home: new rows set under a card take it out of his fingers, and
+    // nothing is sent or said. Says whether it had to. Never longer than 20 s, should a lift ever be left without its end.
+    @discardableResult func free() async -> Bool {
+        guard lifted != nil || swelling != nil else { return false }
+        let until = Date().addingTimeInterval(20)
+        while Date() < until {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard lifted == nil, swelling == nil else { continue }
+            // And its place filled again: the card fades back into it (0.3 s).
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if lifted == nil, swelling == nil { break }
+        }
+        return true
+    }
     static let swellScale: CGFloat = 1.03
     struct Lifted: Equatable {
         let id: String
