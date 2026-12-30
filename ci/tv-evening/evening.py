@@ -137,7 +137,7 @@ def pick():  # an episode chosen, the page after it; the list closed by its own 
     f.tap('^Other episodes', rest=2); f.screen('the list again'); f.tap('^10. Low Water, Part Two', rest=2.5, foot=.92); f.screen('closed by the chosen one')
     f.tap('^Other episodes', rest=2); f.screen('the list a third time'); at = row(f, '^11. A Lamp')
     if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('thrown from its row'); f.wait('^Pause$', 14); time.sleep(2.5); f.screen('playing')
-    for i in range(10):
+    for i in range(3 if POSE == 'closed' else 10):
         if f.find('^Choose an episode', top=.12, foot=.9): break
         x, y = (.72, .4) if POSE == 'open' else (.5, .72); f.say('scrolls up'); f.drag(x, y, x, .97, .1); time.sleep(1.2)
     f.tap('^Choose an episode', rest=2.5, top=.12, most=2); f.screen('closed by its own row'); f.end()

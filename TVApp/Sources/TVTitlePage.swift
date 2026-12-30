@@ -567,13 +567,17 @@ struct TitlePage: View {
     @State private var choosingEpisode = false
     // What's under the episodes' row, faded in once the list over it is gone.
     @State private var underShows = true
+    // The closed list, unseen, for the two frames in which the page goes to its top: taken away from under a page scrolled down
+    // through it, the page was past its own end, came up empty and settled back with a bounce (folded, 0.25 s).
+    @State private var listLeaving = false
     // The list closes at once, the page at its top, and what it had pushed down fades in where it stands: slid back up
     // through a season's rows, the row's words left their row and "Streams" crossed its own list for a quarter of a second.
-    // `with`: what is chosen, in the same change, so nothing of it animates the move either.
+    // `with`: what is chosen, in the same change, so nothing of it animates the move either. "Resumes at" goes in it too, for an
+    // episode without one: closed on its own a moment later, it drew the row and the streams up once more.
     private func closeEpisodes(with choice: () -> Void = {}) {
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { choosingEpisode = false; underShows = false; choice() }
-        Task { @MainActor in try? await Task.sleep(nanoseconds: 35_000_000); underShows = true }
+        withTransaction(t) { choosingEpisode = false; listLeaving = true; underShows = false; choice(); if !resumeWanted { resumeHeld = false } }
+        Task { @MainActor in try? await Task.sleep(nanoseconds: 35_000_000); listLeaving = false; underShows = true }
     }
     @State private var wore = CardFace()
     // What the card wears: the stream it carries, and where it starts.
@@ -1028,7 +1032,7 @@ struct TitlePage: View {
             // The fade alone is animated, never the places of what fades.
             .animation(underShows ? Arrives.fade : nil) { $0.opacity(underShows ? 1 : 0) }
             // Room under a season's last episodes for them to come up to the top like any other.
-            if choosingEpisode { Color.clear.frame(height: 160) }
+            if choosingEpisode || listLeaving { Color.clear.frame(height: 160) }
         }
     }
     // MARK: streams
@@ -1130,8 +1134,9 @@ struct TitlePage: View {
                     // The episode itself is named under the title already: this row is the way to another one (pre-gate on r1:
                     // "EPISODE · S2 E3" repeated the line above it).
                     Text(choosingEpisode ? "Choose an episode" : "Other episodes").font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                        // The words change at once: faded, the two were printed over each other as the list opened.
-                        .transaction { $0.animation = nil }
+                        // The words change at once: faded, the two were printed over each other as the list opened. Only the
+                        // words: with no animation at all they went to where their row was going ahead of it.
+                        .contentTransition(.identity)
                     Spacer(minLength: 8)
                     // A chevron, not a word: "Other epis…" was cut sideways beside "Change" (gate B on r2).
                     Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(TVLook.accent)
@@ -1143,11 +1148,12 @@ struct TitlePage: View {
             .buttonStyle(.plain)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { chooserRow.rect = $0 }
             .accessibilityHint(choosingEpisode ? "Closes the episode list" : "Shows the seasons and episodes")
-            if choosingEpisode {
+            if choosingEpisode || listLeaving {
                 VStack(alignment: .leading, spacing: 0) {
                     seasonStrip.padding(.bottom, 8)
                     ForEach(st.seasonEpisodes) { e in episodeRow(e) }
                 }
+                .opacity(choosingEpisode ? 1 : 0).allowsHitTesting(choosingEpisode).accessibilityHidden(!choosingEpisode)
                 // A fade in its place: slid in from above, a season's height of rows crossed the words over it.
                 .transition(.opacity)
             }
