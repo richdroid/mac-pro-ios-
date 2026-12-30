@@ -739,13 +739,13 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
 // 12-29: aring<name>, a whole ring from before it: the alarm is set for the first minute at least 45 s after the scene is first
 // asked for, or begun again at the same address (ctl?new_<kind>: the app keeps the address it first read), rings 2 s into it, and goes on until it is stopped: by the app (a Stop takes 2.5 s, as his does while it rings),
 // or on the Chumby itself (/aring<name>/ctl?stop). A Snooze is 2 min and it rings again after it. ctl?down and ctl?up: nothing
-// answers in between. The kind "two": a second alarm, 3 min after the first, that rings whatever became of the first; "quiet": an alarm an hour away; "far": 24 minutes.
+// answers in between. The kind "two": a second alarm, 3 min after the first, that rings whatever became of the first; "quiet": an alarm an hour away; "far": 24 minutes; "soon": 5.
 // Everything that happens to it, and everything the app tells the Mac (port 9055), goes to /tmp/ring-stand.log by the clock.
 const standLog = s => { const d = new Date(); try { require('fs').appendFileSync('/tmp/ring-stand.log', `${(d / 1000).toFixed(2)} ${d.toTimeString().slice(0, 8)} ${s}\n`); } catch {} };
 const aringScene = (name, kind) => {
   if (chumbyLive[name] && !kind) return chumbyLive[name];
   if (chumbyLive[name]) for (const t of chumbyLive[name].timers) clearTimeout(t);
-  const now = Date.now(), two = kind === 'two', at = Math.ceil((now + (kind === 'quiet' ? 3600000 : kind === 'far' ? 1440000 : 45000)) / 60000) * 60000;
+  const now = Date.now(), two = kind === 'two', at = Math.ceil((now + (kind === 'quiet' ? 3600000 : kind === 'far' ? 1440000 : kind === 'soon' ? 300000 : 45000)) / 60000) * 60000;
   const day = ms => { const d = new Date(ms); return String(d.getHours() * 60 + d.getMinutes()); };
   const st = JSON.parse(JSON.stringify(data.state)), music = { type: 'audio', arg: 'pandora', param: '1', param_description: 'Morning Mix', when: 'daily', snooze: '2' };
   st.alarms = [alarm({ ...music, name: 'Morning', time: day(at) }), ...(two ? [alarm({ ...music, name: 'Second', time: day(at + 180000) })] : [])];

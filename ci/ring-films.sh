@@ -87,6 +87,19 @@ h) ring one; film h-folded; shots 6; until_s 60; touch 0.5 0.12; shots 80; until
 # i. Open flat, the Chumby and the Mac out of reach and back; then Snooze, and Stop in the snooze. (After the upright ones.)
 i) upright; $D "$DEVICE" rotate 3; sleep 6; POSE=flat; shot i0
   ring one; film i-flat; shots 6; until_s 60; touch 0.2 0.12; until_s 72; ctl down; shots 88 91 95 104; ctl up; touch 0.2 0.12; shots 110 116; tap "Snooze, 2 min"; for k in 1 2 3; do shot i-snoozing-$k; done; shots 140; tap "Stop the alarm"; shots 150 210; cut_;;
+# n. The app left open with nobody there, then the Chumby out of reach: Stop on the iPhone's alarm, tried once more a minute on
+# ("not there" is what it should find), and three minutes with nothing. o. The same from another app.
+n) upright; ring one; film n-no-answer-open; shots 170; until_s 185; ctl down; until_s 190; shot n-190; alarm_stop; shots 198 215; until_s 262; shot n-262; alarm_stop; shots 320 392; ctl up; cut_;;
+o) upright; ring one; front com.apple.Preferences; film o-no-answer-away; shots 95; ctl down; until_s 128; alarm_stop; shots 136 160; until_s 200; shot o-200; alarm_stop; shots 260 325; ctl up; cut_;;
+# k. The page closed by him, then one press on Stop on Home's ringing card.
+k) upright; ring one; film k-home-stop; shots 8; until_s 20; tap "Close"; sleep 4; shot k-home; tap "Stop"; for k in 1 2 3 4; do shot k-stopping-$k; done; shots 50 135; cut_;;
+# b. Alarms lost under 364, this build put over it and opened: the alarm set again sounds; Stop, and quiet.
+b) upright; OLD=$PWD/../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app
+  open_() { T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP "$@" > /dev/null; sleep ${W:-10}; }
+  ctl new_soon > /tmp/soon; AT=$(python3 -c 'import json;print(int(json.load(open("/tmp/soon"))["at"]))'); say "soon rings at $(date -r $AT +%H:%M:%S)"
+  T 400 xcrun simctl install "$DEVICE" "$OLD"; open_ -tab 0; open_ -tab 0 -cilose; say "lost behind its back"
+  T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app; W=16 open_ -tab 0; say "the new build opened"
+  front com.apple.Preferences; film b-set-again; shots 95; until_s 110; alarm_stop; shots 118 160 240; cut_;;
 # w. The iPhone's alarms after the app is put on again (an update), after a restart, and after the switch in Settings is turned
 # off and on: what iOS still has, and what the app sets again. No film: the lists, by the clock.
 w) NEW=build-sim/Build/Products/Release-iphonesimulator/Chumby.app; ctl new_quiet > /dev/null; look() { say "alarms: $1"; T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 0 > /dev/null; sleep 25; trace; }

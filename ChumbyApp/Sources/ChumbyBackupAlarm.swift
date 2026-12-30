@@ -64,7 +64,7 @@ private enum Kit {
         }
         let attributes = AlarmAttributes<ChumbyBackupMeta>(presentation: AlarmPresentation(alert: alert), metadata: nil, tintColor: Kit.stopOrange)
         let config = AlarmManager.AlarmConfiguration<ChumbyBackupMeta>.alarm(schedule: .fixed(e.fireAt), attributes: attributes,
-                                                                              stopIntent: ChumbyPhoneAlarmStopIntent(), secondaryIntent: ChumbyPhoneAlarmSnoozeIntent(),
+                                                                              stopIntent: ChumbyPhoneAlarmStopIntent(alarm: e.id), secondaryIntent: ChumbyPhoneAlarmSnoozeIntent(),
                                                                               sound: .named(hush))
         _ = try await AlarmManager.shared.schedule(id: e.id, configuration: config)
     }
@@ -89,7 +89,7 @@ private enum Kit {
         }
         let attributes = AlarmAttributes<ChumbyBackupMeta>(presentation: AlarmPresentation(alert: alert), metadata: nil, tintColor: Kit.stopOrange)
         let config = AlarmManager.AlarmConfiguration<ChumbyBackupMeta>.alarm(schedule: .fixed(e.fireAt), attributes: attributes,
-                                                                              stopIntent: ChumbyPhoneAlarmStopIntent(), secondaryIntent: ChumbyPhoneAlarmSnoozeIntent())
+                                                                              stopIntent: ChumbyPhoneAlarmStopIntent(alarm: e.id), secondaryIntent: ChumbyPhoneAlarmSnoozeIntent())
         _ = try await AlarmManager.shared.schedule(id: e.id, configuration: config)
     }
     #else
@@ -253,7 +253,7 @@ final class ChumbyBackupAlarm: ObservableObject {
     // Two rings' alarms sounding together: the last to begin stays (BackupPlan.oneUp).
     private func oneUp() { queue { [self] in await leaveOne(); report() } }
     private func leaveOne() async {
-        guard let r = BackupPlan.oneUp(lanes, sounding: Kit.alerting) else { return }
+        guard let r = BackupPlan.oneUp(lanes, sounding: RingOne.sounding(Kit.alerting, taken: taken)) else { return }
         for (i, x) in r.enumerated() where !x.cancel.isEmpty { await commit(x, lane: Self.laneAt(i)) }
     }
     // Those this app has taken away since it started (an id used again leaves it): iOS's late word of one is no alarm.
@@ -299,9 +299,11 @@ final class ChumbyBackupAlarm: ObservableObject {
         for (i, x) in r.enumerated() where i != k && !x.cancel.isEmpty { await commit(x, lane: Self.laneAt(i)) }
     }
     // A Stop or Snooze pressed outside the app's page, on its way to the Chumby (RingOne.pressed).
-    func pressed() {
+    // `alarm`: the one his Stop was on, which iOS has taken down whatever its list says for a moment yet.
+    func pressed(_ alarm: String? = nil) {
         queue { [self] in
-            guard enabled, Kit.state == .authorized, let r = RingOne.pressed(lanes, sounding: RingOne.sounding(Kit.alerting, taken: taken), now: Date()) else { return }
+            if let id = alarm.flatMap(UUID.init) { taken.insert(id) }
+            guard enabled, Kit.state == .authorized, let r = RingOne.pressed(lanes, sounding: RingOne.sounding(Kit.alerting, taken: taken), alarm: alarm, now: Date()) else { return }
             await ahead(r, "waits for the press,")
             sounds(soundsNow)
         }
@@ -823,8 +825,12 @@ struct ChumbyPhoneAlarmStopIntent: ChumbyRingKey {
     static var isDiscoverable = false
     static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
     static var supportedModes: IntentModes { .background }
+    // Which alarm it is on (RingOne.pressed); empty on one set before 12-30.
+    @Parameter(title: "Alarm") var alarm: String?
+    init() {}
+    init(alarm: UUID) { self.alarm = alarm.uuidString }
     func perform() async throws -> some IntentResult {
-        await ChumbyRingActions.stop(from: "alarm")
+        await ChumbyRingActions.stop(from: "alarm", alarm: alarm ?? "")
         switch ChumbyRingActions.lastOut {
         // the Chumby still rings, or may: the alarm back up, so Stop is there again (gate, 12-11)
         case .failed?, .unconfirmed?: await ChumbyBackupAlarm.shared.reshow()

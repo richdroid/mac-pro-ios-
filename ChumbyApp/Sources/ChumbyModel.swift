@@ -158,8 +158,13 @@ final class ChumbyModel: ObservableObject {
         return true
         #endif
     }
-    // The iPhone's own alarm began to sound, or went.
-    func phoneAlarmChanged() { ringAsk() }
+    // The iPhone's own alarm began to sound, or went. While it is up it has the keys, and Home's ringing card has none.
+    @Published private(set) var phoneAlarmUp = false
+    func phoneAlarmChanged() {
+        let up = ChumbyBackupAlarm.shared.up
+        if up != phoneAlarmUp { withAnimation(.easeOut(duration: 0.2)) { phoneAlarmUp = up } }
+        ringAsk()
+    }
     // How the newest rings ended, by the Chumby's own notes, read as a ring went quiet (watchRing): the page's last words.
     @Published private(set) var ringEnds: [RingEnd] = []
     // The page is going without knowing how the ring ended (another reading said it was quiet first): asked now.
