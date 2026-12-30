@@ -588,10 +588,12 @@ final class ChumbyBackupAlarm: ObservableObject {
         if auth == .notDetermined, !wanted.isEmpty, Self.inFront { auth = await Kit.request() }
         refreshStatus()
         guard auth == .authorized else { report(note: "alarms not allowed: \(auth.rawValue)"); return }
-        await commit(BackupPlan.reconcile(kept: entries, wanted: wanted, delay: delay, now: Date()), keepSounding: true)
-        await commit(BackupPlan.reconcile(kept: early, wanted: BackupPlan.earlyRings(wanted), delay: 0, now: Date()), lane: .early, keepSounding: true)
+        let listed = Kit.listed, gone = BackupPlan.lost(entries + early + againAll, listed: listed, now: Date()).count
+        if gone > 0 { RingTrace.note("iOS no longer had \(gone) of the iPhone's alarms: set again") }
+        await commit(BackupPlan.reconcile(kept: entries, wanted: wanted, delay: delay, now: Date(), listed: listed), keepSounding: true)
+        await commit(BackupPlan.reconcile(kept: early, wanted: BackupPlan.earlyRings(wanted), delay: 0, now: Date(), listed: listed), lane: .early, keepSounding: true)
         for i in Self.againSlots {
-            await commit(BackupPlan.reconcile(kept: again(i), wanted: Self.againOn ? BackupPlan.againRings(wanted, slot: i, now: Date()) : [], delay: 0, now: Date()), lane: .again(i), keepSounding: true)
+            await commit(BackupPlan.reconcile(kept: again(i), wanted: Self.againOn ? BackupPlan.againRings(wanted, slot: i, now: Date()) : [], delay: 0, now: Date(), listed: listed), lane: .again(i), keepSounding: true)
         }
         if showing { await reconcileShown(wanted) }
         // A backup sounding (the app is woken as it goes off): the quiet alarm for that ring goes, one alarm up at a time.
@@ -624,7 +626,7 @@ final class ChumbyBackupAlarm: ObservableObject {
     // At the phone's second for each ring, by the Chumby's clock (RingSchedule.lateBy), as its "Alarm ringing" is.
     private func reconcileShown(_ wanted: [BackupPlan.Ring]) async {
         let late = RingSchedule.lateBy(skew: ChumbyClock.skew)
-        await commit(BackupPlan.reconcile(kept: shownList, wanted: BackupPlan.shownRings(wanted, late: late), delay: 0, now: Date()), lane: .shown, keepSounding: true)
+        await commit(BackupPlan.reconcile(kept: shownList, wanted: BackupPlan.shownRings(wanted, late: late), delay: 0, now: Date(), listed: Kit.listed), lane: .shown, keepSounding: true)
     }
 
     // Tell the Mac what AlarmKit holds and what it refused (push.js "backup-report"), at the end of every pass. A pass with

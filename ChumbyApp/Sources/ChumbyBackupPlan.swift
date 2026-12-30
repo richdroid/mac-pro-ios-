@@ -388,11 +388,22 @@ enum BackupPlan {
         }.map(\.id)
     }
 
+    // The alarms kept that iOS no longer has, for rings still to come (12-30: the app held 24 and AlarmManager listed 5, the next
+    // ring's not among them, and every plan went by the app's own list and set nothing). Not for a ring that has begun: his
+    // Stop may have taken its alarm away with the app closed, or it is sounding. `listed` nil: iOS isn't saying.
+    static func lost(_ kept: [Entry], listed: [UUID]?, now: Date) -> [Entry] {
+        guard let listed = listed.map(Set.init) else { return [] }
+        return kept.filter { $0.ringAt > now && !listed.contains($0.id) }
+    }
+
     // Keeps exactly one backup per wanted ring. A ring that has begun keeps its backup while that is still ahead (a snooze
     // moved it) or sounding (its second passed less than `sounding` ago: 12-11, never cancelled as it rings); anything else
     // unwanted or long past is cancelled.
-    static func reconcile(kept: [Entry], wanted: [Ring], delay: Int, now: Date, makeID: () -> UUID = UUID.init) -> Result {
-        var entries: [Entry] = [], cancel: [Entry] = [], add: [Entry] = []
+    // `listed`: what iOS has. One it has lost is set again as new, and the old one is called off after that all the same, so
+    // should iOS only have been slow to list it there are never two.
+    static func reconcile(kept all: [Entry], wanted: [Ring], delay: Int, now: Date, listed: [UUID]? = nil, makeID: () -> UUID = UUID.init) -> Result {
+        let gone = lost(all, listed: listed, now: now), kept = all.filter { !gone.contains($0) }
+        var entries: [Entry] = [], cancel: [Entry] = gone, add: [Entry] = []
         var used = Set<UUID>()
         for r in wanted {
             let fire = r.at.addingTimeInterval(r.lead + Double(delay) * 60)

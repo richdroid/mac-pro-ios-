@@ -87,6 +87,13 @@ h) ring one; film h-folded; shots 6; until_s 60; touch 0.5 0.12; shots 80; until
 # i. Open flat, the Chumby and the Mac out of reach and back; then Snooze, and Stop in the snooze. (After the upright ones.)
 i) upright; $D "$DEVICE" rotate 3; sleep 6; POSE=flat; shot i0
   ring one; film i-flat; shots 6; until_s 60; touch 0.2 0.12; until_s 72; ctl down; shots 88 91 95 104; ctl up; touch 0.2 0.12; shots 110 116; tap "Snooze, 2 min"; for k in 1 2 3; do shot i-snoozing-$k; done; shots 140; tap "Stop the alarm"; shots 150 210; cut_;;
+# w. The iPhone's alarms after the app is put on again (an update), after a restart, and after the switch in Settings is turned
+# off and on: what iOS still has, and what the app sets again. No film: the lists, by the clock.
+w) ctl new_quiet > /dev/null; look() { say "alarms: $1"; T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 0 > /dev/null; sleep 25; trace; }
+  look "before"
+  T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app; look "the app put on again"
+  xcrun simctl shutdown "$DEVICE"; sleep 5; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b > /dev/null; sleep 20; look "restarted"
+  front com.apple.Preferences; hand alarms Chumby 0; xcrun simctl terminate "$DEVICE" com.apple.Preferences; front com.apple.Preferences; hand alarms Chumby 1; look "switched off and on"; look "once more";;
 esac; }
 # (The phone locked can't be filmed: neither WebDriverAgent nor Device Hub locks this simulator. In order: h first, i last.)
 POSE=folded; permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }

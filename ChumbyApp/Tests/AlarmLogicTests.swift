@@ -2549,6 +2549,21 @@ do {
     expect(BackupPlan.stopped(q!.map(\.entries) + [[]], now: p.addingTimeInterval(3), name: "Work").flatMap(\.entries).isEmpty, "and confirmed, all of them go")
     expect(RingOne.pressed([up[0], [], up[2]], sounding: [], now: p) == nil, "Stop on the only one: no new one is set")
     expect(RingOne.pressed([[one(w.addingTimeInterval(3600), 90)]], sounding: [], now: p) == nil, "never a ring still to come")
+    // 12-30: alarms iOS has lost are set again, those of a ring under way are not
+    let tomorrow = w.addingTimeInterval(86400), later = BackupPlan.Ring(at: tomorrow, name: "Work")
+    let whole = BackupPlan.reconcile(kept: [], wanted: [later], delay: 2, now: w).entries
+    let again2 = BackupPlan.reconcile(kept: whole, wanted: [later], delay: 2, now: w, listed: [])
+    expect(again2.add.map(\.fireAt) == whole.map(\.fireAt) && again2.entries == again2.add, "held by the app, not by iOS: set again")
+    expect(again2.cancel == whole && again2.add[0].id != whole[0].id, "and the old one is called off, so a slow list never leaves two")
+    let fine = BackupPlan.reconcile(kept: whole, wanted: [later], delay: 2, now: w, listed: whole.map(\.id))
+    expect(fine.add.isEmpty && fine.cancel.isEmpty && fine.entries == whole, "held by both: left alone")
+    let unsaid = BackupPlan.reconcile(kept: whole, wanted: [later], delay: 2, now: w, listed: nil)
+    expect(unsaid.add.isEmpty && unsaid.cancel.isEmpty, "iOS not saying: left alone")
+    let begun = [one(w, 90)], sounds = BackupPlan.reconcile(kept: begun, wanted: [], delay: 2, now: w.addingTimeInterval(100), listed: [])
+    expect(sounds.add.isEmpty && sounds.cancel.isEmpty && sounds.entries == begun, "a ring under way, its alarm sounding or stopped: never touched")
+    let part = [one(tomorrow, 90), one(tomorrow.addingTimeInterval(3600), 90, "Other")]
+    let some = BackupPlan.lost(part, listed: [part[0].id], now: w)
+    expect(some == [part[1]], "only the ones missing")
     // who counts as him: the app opened, never the alarm over it
     var door = RingOne.Door()
     expect(door.active(), "launched: he opened it")
