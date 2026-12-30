@@ -107,8 +107,13 @@ final class QueueStore: ObservableObject {
     func jump(_ i: Int) {
         guard items.indices.contains(i) else { return }
         let item = items[i], was = before
+        // The song playing answers the tap, as it does Next: it stood lit and counting for seconds, as if nothing was pressed.
+        let held = TVModel.current?.holdJump()
         withAnimation(QueueMotion.list) { items.removeFirst(i + 1); total = max(0, total - i - 1) }
-        send(["op": "jump", "id": item.qid, "at": i], was) { Task { try? await Task.sleep(nanoseconds: 500_000_000); MusicDetailStore.shared.moved() } }
+        send(["op": "jump", "id": item.qid, "at": i], was, undo: { if let held { TVModel.current?.undoJump(held) } }) {
+            if let held { TVModel.current?.jumpTaken(held) }
+            Task { try? await Task.sleep(nanoseconds: 500_000_000); MusicDetailStore.shared.moved() }
+        }
     }
     func moveToTop(_ i: Int) { move(i, to: 0) }
 
@@ -141,11 +146,12 @@ final class QueueStore: ObservableObject {
     }
 
     private var adding: UUID?
-    private struct Edit { let body: [String: Any], was: Before, done: String?, then: (() -> Void)? }
-    // `was`: the queue before this edit was shown. `done`: what to say once Mint has it.
-    private func send(_ body: [String: Any], _ was: Before, done: String? = nil, then: (() -> Void)? = nil) {
+    private struct Edit { let body: [String: Any], was: Before, done: String?, undo: (() -> Void)?, then: (() -> Void)? }
+    // `was`: the queue before this edit was shown. `done`: what to say once Mint has it. `undo`: what else goes back if it
+    // doesn't.
+    private func send(_ body: [String: Any], _ was: Before, done: String? = nil, undo: (() -> Void)? = nil, then: (() -> Void)? = nil) {
         editedAt = Date()
-        pending.append(Edit(body: body, was: was, done: done, then: then))
+        pending.append(Edit(body: body, was: was, done: done, undo: undo, then: then))
         guard !sending else { return }
         sending = true
         Task { await drain() }
@@ -169,6 +175,7 @@ final class QueueStore: ObservableObject {
                 // below shows which it was (LostWords).
                 Haptic.fire(.warn); TVModel.current?.say(LostWords.words(error is URLError ? .unknown : .refused, mint: true))
                 while holding { try? await Task.sleep(nanoseconds: 100_000_000) }
+                for e in [edit] + pending { e.undo?() }
                 pending.removeAll()
                 putBack(edit.was)
             }

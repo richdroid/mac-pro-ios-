@@ -51,7 +51,7 @@ jobs:
           for a in TV; do T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/$a.app || true; done
           git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 \
             && F=$(grep -rl 'args\[1\] == "touch" || args\[1\] == "drag"' Sources) \
-            && python3 -c 'import sys; f,p=sys.argv[1:]; m="if args[1] == \"touch\" || args[1] == \"drag\" {"; s=open(f).read(); assert m in s; open(f,"w").write(s.replace(m, open(p).read()+m, 1))' "$F" $GITHUB_WORKSPACE/ci/flick-hands/devicehub-path.swift \
+            && python3 -c 'import sys; f,p=sys.argv[1:]; m="if args[1] == \"touch\" || args[1] == \"drag\" {"; s=open(f).read(); assert m in s; g="  let turns = (base + recordedTurns(udid)) % 4\n"; assert g in s; s=s.replace(g, g+"  if let t = ProcessInfo.processInfo.environment[\"DH_TURNS\"].flatMap(Int.init) { return t }\n", 1); open(f,"w").write(s.replace(m, open(p).read()+m, 1))' "$F" $GITHUB_WORKSPACE/ci/flick-hands/devicehub-path.swift \
             && swift build -c release 2>&1 | tail -1)
           D=/tmp/dh/.build/release/devicehubctl
           open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20

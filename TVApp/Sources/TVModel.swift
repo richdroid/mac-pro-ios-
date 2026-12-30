@@ -909,6 +909,15 @@ final class TVModel {
         skipping = k.presses <= k.seen ? nil : k
         PicLog.note("skip undone")
     }
+    // A song tapped in the queue is the same press: the old one dims until the TV names another. Only Mint's queue, so never
+    // a video's. The TV lays its queue out again first, so the clock on the hold starts once it has the tap.
+    func holdJump() -> Date? { holdSkip() }
+    func jumpTaken(_ began: Date) {
+        guard skipping?.began == began else { return }
+        skipping?.last = Date()
+        Task { await load() }
+    }
+    func undoJump(_ began: Date) { undoSkip(began) }
     private func settleSkip(_ s: TVStatus) {
         guard var k = skipping else { return }
         guard let m = s.music, !videoIsCurrent else { skipping = nil; return }

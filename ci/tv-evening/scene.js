@@ -86,6 +86,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
         lyrics: { status: '', synced: true, lines: Array.from({ length: 24 }, (_, i) => [2000 + i * 4000, 6000 + i * 4000, `${SONGS[m.n]}, line ${i + 1} of the words`]) }, queue: { remaining: E.queue.length, items: E.queue.slice(0, 12).map(t => ({ title: t, artist: 'The Lanterns', album: 'Quiet Hours', art: artFor('Quiet Hours') })) } }, 300); }
     if (q.method !== 'POST') return false;
     if (path === '/api/tv/queue-op') return read(b => {
+      if (E.refuse > 0) { E.refuse--; setTimeout(() => { s.statusCode = 503; s.end('{"error":"refused"}'); }, 1200); return; }
       const at = Math.max(0, Math.min(E.queue.length - 1, +b.at || 0));
       if (b.op === 'jump') { const t = E.queue[at]; setTimeout(() => song(SONGS.indexOf(t)), 1200); }
       else if (b.op === 'remove') E.queue.splice(at, 1);

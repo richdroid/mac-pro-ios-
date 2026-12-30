@@ -1113,7 +1113,8 @@ struct TitlePage: View {
                     seasonStrip.padding(.bottom, 8)
                     ForEach(st.seasonEpisodes) { e in episodeRow(e) }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                // A fade in its place: slid in from above, a season's height of rows crossed the words over it.
+                .transition(.opacity)
             }
         }
         // A pick closes the list: the card has it, and the streams for it come under.

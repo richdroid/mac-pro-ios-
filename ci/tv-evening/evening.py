@@ -7,6 +7,9 @@ U, HUB, POSE, DISP, OUT = sys.argv[1:6]
 PARTS = sys.argv[6:]
 APP, BASE = 'local.macpro.TV', 'http://127.0.0.1:9002/evening'
 sh = lambda *a, t=60: subprocess.run(a, capture_output=True, text=True, timeout=t)
+# The finger is told which display is live and how it stands: working both out took it 10 s of screenshots a touch.
+os.environ['DH_TURNS'] = dict(openup='2', closed='0', open='1')[POSE]
+hub = lambda *a: sh(HUB, '--display', 'outer' if POSE == 'closed' else 'inner', U, *map(str, a))
 def get(p):
     try: return urllib.request.urlopen(BASE + p, timeout=5).read()
     except Exception as e: return repr(e).encode()
@@ -49,7 +52,7 @@ class Film:
             time.sleep(.1)
         s.say(f'NOT seen in {most} s: {rx}'); return None
     def screen(s, why=''): s.say('screen', why, '| ' + ' | '.join((e[0] + ('=' + e[1] if e[1] else '') + (' (off)' if e[6:7] == ['off'] else ''))[:70] for e in s.all()[:60]))
-    def touch(s, e, hold='0.08'): sh(HUB, U, 'touch', e[2], e[3], hold)
+    def touch(s, e, hold='0.08'): hub('touch', e[2], e[3], hold)
     def tap(s, rx, most=8, rest=1.0, **k):
         e = s.wait(rx, most, note=False, **k)
         if e: s.say(f'TAP "{e[0]}" at {e[2]} {e[3]}'); s.touch(e); s.say('  up'); time.sleep(rest)
@@ -58,8 +61,8 @@ class Film:
         c = s.find(f'^{name}$'); c.sort(key=lambda e: max(float(e[2]), float(e[3])))
         if not c: s.say('NOT found: tab', name); return
         s.say('TAB', name, c[-1][2], c[-1][3]); s.touch(c[-1]); time.sleep(rest)
-    def flick(s, x, y, dy=.34, hold=.32, t=.12): s.say(f'FLICK from {x} {y}'); sh(HUB, U, 'path', str(x), str(y), str(hold), str(x), str(max(.02, float(y) - dy)), str(t), '0'); s.say('  let go')
-    def drag(s, x, y, x2, y2, t=.35): sh(HUB, U, 'path', *map(str, (x, y, .03, x2, y2, t, 1)))
+    def flick(s, x, y, dy=.34, hold=.32, t=.12): s.say(f'FLICK from {x} {y}'); hub('path', str(x), str(y), str(hold), str(x), str(max(.02, float(y) - dy)), str(t), '0'); s.say('  let go')
+    def drag(s, x, y, x2, y2, t=.35): hub('path', *map(str, (x, y, .03, x2, y2, t, 1)))
     def end(s):
         for f in ('hand-log.txt', 'pic-log.txt', 'hitch-log.txt'):
             if os.path.exists(s.box + f): s.log.write(f'--- {f}\n' + open(s.box + f).read())
@@ -82,14 +85,14 @@ def show():  # Watch, the show, its episodes, a flick, playing
     f.flick(w[2], w[3]); f.wait('Starting|Loading|Sending|Reaching|Opening', 3); f.screen('just thrown'); f.wait('^Pause$', 14); time.sleep(2.5); f.screen('playing'); f.end()
 def play():  # the Remote with a film on: pause, play, skips, the bar, the next episode; its end; and out
     get('/reset'); f = Film('3-play'); f.launch(3); f.wait('Harbour Lights', 25); time.sleep(3)
-    e = f.wait('Harbour Lights', 3); f.flick(e[2], e[3]); f.wait('^Pause$', 16); time.sleep(3)
+    e = f.wait('Harbour Lights', 3); f.flick(e[2], e[3]); f.wait('^Pause$', 16); time.sleep(2); f.tab('Remote', 3); f.screen('the Remote')
     f.tap('^Pause$', rest=.15); f.wait('^Play$', 2); time.sleep(3); f.screen('paused'); f.tap('^Play$', rest=.15); f.wait('^Pause$', 2); time.sleep(2.5)
     f.tap('Forward 10', rest=.25); f.tap('Forward 10', rest=.25); f.tap('Forward 10', rest=3); f.screen('three skips'); f.tap('Back 10', rest=2.5)
     b = f.wait('^Position|Scrub|^Where', 2)
-    if b: x, w = float(b[2]), float(b[4]); f.say('DRAG the bar'); sh(HUB, U, 'path', f'{x - w * .1:.3f}', b[3], '0.1', f'{x + w * .25:.3f}', b[3], '0.6', '1'); time.sleep(3.5); f.screen('after the bar')
-    f.tap('Next episode', rest=.3); f.wait('S2 E10|Starting|Loading', 4); f.wait('^Pause$', 14); time.sleep(3); f.screen('the next episode')
+    if b: x, w = float(b[2]), float(b[4]); f.say('DRAG the bar'); hub('path', f'{x - w * .1:.3f}', b[3], '0.1', f'{x + w * .25:.3f}', b[3], '0.6', '1'); time.sleep(3.5); f.screen('after the bar')
+    f.tap('Next episode', rest=.3); f.wait('Starting|Loading|Sending|Opening', 4); f.wait('S2 E10', 14); f.wait('^Pause$', 14); time.sleep(3); f.screen('the next episode')
     get('/set?left=8'); f.say('8 s from its end'); f.wait('S2 E11', 25); time.sleep(2.5); f.screen('gone on by itself')
-    f.tab('Watch', 3); f.screen('Watch after two episodes'); f.end()
+    f.tab('Watch', 3); f.wait('S2 E11', 8); f.screen('Watch after two episodes'); f.tab('Remote', 2.5); f.tap('^Home$', rest=3); f.screen('out, on the home screen'); f.end()
 def clock():  # the lip's time against the TV's, over more than two minutes
     get('/reset'); f = Film('4-clock'); f.launch(3); f.wait('Harbour Lights', 25); time.sleep(3)
     e = f.wait('Harbour Lights', 3); f.flick(e[2], e[3]); f.wait('^Pause$', 16); f.tab('Watch', 2)
@@ -107,13 +110,14 @@ def music():
     if e: f.flick(e[0][2], e[0][3]); f.wait('First Light', 8); time.sleep(3)
     f.tab('Music', 2.5); f.screen('the album on')
     f.tap('^Next song$', rest=.1); f.wait('Second Wind', 3); time.sleep(2.5); f.tap('^Next song$', rest=.1); f.tap('^Next song$', rest=.1); f.wait('Fourth Wall', 4); time.sleep(3)
-    f.tap('^Up next', rest=1.8); f.screen('Up next open'); f.tap('Sixth Sense', rest=3.5); f.screen('jumped in the queue')
+    f.tap('^Up next', rest=1.8); f.screen('Up next open'); f.tap('Sixth Sense', rest=.1); f.wait('^(Sixth Sense of Direction|Now playing.*Sixth)', 9); time.sleep(3); f.screen('jumped in the queue')
+    get('/set?refuse=1'); f.say('the next one is refused'); f.tap('^Up next', rest=1.8); f.tap('^Seventh', rest=4); f.screen('a refused jump')
     f.tap('^Pause$', rest=2); f.tap('^Play$', rest=2)
     f.drag(.4 if POSE == 'closed' else .3, .8, .4 if POSE == 'closed' else .3, .35); time.sleep(4); f.screen('the words'); f.end()
 def lock():  # locked mid-film and back; the TV put to sleep and woken; the network gone 10 s under a press
     get('/reset'); f = Film('7-lock'); f.launch(3); f.wait('Harbour Lights', 25); time.sleep(3)
     e = f.wait('Harbour Lights', 3); f.flick(e[2], e[3]); f.wait('^Pause$', 16); time.sleep(3)
-    leave(f, 20); f.launch(0, fresh=False); f.wait('^Pause$', 5); time.sleep(3); f.screen('back after 20 s')
+    f.tab('Remote', 3); leave(f, 20); f.launch(0, fresh=False); f.wait('^Pause$', 5); time.sleep(3); f.screen('back after 20 s')
     get('/set?outage=10'); f.say('the network goes for 10 s'); f.tap('^Pause$', rest=0); f.wait('^Play$', 2)
     for i in range(6): f.screen(f'network out, look {i + 1}'); time.sleep(2)
     time.sleep(4); f.screen('network back')
