@@ -598,6 +598,9 @@ enum ChumbyRingCard {
 enum RingBackup {
     @MainActor static var stopped: (@MainActor @Sendable (String?) async -> String)?
     @MainActor static var snoozed: (@MainActor @Sendable (String?, Date) async -> String)?
+    // A press set off for the Chumby: no alarm of the phone's comes while it is answered.
+    @MainActor static var pressed: (@MainActor @Sendable () -> Void)?
+    static func press() async { await pressed?() }
     @MainActor static var stopSent: (@MainActor @Sendable (String?) -> Void)?
     // The ring-again alarms alone (a Stop the Chumby didn't confirm).
     @MainActor static var stoppedAgain: (@MainActor @Sendable (String?) async -> String)?
@@ -778,6 +781,7 @@ enum ChumbyRingActions {
     @discardableResult static func stop(from: String = "card") async -> String? {
         let began = Date(), name = ChumbyRingCard.name, tie = RingSend.Tie(name: name, at: ChumbyRingCard.rang)
         async let shown: Void = ChumbyRingCard.change { $0.working = "Stopping…"; $0.problem = nil; $0.beat = nil }
+        await RingBackup.press()
         let out = await RingDesk.shared.press(.stop)
         await shown
         lastOut = out
@@ -807,6 +811,7 @@ enum ChumbyRingActions {
         }
         let tie = RingSend.Tie(name: name, at: ChumbyRingCard.rang)
         async let shown: Void = ChumbyRingCard.change { $0.working = "Snoozing…"; $0.problem = nil; $0.beat = nil }
+        if from != "alarm" { await RingBackup.press() }   // (the alarm's own Snooze moves it: snoozeHere)
         let out = await RingDesk.shared.press(.snooze)
         await shown
         lastOut = out

@@ -12,7 +12,7 @@ concurrency:
 jobs:
   ring:
     runs-on: xcode-27
-    timeout-minutes: 150
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,19 +36,19 @@ jobs:
         run: grep -E "error:" dist/build.log | sort -u | head -40 | tee dist/build-notes.txt || true
       - name: Rings
         continue-on-error: true
-        timeout-minutes: 100
+        timeout-minutes: 140
         run: bash ci/ring-films.sh
       - name: Publish
         if: always()
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist
-          (cd dist && zip -qr ../logs.zip . -i '*.log' '*.txt' '*.png'; zip -qr ../films.zip . -i '*.mp4'; true)
-          { echo "$GITHUB_SHA ${{ job.status }}"; ls -l logs.zip films.zip; } > status.txt
+          (cd dist && zip -qr ../logs.zip . -i '*.log' '*.txt' '*.png'; true)
+          { echo "$GITHUB_SHA ${{ job.status }}"; ls -l logs.zip dist/*.mp4; } > status.txt
           gh release view ring-1229 >/dev/null 2>&1 || gh release create ring-1229 --target "$GITHUB_SHA" --prerelease --title "Rings (ring-1229)" --notes "Branch-only logs and films. Not a build to install."
-          for f in logs.zip films.zip status.txt; do
+          for f in logs.zip dist/*.mp4 status.txt; do
             [ -f $f ] || continue
             for i in 1 2 3; do gh release upload ring-1229 "$f" --clobber && break; sleep 15; done
           done

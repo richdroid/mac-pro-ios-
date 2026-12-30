@@ -248,7 +248,7 @@ final class ChumbyBackupAlarm: ObservableObject {
     private func watch() {
         guard !watching, !ChumbyNotify.shared.staged else { return }
         watching = true
-        Task { await Kit.watch { [weak self] ids in self?.sounds(!ids.isEmpty); if ids.count > 1 { self?.oneUp() } } }
+        Task { await Kit.watch { [weak self] ids in guard let self else { return }; let up = RingOne.sounding(ids, taken: self.taken); self.sounds(!up.isEmpty); if up.count > 1 { self.oneUp() } } }
     }
     // Two rings' alarms sounding together: the last to begin stays (BackupPlan.oneUp).
     private func oneUp() { queue { [self] in await leaveOne(); report() } }
@@ -256,6 +256,9 @@ final class ChumbyBackupAlarm: ObservableObject {
         guard let r = BackupPlan.oneUp(lanes, sounding: Kit.alerting) else { return }
         for (i, x) in r.enumerated() where !x.cancel.isEmpty { await commit(x, lane: Self.laneAt(i)) }
     }
+    // Those this app has taken away since it started (an id used again leaves it): iOS's late word of one is no alarm.
+    private var taken = Set<UUID>()
+    private var soundsNow: Bool { !RingOne.sounding(Kit.alerting, taken: taken).isEmpty }
     private func sounds(_ now: Bool) {
         guard now != up else { return }
         up = now
@@ -278,20 +281,29 @@ final class ChumbyBackupAlarm: ObservableObject {
             let r = RingOne.held(lanes, now: Date())
             guard r != nil || !quiet.isEmpty else { return }
             holding = true
-            if let r {
-                // The lane that keeps one goes first: the new alarm is set before any other is taken away, and should iOS
-                // refuse it nothing is.
-                if let k = r.firstIndex(where: { !$0.add.isEmpty }) {
-                    let refused = failures.count
-                    await commit(r[k], keepOldOnFail: true, lane: Self.laneAt(k))
-                    if failures.count == refused, let to = r[k].add.first?.fireAt { RingTrace.note("iPhone alarm held to " + RingTrace.time(to)) }
-                    if failures.count == refused { for (i, x) in r.enumerated() where i != k && !x.cancel.isEmpty { await commit(x, lane: Self.laneAt(i)) } }
-                }
-            }
+            if let r { await ahead(r, "held") }
             if !quiet.isEmpty { await commit(BackupPlan.Result(entries: shownList.filter { e in !quiet.contains { $0.id == e.id } }, cancel: quiet, add: []), lane: .shown) }
-            sounds(!Kit.alerting.isEmpty)
+            sounds(soundsNow)
             holding = false
             report()
+        }
+    }
+    // The lane that keeps one goes first: the new alarm is set before any other is taken away, and should iOS refuse it
+    // nothing is.
+    private func ahead(_ r: [BackupPlan.Result], _ word: String) async {
+        guard let k = r.firstIndex(where: { !$0.add.isEmpty }) else { return }
+        let refused = failures.count
+        await commit(r[k], keepOldOnFail: true, lane: Self.laneAt(k))
+        guard failures.count == refused else { return }
+        if let to = r[k].add.first?.fireAt { RingTrace.note("iPhone alarm \(word) to " + RingTrace.time(to)) }
+        for (i, x) in r.enumerated() where i != k && !x.cancel.isEmpty { await commit(x, lane: Self.laneAt(i)) }
+    }
+    // A Stop or Snooze pressed outside the app's page, on its way to the Chumby (RingOne.pressed).
+    func pressed() {
+        queue { [self] in
+            guard enabled, Kit.state == .authorized, let r = RingOne.pressed(lanes, sounding: RingOne.sounding(Kit.alerting, taken: taken), now: Date()) else { return }
+            await ahead(r, "waits for the press,")
+            sounds(soundsNow)
         }
     }
     // The loud lanes in the order they come, as laneAt names them.
@@ -594,7 +606,7 @@ final class ChumbyBackupAlarm: ObservableObject {
             if !later.isEmpty { await commit(BackupPlan.yielding(again(i), to: later, now: Date()), lane: .again(i)) }
         }
         await leaveOne()
-        sounds(!Kit.alerting.isEmpty)
+        sounds(soundsNow)
         // And once more with this pass's own alarms set: anything the lists don't plan goes (BackupPlan.unplanned).
         sweep()
         report(note: wanted.isEmpty ? "no rings coming up" : nil)
@@ -667,6 +679,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         var kept = r.entries
         var failed: [BackupPlan.Entry] = []
         for e in r.add {
+            taken.remove(e.id)
             do { if lane == .shown { try await Kit.scheduleShown(e) } else { try await Kit.schedule(e) } } catch {
                 // 12-08: this used to be swallowed, and a backup that never armed was found only after he overslept
                 kept.removeAll { $0.id == e.id }; failed.append(e)
@@ -692,7 +705,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         if ends { Self.markHandled((off ? r00.cancel : cancel).map(\.ringAt).filter { at in !r00.add.contains { $0.ringAt == at } }) }
         // The list is saved before anything is taken away: ended in between, the app would not know the new one as its own.
         switch lane { case .early: early = kept; case .shown: shownList = kept; case .main: entries = kept; case .again(let i): setAgain(i, kept) }
-        for e in cancel { Kit.cancel(e.id) }
+        for e in cancel { Kit.cancel(e.id); taken.insert(e.id) }
         next = (entries + early).map(\.fireAt).filter { $0 > Date() }.min()
     }
     private static var inFront: Bool {

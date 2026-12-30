@@ -622,12 +622,16 @@ enum RingOne {
     // Whether the iPhone's alarm is kept ahead now. `page`: the page is really on the screen, not only meant to be.
     static func holds(front: Bool, page: Bool, his: Bool) -> Bool { front && page && his }
     // The alarms kept ahead, one result per lane, `lanes` in the order they come (the +90 s one, the second, the repeats).
-    // Nil when nothing is due within half a minute and nothing sounds. When more than one is, the last of them stands for
-    // all (one alarm at a time), so there is always one to come.
+    // Nil when nothing is due within half a minute and nothing sounds. When one is, those due by half a minute after the time
+    // it moves to go with it (12-30, on film: two were kept ahead a second apart, both to sound once he had gone), and one
+    // stands for all: the latest ring's, in the last lane it has, so a Stop of that ring takes it and there is always one to come.
     static func held(_ lanes: [[BackupPlan.Entry]], now: Date, makeID: () -> UUID = UUID.init) -> [BackupPlan.Result]? {
-        func due(_ e: BackupPlan.Entry) -> Bool { e.ringAt <= now.addingTimeInterval(60) && BackupPlan.alive(e, now) && e.fireAt <= now.addingTimeInterval(near) }
-        guard let last = lanes.lastIndex(where: { $0.contains(where: due) }),
-              let stays = lanes[last].filter(due).max(by: { $0.ringAt < $1.ringAt }) else { return nil }
+        func by(_ e: BackupPlan.Entry, _ within: TimeInterval) -> Bool { e.ringAt <= now.addingTimeInterval(60) && BackupPlan.alive(e, now) && e.fireAt <= now.addingTimeInterval(within) }
+        func due(_ e: BackupPlan.Entry) -> Bool { by(e, ahead + near) }
+        guard lanes.contains(where: { $0.contains { by($0, near) } }) else { return nil }
+        let all = lanes.enumerated().flatMap { i, lane in lane.filter(due).map { (lane: i, entry: $0) } }
+        guard let kept = all.max(by: { ($0.entry.ringAt, $0.lane) < ($1.entry.ringAt, $1.lane) }) else { return nil }
+        let last = kept.lane, stays = kept.entry
         return lanes.enumerated().map { i, lane in
             var r = BackupPlan.Result(entries: lane, cancel: lane.filter(due), add: [])
             guard !r.cancel.isEmpty else { return r }
@@ -636,6 +640,17 @@ enum RingOne {
             return r
         }
     }
+    // A Stop or Snooze just pressed, on its way to the Chumby: any alarm of this phone's still sounding, or due while the
+    // Chumby answers, goes a minute ahead, as `held` has it (12-30, on film: with the app asleep two had come to sound; his Stop
+    // took one down and the other came up two seconds later, until the Chumby had confirmed). Confirmed, the press takes it
+    // away; failed, it rings. Nil when nothing would come: the one he stopped asks for no new one by itself.
+    static func pressed(_ lanes: [[BackupPlan.Entry]], sounding: Set<UUID>, now: Date) -> [BackupPlan.Result]? {
+        guard lanes.contains(where: { $0.contains { sounding.contains($0.id) || ($0.fireAt > now && $0.fireAt <= now.addingTimeInterval(near) && $0.ringAt <= now.addingTimeInterval(60)) } }) else { return nil }
+        return held(lanes, now: now)
+    }
+    // Which alarms sound, of those iOS tells of: its word can come late, and one this app has taken away sounds no more
+    // (12-30, on film: "up, gone" heard in the second after the page had taken the ring, which put the page down again).
+    static func sounding(_ told: Set<UUID>, taken: Set<UUID>) -> Set<UUID> { told.subtracting(taken) }
 }
 
 // One to one (Richard, 11-30: "can u get one to one"): the phone says "Alarm ringing" at the Chumby's own second, from its

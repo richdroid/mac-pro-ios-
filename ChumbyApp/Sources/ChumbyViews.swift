@@ -23,6 +23,7 @@ struct ChumbyApp: App {
         // Stop and Snooze pressed outside the app's page (Lock Screen card, notification, Siri) reach the backup alarm too.
         RingBackup.stopped = { name in await ChumbyBackupAlarm.shared.stopNow(name: name) }
         RingBackup.snoozed = { name, until in await ChumbyBackupAlarm.shared.snoozeNow(name: name, until: until) }
+        RingBackup.pressed = { ChumbyBackupAlarm.shared.pressed() }
         RingBackup.stopSent = { name in ChumbyBackupAlarm.shared.stopUnconfirmed(name: name) }
         RingBackup.stoppedAgain = { name in await ChumbyBackupAlarm.shared.stopAgainNow(name: name) }
     }
@@ -35,7 +36,9 @@ struct ChumbyApp: App {
                 .onChange(of: phase) { _, p in
                     // (12-25: Control Center pulled down, a system alert or the app switcher is not leaving: the readings go on
                     // through it. Each used to stop them, and coming back began everything again, the ring's sweep with it.)
-                    if p == .active { ChumbyBackupAlarm.shared.rearm(); if !model.running { model.start() } else { model.ringHere() }; RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); RingLink.reconcile(); RingPost.shared.kick(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() }; Task { await PinStore.shared.refresh() } } else if p == .background { model.stop() }
+                    // (12-30, on film: the iPhone's alarm over an app left open makes it inactive and active again; that was taken
+                    // for him, and the page put the alarm off with nobody there. Coming from the background, or a touch, is him.)
+                    if p == .active { ChumbyBackupAlarm.shared.rearm(); if !model.running { model.start() } else { model.phoneAlarmChanged() }; RingPresenter.sync(model); if let t = ChumbyNotify.shared.takeRingTap() { model.openRing(hint: t.hint) }; CalendarWake.shared.syncIfDue(); ChumbyNotify.shared.share(); RingLink.reconcile(); RingPost.shared.kick(); if model.tab == 2 { ChumbyNotify.shared.clearDelivered() }; Task { await model.loadSongs(force: true); await model.loadMacPlaying() }; Task { await PinStore.shared.refresh() } } else if p == .background { model.stop() }
                     #if os(iOS)
                     if p == .background { CalendarWake.shared.scheduleRefresh() }
                     if p != .active { model.widgetsOnLeaving() }
