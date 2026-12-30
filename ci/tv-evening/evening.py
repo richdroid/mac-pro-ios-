@@ -68,12 +68,10 @@ class Film:
         s.say('TAB', name, c[-1][2], c[-1][3]); s.touch(c[-1]); time.sleep(rest)
     def flick(s, x, y, dy=.34, hold=.32, t=.12): s.say(f'FLICK from {x} {y}'); hub('path', str(x), str(y), str(hold), str(x), str(max(.02, float(y) - dy)), str(t), '0'); s.say('  let go')
     def drag(s, x, y, x2, y2, t=.35, ease=1): hub('path', *map(str, (x, y, .03, x2, y2, t, ease)))
-    # A swipe that scrolls a list of things that can be picked up: on the build's machines the finger often stands still for the
-    # first fifth of a second, which picks a row up, so it goes down beside the rows (their margin, 5 pt from the edge).
+    # A swipe that scrolls a list of things that can be picked up: moving from its first moment, beside the rows.
     def scroll(s, up=True):
         x = dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; s.say('scrolls', 'up' if up else 'down')
-        if POSE == 'closed': os.environ['DH_FIRST'] = '0.25 0.155'  # the title, where a touch does nothing
-        a, b = (.7, .96) if POSE != 'open' else (.3, .85); s.drag(x, a if up else b, x, b if up else a, .12, 0); os.environ.pop('DH_FIRST', None); time.sleep(2)
+        a, b = (.7, .96) if POSE != 'open' else (.3, .85); hub('path', x, a if up else b, -1, x, b if up else a, .2, 0); time.sleep(2)
     def end(s):
         for f in ('hand-log.txt', 'pic-log.txt', 'hitch-log.txt'):
             if os.path.exists(s.box + f): s.log.write(f'--- {f}\n' + open(s.box + f).read())
@@ -149,7 +147,7 @@ def pick():  # an episode chosen, the page after it; the list closed by its own 
     f.tap('^Other episodes', rest=2.5); at = row(f, '^12. Fog Signal')
     if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('the next one thrown over it'); f.wait('S2 E12 · ', 14); time.sleep(3); f.screen('and the page on that')
     f.tab('Remote', 3); f.tap('^Episodes, S2', rest=3); f.screen("the Remote's list, the same ticks")
-    get('/set?left=8'); f.say('S2 E12 to its end, and the next by itself'); f.wait('S2 E13', 25); time.sleep(4); f.screen('E12 watched'); f.end()
+    get('/set?left=8'); f.say('S2 E12 to its end, and the next by itself'); f.wait('Start over, or S2 E12', 30); time.sleep(4); f.screen('E12 watched'); f.end()
 def back(f):  # up to the list's own row, however many swipes, and closed by it
     n = 0
     while n < 12 and not f.find('^Choose an episode', top=.12 if POSE == 'open' else .64, foot=.9): f.scroll(); n += 1

@@ -8,15 +8,13 @@ if args[1] == "path" {
   guard n.count >= 3, (n.count - 3) % 4 == 0 else { fail("path x y hold [x y seconds ease]...") }
   let d = liveDisplay(device.udid, override: displayOverride)
   touches(device.udid, display: digitizerTarget(d)) { send in
-    // DH_FIRST "x y": a touch there first, where it does nothing, so the way to the screen is awake: a first touch's moves often
-    // came 0.2 s and more after it, and the finger meant to scroll picked up what it stood on.
-    if let f = ProcessInfo.processInfo.environment["DH_FIRST"]?.split(separator: " ").compactMap({ Double($0) }), f.count == 2 {
-      let p = touchPoint((f[0], f[1]), device.udid, on: d)
-      send(.start, p); send(.move, p); usleep(60_000); send(.end, p); usleep(150_000)
-    }
     var at = touchPoint((n[0], n[1]), device.udid, on: d)
     send(.start, at)
-    usleep(useconds_t(n[2] * 1_000_000))
+    // A hold under nothing (-1): moving from the first event on, a quarter of the first segment along. The next one takes the
+    // build's machine 0.08 s and more, so a first move to where the finger already is left it standing 0.26 s, and it picked up
+    // the row it was meant to scroll.
+    let atOnce = n[2] < 0
+    if !atOnce { usleep(useconds_t(n[2] * 1_000_000)) }
     var i = 3
     while i + 3 < n.count {
       let to = touchPoint((n[i], n[i + 1]), device.udid, on: d), seconds = n[i + 2], ease = n[i + 3] > 0
@@ -24,7 +22,7 @@ if args[1] == "path" {
       // sent, about every 10 ms (or as fast as Device Hub takes them, 25–40 ms each), and the last one exactly at the
       // segment's end. A count of coarse steps made a 0.09 s flick three moves, which read as no speed at all folded.
       let from = at
-      let began = Date()
+      let began = Date() - (atOnce && i == 3 ? seconds / 4 : 0)
       while true {
         let e = Date().timeIntervalSince(began)
         var t = seconds > 0 ? min(1, e / seconds) : 1
