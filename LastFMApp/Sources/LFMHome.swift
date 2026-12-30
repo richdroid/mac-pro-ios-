@@ -570,7 +570,11 @@ private struct PanIndicator: View {
         let routes: [(String, Route)] = [("artist", .artist(ChartsModel.shared.entries.first(where: { $0.kind == .artists })?.artist ?? s.artist)),
                                           ("album", .album(s.artist, s.album)), ("track", .track(s))]
         for (name, r) in routes where !done.contains("\(name)|\(pane)") {
-            guard await HubWarm.rest(pushed: true) else { return }
+            // (Asked for more than once: a launch still busy after ten seconds went without, and the first tap paid for the page's
+            // types itself, 250 ms of it; run 258, hub-reopen-portrait.)
+            var rested = false
+            for _ in 0..<4 where !rested { rested = await HubWarm.rest(pushed: true) }
+            guard rested else { return }
             #if canImport(UIKit)
             // Built with his story in it (run 178, stalls-tap-artist-portrait t 13.80, the first tap's 546 ms page build:
             // 38 of 124 samples resolving types, swift_conformsToProtocol and getTypeByMangledName; t 14.34, 236 ms in the
@@ -606,6 +610,9 @@ private struct PanIndicator: View {
             done.insert("\(name)|\(pane)")
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
+        #if canImport(UIKit)
+        if size == nil, !pane { await TurnWarm.run(ground: Route.artist(s.artist).ground) }
+        #endif
     }
 }
 
@@ -629,6 +636,78 @@ private struct PanIndicator: View {
         let b = Win.bounds.size
         let size = CGSize(width: max(b.width, b.height), height: min(b.width, b.height))
         done = await OffscreenWarm.host("home w8", MetroHub(go: { _, _, _ in }).environment(\.paneLayout, true), size: size, parts: 4)
+    }
+}
+
+// What a tap does before its page is built, done once at rest and unseen (run 258: the first tap's first motion was with the render server
+// 350 ms after the lift, the second's 137, all of the difference in what is done for the first time): the turn's listeners asked,
+// the page's picture in its box, a name lifted out of it, tipped and grown as a leaving one is, and the ground laid under it. A
+// hundredth of its strength, over the very page it is a picture of, for three frames; each part in a turn of the main thread
+// of its own, and none once a finger is down.
+@MainActor enum TurnWarm {
+    private static var done = false
+    static func run(ground: ArtRef?) async {
+        guard !done, PushTurn.on, await HubWarm.rest(pushed: true),
+              let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
+              let page = TopBar.navigation()?.topViewController?.view, page.window === win else { return }
+        done = true
+        var took: [Double] = []
+        func part(_ f: () -> Void) async -> Bool {
+            guard !Task.isCancelled, HubWarm.quiet(pushed: true) else { return false }
+            let t = CACurrentMediaTime()
+            f()
+            CATransaction.flush()
+            took.append((CACurrentMediaTime() - t) * 1000)
+            try? await Task.sleep(nanoseconds: 34_000_000)
+            return true
+        }
+        guard await part({ TurnState.shared.rehearse() }) else { done = false; return }
+        let box = UIView(frame: win.bounds)
+        box.isUserInteractionEnabled = false
+        box.accessibilityElementsHidden = true
+        box.alpha = 0.01
+        var persp = CATransform3DIdentity
+        persp.m34 = -1 / (win.bounds.width * 2.2)
+        box.layer.sublayerTransform = persp
+        defer { box.removeFromSuperview() }
+        var still: UIView?
+        guard await part({
+            guard let s = page.snapshotView(afterScreenUpdates: false) else { return }
+            s.frame = page.convert(page.bounds, to: win)
+            box.addSubview(s); still = s
+            win.addSubview(box)
+        }) else { return }
+        guard await part({
+            guard let still, let bit = win.resizableSnapshotView(from: CGRect(x: 0, y: win.bounds.midY, width: 2, height: 30), afterScreenUpdates: false, withCapInsets: .zero) else { return }
+            bit.frame = CGRect(x: 24, y: win.bounds.midY, width: 120, height: 30)
+            let m = CAGradientLayer()
+            m.frame = bit.bounds
+            m.startPoint = CGPoint(x: 0, y: 0.5); m.endPoint = CGPoint(x: 1, y: 0.5)
+            m.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+            bit.layer.mask = m
+            still.addSubview(bit)
+            let a = CABasicAnimation(keyPath: "transform")
+            a.fromValue = CATransform3DIdentity
+            a.toValue = CATransform3DScale(CATransform3DMakeRotation(.pi / 5, 1, 0, 0), 1.1, 1.1, 1)
+            a.duration = 0.1
+            bit.layer.add(a, forKey: "rehearsed")
+            still.layer.add(a, forKey: "rehearsed")
+        }) else { return }
+        box.removeFromSuperview()
+        var host: UIViewController?
+        _ = await part {
+            let h = UIHostingController(rootView: AnyView(PageGround(ref: ground, laid: true).environment(\.offscreen, true)))
+            h.safeAreaRegions = []
+            h.view.frame = win.bounds
+            h.view.isUserInteractionEnabled = false
+            h.view.accessibilityElementsHidden = true
+            h.view.alpha = 0.01
+            win.insertSubview(h.view, at: 0)
+            h.view.layoutIfNeeded()
+            host = h
+        }
+        host?.view.removeFromSuperview()
+        HitchLog.shared.note("warm turn " + took.map { String(format: "%.0f", $0) }.joined(separator: " ") + " ms")
     }
 }
 

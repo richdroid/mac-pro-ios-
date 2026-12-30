@@ -484,6 +484,7 @@ struct HubView: View {
     let hub: Hub
     let panel: Int?
     @Environment(\.offscreen) private var offscreen
+    @Environment(\.paneLayout) private var pane
     var body: some View {
         Group {
             switch hub {
@@ -498,6 +499,14 @@ struct HubView: View {
         }
         .environment(\.hubName, hub == .nowPlaying ? nil : hub.word)
         .onAppear { if !offscreen { FilmReady.mark("hub-\(hub.rawValue)") } }
+        // The pages its rows open, made while it rests, when it is the first thing opened (Home and Charts see to it themselves).
+        .task(id: pane) {
+            guard !offscreen, hub != .charts else { return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            #if canImport(UIKit)
+            if !Task.isCancelled { await DetailWarm.run(pane: pane) }
+            #endif
+        }
         .background { if hub == .nowPlaying { NowBackdrop(song: Store.shared.shown) } else { Backdrop(ref: Ground.hubs.pick?.ref) } }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)

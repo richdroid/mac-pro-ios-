@@ -58,9 +58,9 @@ extension Arrival {
     // No source: own.
     static let named: UInt64 = 1_000_000_000
     // Once the page has landed and stood that long.
-    @MainActor static func stood() async -> Bool {
+    @MainActor static func stood(_ wait: UInt64 = named) async -> Bool {
         await TurnState.settled()
-        try? await Task.sleep(nanoseconds: named)
+        try? await Task.sleep(nanoseconds: wait)
         return !Task.isCancelled
     }
 }
@@ -69,8 +69,6 @@ extension Arrival {
 struct PartOrder<P: Hashable> {
     private var stood: [P]?
     mutating func close(_ there: [P]) { if stood == nil { stood = there } }
-    // Another thing's page in the same place (the next song): its parts in the order they are read, as far as they are known.
-    mutating func again(_ there: [P]) { if stood != nil { stood = there } }
     mutating func add(_ there: [P]) { if let s = stood { stood = s + there.filter { !s.contains($0) } } }
     func order(_ all: [P]) -> [P] {
         guard let s = stood else { return all }
@@ -255,12 +253,14 @@ struct StoryFigures: View {
         let world = st == nil && !said ? extra.map { ("–", $0.1) } : extra
         if let st, st.plays == 0, !held { return world }
         let none = st?.plays == 0
+        // (Never played: what everyone's figures say first, the places kept for the rest empty after them, no hole between.)
+        if none { return world + Array(repeating: (" ", " "), count: 4) }
         return [
             // "of 1,071 artists": "of your …" was the longest label and set one column folded (run 88's artist page).
-            Slot.of(none ? nil : st?.rank.map { "#\(number($0))" }, of, known: st != nil, held: held),
-            Slot.of(none ? nil : st?.first.map(dateShort), "first played", known: st != nil, held: held),
-            Slot.of(none ? nil : st?.last.map(ago), "last played", known: st != nil, held: held),
-            Slot.of(none ? nil : st?.secs.map(duration), "listening", known: st != nil, held: held),
+            Slot.of(st?.rank.map { "#\(number($0))" }, of, known: st != nil, held: held),
+            Slot.of(st?.first.map(dateShort), "first played", known: st != nil, held: held),
+            Slot.of(st?.last.map(ago), "last played", known: st != nil, held: held),
+            Slot.of(st?.secs.map(duration), "listening", known: st != nil, held: held),
         ].compactMap { $0 } + world
     }
 }
@@ -413,6 +413,8 @@ struct TidePlace: View {
     var known = true
     // Part of its page's entrance (Enters).
     var entrance: Int? = nil
+    // Kept even when there turns out to be no tide (what stands under it is on the page already).
+    var firm = true
     @Environment(\.placesSaid) private var said
     // Two years of nothing much, to be as tall as any.
     private static let stand: Story = {
@@ -422,8 +424,9 @@ struct TidePlace: View {
     // The page named its places before the story was in.
     @State private var held = false
     var body: some View {
-        let keep = held || (said && story == nil)
+        let waits = held || (said && story == nil)
         let there = story.map { $0.plays > 0 && $0.months.values.filter { $0 > 0 }.count >= 2 } ?? false
+        let keep = waits && (firm || there || story == nil)
         if keep || there {
             ZStack(alignment: .topLeading) {
                 if keep { YourTide(story: Self.stand, tint: .clear).hidden().accessibilityHidden(true) }
@@ -431,7 +434,7 @@ struct TidePlace: View {
                     if let entrance { YourTide(story: story, tint: tint, known: known).enters(entrance) } else { YourTide(story: story, tint: tint, known: known) }
                 }
             }
-            .onChange(of: keep, initial: true) { _, k in if k, !held { held = true } }
+            .onChange(of: waits, initial: true) { _, k in if k, !held { held = true } }
         }
     }
 }

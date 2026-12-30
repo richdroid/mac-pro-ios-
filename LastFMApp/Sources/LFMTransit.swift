@@ -470,6 +470,14 @@ struct W8TiltBody<L: View>: View {
             }
         }
     }
+    // Whoever listens for a turn is asked once, at rest, with nothing changed: the first turn after a launch found them all
+    // unasked, and drew the page being left again under the first tap (run 258, tap-twice-portrait: the ground under it 266 ms
+    // after the first motion, 53 at the second tap).
+    func rehearse() {
+        guard quiet, quietNow, calm else { return }
+        quiet = false; quiet = true
+        calm = false; calm = true
+    }
     // Waits until no page is turning (polled: callers are a page's tasks, never a frame).
     static func settled() async { while !(await MainActor.run { TurnState.shared.quiet }) { try? await Task.sleep(nanoseconds: 50_000_000) } }
 }

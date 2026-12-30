@@ -177,7 +177,7 @@ struct NowPlayingHub: View {
         }
         .environment(\.placesSaid, said)
         .task(id: store.shown?.id) { if let s = store.shown { stats.load(s) } }
-        .task { if await Arrival.stood(), !stats.answered { Arrival.fade { said = true } } }
+        .task { if await Arrival.stood(400_000_000), !stats.answered { Arrival.fade { said = true } } }
     }
 
     // `whole` (the phone's pivot): the song's own figures, tags, words and the songs like it stand under it on the first page.
@@ -279,8 +279,15 @@ private struct WhenFigures {
     // One grid, six facts, equal columns, each fact once (12-24: four across and under them two and two, no column over
     // another). What everyone plays and his share of it are the line under the grid. Until the story is known its places are
     // named, not filled; the same for Last.fm's.
-    @MainActor static func six(_ mine: Int?, _ story: Story?, noun: String, _ fifth: (String?, String), listeners: Int?) -> [(String, String)] {
+    // Never played: what there is to say first, the places of what there isn't empty after it (`firm`) or not there at all.
+    @MainActor static func six(_ mine: Int?, _ story: Story?, noun: String, _ fifth: (String?, String), listeners: Int?, firm: Bool = true) -> [(String, String)] {
         let known = story != nil, st = story.flatMap { $0.plays > 0 ? $0 : nil }, answered = NowStats.shared.answered
+        if story?.plays == 0 {
+            let some = [Slot.of(mine.map(number), mine == 1 ? "your play" : "your plays", known: answered, held: false),
+                        fifth.1 == "length" ? Slot.of(fifth.0, fifth.1, known: answered, held: false) : nil,
+                        Slot.of(listeners.map(compact), "listeners", known: answered, held: false)].compactMap { $0 }
+            return some + Array(repeating: (" ", " "), count: firm ? 6 - some.count : 0)
+        }
         return [
             Slot.of(mine.map(number), mine == 1 ? "your play" : "your plays", known: known && answered, held: true),
             Slot.of(st?.first.map(dateShort), "first played", known: known, held: true),
@@ -308,6 +315,9 @@ struct NowSong: View {
     private var store: Store { Store.shared }
     @State private var late = false
     @State private var mixIn = false
+    // The page had given up waiting, and shown the rest, before the story was in: the story's places are kept whatever it says.
+    @State private var firm = false
+    @State private var song = 0
     private enum Part: Hashable { case average, tags, about, similar, name, mix, ways }
     @State private var order = PartOrder<Part>()
     @Environment(\.placesSaid) private var said
@@ -324,13 +334,19 @@ struct NowSong: View {
         if let s = store.shown {
             let answered = stats.answered || late, moreIn = stats.moreIn || late
             let length = stats.track?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) }
-            BigFigures(items: WhenFigures.six(SongStats.mine, stats.trackStory, noun: "songs", (length, "length"), listeners: stats.track?.listeners), below: true, typical: Slot.typical("songs"))
+            BigFigures(items: WhenFigures.six(SongStats.mine, stats.trackStory, noun: "songs", (length, "length"), listeners: stats.track?.listeners, firm: firm), below: true, typical: Slot.typical("songs"))
                 .padding(.horizontal, S.margin)
-                .task { try? await Task.sleep(nanoseconds: Arrival.patience); await TurnState.settled(); if !late { Arrival.fade { order.close(mixIn ? there : there.filter { $0 != .mix }); late = true } } }
+                .task(id: song) {
+                    try? await Task.sleep(nanoseconds: Arrival.patience)
+                    await TurnState.settled()
+                    guard !Task.isCancelled, !late else { return }
+                    Arrival.fade { firm = stats.trackStory == nil; order.close(mixIn ? there : there.filter { $0 != .mix }); late = true }
+                }
                 .onChange(of: there) { _, t in order.add(t) }
-                .onChange(of: stats.whose) { _, _ in order.again(there) }
+                // Another song: its page arrives from the top as this one did.
+                .onChange(of: stats.whose) { was, _ in if !was.isEmpty { late = false; firm = false; order = PartOrder(); song += 1 } }
             // His tide with the song, as its own page draws it: on the first page, where that page's other parts now are.
-            TidePlace(story: stats.trackStory, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil)
+            TidePlace(story: stats.trackStory, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil, firm: firm)
             ForEach(order.order(there), id: \.self) { part in
                 switch part {
                 case .average: if let average { average.waits(for: stats.trackStory != nil || said || late) }
