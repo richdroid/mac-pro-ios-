@@ -118,6 +118,8 @@ r) OLD=$PWD/../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app
   say "BY THE SIMULATOR'S PUSH, closed"; P=$(pid_); kill -9 $P; sleep 8; push "the Mac's wake alone" "$(plan)" 40; say "running now: pid $(pid_)"; P=$(pid_); [ -n "$P" ] && kill -9 $P
   say "waiting for the ring"; until_s 100; shot r-alarm-at-90; say "a minute and a half in"; ctl stop; sleep 5; xcrun simctl terminate "$DEVICE" $APP
   T 60 xcrun simctl spawn "$DEVICE" log show --last 6m --style compact --predicate 'process == "mobiletimerd"' 2>/dev/null | grep -i "alert" | cut -c1-200 > dist/r-os.log;;
+# v. The new build over that state (after r): it sets the lost ones again by itself, each once, and touches nothing the second time.
+v) ctl new_quiet > /dev/null; T 400 xcrun simctl install "$DEVICE" "$OLD"; lose; T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app; open_ -tab 0; say "the new build opened"; open_ -tab 0; say "and again"; trace;;
 esac; }
 # (The phone locked can't be filmed: neither WebDriverAgent nor Device Hub locks this simulator. In order: h first, i last.)
 POSE=folded; permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }
