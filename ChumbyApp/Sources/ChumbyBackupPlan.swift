@@ -313,11 +313,16 @@ enum BackupPlan {
         var armed = ahead.map { row($0.0, $0.1) } + againAhead.map { row($0, false, again: true) } + shownAhead.map { row($0, false, show: true) }
         armed.sort { ($0["fire"] as? Int ?? 0) < ($1["fire"] as? Int ?? 0) }
         let nextLive: Date? = ahead.filter { live?.contains($0.0.id) ?? true }.map { $0.0.fireAt }.min()
+        // 12-30: "armed for" the day after tomorrow's alarm was said for hours with the next ring's gone from iOS. An alarm
+        // missing before the first one listed is a failure, by its time (for a ring under way a Stop may have taken it: `lost`).
+        let all = primary + early + again, missing = live.map { l in all.filter { $0.fireAt > now && !l.contains($0.id) }.map(\.fireAt) } ?? []
+        let first = lost(all, listed: live, now: now).map(\.fireAt).min()
         var summary: String
         if !enabled { summary = "backup off in settings" }
         else if auth != "authorized" { summary = "backup not authorized (\(auth))" }
         else if !failures.isEmpty { summary = "backup FAILED: " + failures.joined(separator: "; ") }
-        else if let next = nextLive { summary = "backup armed for " + clock(next) }
+        else if let first, nextLive.map({ first < $0 }) ?? true { summary = "backup FAILED: " + clock(first) + " not listed by AlarmManager" + (nextLive.map { ", next armed " + clock($0) } ?? "") }
+        else if let next = nextLive { summary = "backup armed for " + clock(next) + (missing.min().map { "; \(missing.count) not listed, first " + clock($0) } ?? "") }
         else if ahead.isEmpty { summary = "no backup to arm" + (note.map { ": " + $0 } ?? "") }
         else { summary = "backup FAILED: scheduled but not listed by AlarmManager" }
         if enabled, auth == "authorized", !failures.isEmpty, let next = nextLive { summary += ", still armed for " + clock(next) }

@@ -2564,6 +2564,44 @@ do {
     let part = [one(tomorrow, 90), one(tomorrow.addingTimeInterval(3600), 90, "Other")]
     let some = BackupPlan.lost(part, listed: [part[0].id], now: w)
     expect(some == [part[1]], "only the ones missing")
+    // his 12-30, after a save and after a skip: 26 kept and 7 listed, then a ring moved, then one skipped. Every lane's pass
+    // sets all that iOS lacks, whichever ring changed, and what is told never passes over the nearest one missing.
+    do {
+        typealias Lanes = [[BackupPlan.Entry]]
+        let day = 86400.0, n = w.addingTimeInterval(-3600)
+        func pass(_ kept: Lanes, _ rings: [BackupPlan.Ring], _ ios: inout Set<UUID>) -> Lanes {
+            let listed = Array(ios)
+            return kept.indices.map { i in
+                let want = i == 0 ? BackupPlan.earlyRings(rings) : i == 1 ? rings : BackupPlan.againRings(rings, slot: i - 2, now: n)
+                let r = BackupPlan.reconcile(kept: kept[i], wanted: want, delay: i == 1 ? 1 : 0, now: n, listed: listed)
+                ios.formUnion(r.add.map(\.id)); ios.subtract(r.cancel.map(\.id))
+                return r.entries
+            }
+        }
+        func told(_ l: Lanes, _ ios: Set<UUID>) -> String {
+            BackupPlan.report(primary: l[1], early: l[0], again: l.dropFirst(2).flatMap { $0 }, live: Array(ios), auth: "authorized", failures: [], now: n, clock: { "+\(Int($0.timeIntervalSince(w)))" })["summary"] as? String ?? ""
+        }
+        func ring(_ s: Double) -> BackupPlan.Ring { BackupPlan.Ring(at: w.addingTimeInterval(s), name: "Work", lead: 240) }
+        let week = (0..<6).map { ring(Double($0) * day) }, blank = Lanes(repeating: [], count: 2 + BackupPlan.againLeads.count)
+        for (what, rings) in [("nothing changed", week), ("a ring moved", [ring(1200)] + week.dropFirst()), ("a ring skipped", Array(week.dropFirst()))] {
+            var ios = Set<UUID>()
+            let kept = pass(blank, week, &ios)
+            expect(Set(kept.flatMap { $0 }.map(\.id)) == ios && told(kept, ios) == "backup armed for +90", "\(what): all set to begin with: \(told(kept, ios))")
+            // only the third ring's alarms left
+            ios = Set(kept.flatMap { $0 }.filter { $0.ringAt == week[2].at }.map(\.id))
+            expect(told(kept, ios) == "backup FAILED: +90 not listed by AlarmManager, next armed +\(Int(2 * day) + 90)", "\(what): the nearest one missing is a failure, by its time: \(told(kept, ios))")
+            let after = pass(kept, rings, &ios), held = after.flatMap { $0 }
+            expect(Set(held.map(\.id)) == ios && held.count == ios.count, "\(what): one pass, and iOS has every one that is held")
+            expect(Set(held.map(\.ringAt)) == Set(rings.map(\.at)) && Set(held.map(\.fireAt)).count == held.count, "\(what): each ring has its own, each once")
+            expect(told(after, ios) == "backup armed for +\(Int(rings[0].at.timeIntervalSince(w)) + 90)", "\(what): then armed for the nearest: \(told(after, ios))")
+            var once = ios
+            expect(pass(after, rings, &once) == after && once == ios, "\(what): and the next pass changes nothing")
+        }
+        var ios = Set<UUID>()
+        let kept = pass(blank, week, &ios)
+        ios.remove(kept[1][0].id)
+        expect(told(kept, ios) == "backup armed for +90; 1 not listed, first +300", "the first there, the second missing: both said: \(told(kept, ios))")
+    }
     // who counts as him: the app opened, never the alarm over it
     var door = RingOne.Door()
     expect(door.active(), "launched: he opened it")
