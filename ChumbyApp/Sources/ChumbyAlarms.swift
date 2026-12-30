@@ -431,8 +431,7 @@ struct RingingCard: View {
                 // Snooze narrows to nothing while Stop widens into the room it leaves. Its glass is its own capsule, sized by
                 // the frame, so the glass narrows with it rather than vanishing; the word fades out before the frame reaches
                 // it. Never narrower than "Snooze" until it goes.
-                // (None while the iPhone's own alarm is up: one Stop on the screen. The card still opens the page.)
-                if !model.phoneAlarmUp { HStack(spacing: 0) {
+                HStack(spacing: 0) {
                     Button { model.ringSnooze() } label: {
                         Label("Snooze", systemImage: "water.waves").labelStyle(.titleAndIcon).lineLimit(1).fixedSize()
                             .opacity(snoozed ? 0 : 1)
@@ -463,7 +462,6 @@ struct RingingCard: View {
                 // Stop still takes a press while a Snooze is on its way (a Snooze hit by mistake half asleep must never
                 // lock Stop out for the fourteen seconds the Chumby is given); the desk sends it at once.
                 .opacity(model.ringWorking != nil ? 0.45 : 1).allowsHitTesting(!model.ringStopping)
-                .transition(.opacity) }
                 if let f = model.failed("ring") { FailNote(text: f) }
             }
             .padding(16)

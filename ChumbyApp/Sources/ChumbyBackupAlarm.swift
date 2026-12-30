@@ -830,7 +830,8 @@ struct ChumbyPhoneAlarmStopIntent: ChumbyRingKey {
     init() {}
     init(alarm: UUID) { self.alarm = alarm.uuidString }
     func perform() async throws -> some IntentResult {
-        await ChumbyRingActions.stop(from: "alarm", alarm: alarm ?? "")
+        let ring = alarm.flatMap(UUID.init).flatMap { BackupPlan.decode($0) }.map { Double($0.minute) * 60 }
+        await ChumbyRingActions.stop(from: "alarm", alarm: alarm ?? "", rang: ring)
         switch ChumbyRingActions.lastOut {
         // the Chumby still rings, or may: the alarm back up, so Stop is there again (gate, 12-11)
         case .failed?, .unconfirmed?: await ChumbyBackupAlarm.shared.reshow()

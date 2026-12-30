@@ -158,12 +158,13 @@ final class ChumbyModel: ObservableObject {
         return true
         #endif
     }
-    // The iPhone's own alarm began to sound, or went. While it is up it has the keys, and Home's ringing card has none.
-    @Published private(set) var phoneAlarmUp = false
-    func phoneAlarmChanged() {
-        let up = ChumbyBackupAlarm.shared.up
-        if up != phoneAlarmUp { withAnimation(.easeOut(duration: 0.2)) { phoneAlarmUp = up } }
-        ringAsk()
+    // The iPhone's own alarm began to sound, or went.
+    func phoneAlarmChanged() { ringAsk() }
+    // A key of the app's pressed: said before he is, so no page comes up to ask for the press just made, and the iPhone's
+    // alarm, if it is up, waits for the answer (12-30: Stop on Home's card with it up brought the page up under his thumb).
+    private func ringPressedHere() {
+        ringHere()
+        if ChumbyBackupAlarm.shared.up { ChumbyBackupAlarm.shared.pressed() }
     }
     // How the newest rings ended, by the Chumby's own notes, read as a ring went quiet (watchRing): the page's last words.
     @Published private(set) var ringEnds: [RingEnd] = []
@@ -1091,10 +1092,10 @@ final class ChumbyModel: ObservableObject {
         let was = sys.ring
         hold(RingDesk.longest + 2)
         let tapped = Date().timeIntervalSince1970
-        ringHere()
         pressElsewhere = false
         stopInFlight = true
         withAnimation(.easeOut(duration: 0.2)) { ringWorking = "Stopping…" }
+        ringPressedHere()
         guard api != nil else { stopInFlight = false; ringWorking = nil; fail("ring", "Didn’t stop. \(ChumbyWords.notAnswering)."); return Task { false } }
         let ring = ringPressed
         return Task {
@@ -1149,10 +1150,10 @@ final class ChumbyModel: ObservableObject {
     @discardableResult func ringSnoozeTask() -> Task<Bool, Never> {
         tick()
         let was = sys.ring
-        ringHere()
         pressElsewhere = false
         // "Snoozing…" until the Chumby says so, then its own time: never a guessed "Snoozed until" (gate, 11-18).
         withAnimation(.easeOut(duration: 0.2)) { ringWorking = "Snoozing…" }
+        ringPressedHere()
         let began = Date()
         hold(RingDesk.longest + 2)
         guard api != nil else { ringWorking = nil; withAnimation(Self.ringSpring) { sys.ring = was; snoozedAt = nil }; fail("ring", "Didn’t snooze. \(ChumbyWords.notAnswering)."); return Task { false } }

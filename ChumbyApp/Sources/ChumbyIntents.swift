@@ -779,11 +779,14 @@ enum ChumbyRingActions {
     // and the card said "Snoozing…" only after the backup's re-plan and its report to the Mac too. Now the card says the
     // press at once, alongside the send (never after it), and shows the Chumby's answer the moment it comes; the backup
     // and the Mac's word follow.
-    @discardableResult static func stop(from: String = "card", alarm: String? = nil) async -> String? {
-        let began = Date(), name = ChumbyRingCard.name, tie = RingSend.Tie(name: name, at: ChumbyRingCard.rang)
+    @discardableResult static func stop(from: String = "card", alarm: String? = nil, rang ringAt: Double? = nil) async -> String? {
+        // (No card, as when the Mac is out of reach too: the ring is the alarm's own. Without its time a Stop that got through
+        // after a minute was taken for another ring's, and not sent; on film, 12-30.)
+        let rang = ChumbyRingCard.rang ?? ringAt
+        let began = Date(), name = ChumbyRingCard.name, tie = RingSend.Tie(name: name, at: rang)
         async let shown: Void = ChumbyRingCard.change { $0.working = "Stopping…"; $0.problem = nil; $0.beat = nil }
         await RingBackup.press(alarm)
-        let out = await RingDesk.shared.press(.stop)
+        let out = await RingDesk.shared.press(.stop, at: rang)
         await shown
         lastOut = out
         var said: String?

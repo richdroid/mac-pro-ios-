@@ -93,6 +93,10 @@ n) upright; ring one; film n-no-answer-open; shots 170; until_s 185; ctl down; u
 o) upright; ring one; front com.apple.Preferences; film o-no-answer-away; shots 95; ctl down; until_s 128; alarm_stop; shots 136 160; until_s 200; shot o-200; alarm_stop; shots 260 325; ctl up; cut_;;
 # k. The page closed by him, then one press on Stop on Home's ringing card.
 k) upright; ring one; film k-home-stop; shots 8; until_s 20; tap "Close"; sleep 4; shot k-home; tap "Stop"; for k in 1 2 3 4; do shot k-stopping-$k; done; shots 50 135; cut_;;
+# p. The app left open with nobody there, the iPhone's alarm up over it: one press on Stop on Home's ringing card. m. The same, the
+# thumb held on it for most of a second.
+p) upright; ring one; film p-home-stop-alarm; until_s 215; shot p-before; touch 0.668 0.804; say "touched Home's Stop"; for k in 1 2 3 4; do shot p-stopping-$k; done; shots 235 300; cut_;;
+m) upright; ring one; film m-home-stop-held; until_s 215; shot m-before; T 30 $D "$DEVICE" touch 0.668 0.804 0.8; say "held Home's Stop"; for k in 1 2 3 4; do shot m-stopping-$k; done; shots 235 300; cut_;;
 # b. Alarms lost under 364, this build put over it and opened: the alarm set again sounds; Stop, and quiet.
 b) upright; OLD=$PWD/../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app
   open_() { T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP "$@" > /dev/null; sleep ${W:-10}; }
