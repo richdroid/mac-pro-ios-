@@ -148,7 +148,8 @@ def pick():  # an episode chosen, the page after it; the list closed by its own 
     back(f); f.screen('closed by its own row')
     f.tap('^Other episodes', rest=2.5); at = row(f, '^12. Fog Signal')
     if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('the next one thrown over it'); f.wait('S2 E12 · ', 14); time.sleep(3); f.screen('and the page on that')
-    f.end()
+    f.tab('Remote', 3); f.tap('^Episodes, S2', rest=3); f.screen("the Remote's list, the same ticks")
+    get('/set?left=8'); f.say('S2 E12 to its end, and the next by itself'); f.wait('S2 E13', 25); time.sleep(4); f.screen('E12 watched'); f.end()
 def back(f):  # up to the list's own row, however many swipes, and closed by it
     n = 0
     while n < 12 and not f.find('^Choose an episode', top=.12 if POSE == 'open' else .64, foot=.9): f.scroll(); n += 1
