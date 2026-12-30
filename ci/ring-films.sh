@@ -118,7 +118,7 @@ r) OLD=$PWD/../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app
 esac; }
 # (The phone locked can't be filmed: neither WebDriverAgent nor Device Hub locks this simulator. In order: h first, i last.)
 POSE=folded; permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }
-for x in $(cat ci/ring-scenes.txt); do scene_ $x; done
+for x in $(cat ci/ring-scenes.txt); do scene_ $x; cp /tmp/ring-stand.log dist/; gh release upload ring-1229 dist/ring-stand.log --clobber; done
 
 cp /tmp/mock.log dist/mock.log; trace
 xcrun simctl spawn "$DEVICE" log show --last 40m --style compact --predicate 'subsystem CONTAINS[c] "alarm" OR process CONTAINS[c] "alarm" OR process == "ClockAngel"' 2>/dev/null | grep -i -E "chumby|alert|fire|schedul|cancel" | tail -1500 > dist/os-alarms.log

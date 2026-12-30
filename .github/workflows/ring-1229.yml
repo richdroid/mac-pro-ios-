@@ -49,6 +49,8 @@ jobs:
       - name: Rings
         continue-on-error: true
         timeout-minutes: 140
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash ci/ring-films.sh
       - name: Publish
         if: always()
@@ -58,7 +60,7 @@ jobs:
         run: |
           mkdir -p dist
           (cd dist && zip -qr ../logs.zip . -i '*.log' '*.txt' '*.png'; true)
-          { echo "$GITHUB_SHA ${{ job.status }}"; ls -l logs.zip dist/*.mp4; } > status.txt
+          { echo "$GITHUB_SHA ${{ job.status }}"; ls -l logs.zip dist/*.mp4 || true; } > status.txt
           gh release view ring-1229 >/dev/null 2>&1 || gh release create ring-1229 --target "$GITHUB_SHA" --prerelease --title "Rings (ring-1229)" --notes "Branch-only logs and films. Not a build to install."
           for f in logs.zip dist/*.mp4 status.txt; do
             [ -f $f ] || continue
