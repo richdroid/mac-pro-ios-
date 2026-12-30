@@ -205,6 +205,8 @@ struct Figure: View {
     // The longest figure of its grid at `size`: every column is as wide, so they all take the size the longest can have.
     var widest: CGFloat = 0
     @Environment(\.entranceIndex) private var entrance
+    // Its page says what it is still waiting for (PlacesSaid).
+    @Environment(\.placesSaid) private var said
     // A change against the span before, "↑ 12%": the arrow two thirds of the figure's size beside it, as Charts draws it
     // (title3 beside 30 pt), so the report and Charts say and draw it one way.
     private var arrow: String? { value.hasPrefix("↑ ") ? "↑" : value.hasPrefix("↓ ") ? "↓" : nil }
@@ -217,7 +219,7 @@ struct Figure: View {
             Group {
                 if widest > 80 {
                     ViewThatFits(in: .horizontal) { sized(1); sized(0.93); sized(0.86); sized(0.79); sized(0.72) }
-                } else { said(size) }
+                } else { figure(size) }
             }
                 .opacity(pending ? 0 : 1)
                 // One height whatever the shrink, so labels in a row of figures share a line.
@@ -231,10 +233,11 @@ struct Figure: View {
         .animation(.linear(duration: 0.25), value: pending)
         // The value and its label enter together, once the page has landed and the value is known (Enters): never a faint
         // label standing alone, never a figure cut in (run 173 review, #34: the folded artist page's six labels stood bare).
-        .enters(entrance, ready: !pending)
+        // Only when the wait has gone on for a second does the label come first, faint, so the place is not a hole in the page.
+        .enters(entrance, ready: !pending || said)
         .accessibilityElement(children: .combine)
     }
-    private func said(_ size: CGFloat) -> some View {
+    private func figure(_ size: CGFloat) -> some View {
         HStack(spacing: 4) {
             if let arrow { Text(arrow).font(.zune(size: size * 0.67)).foregroundStyle(.white) }
             Text(arrow == nil ? value : String(value.dropFirst(2))).font(.zune(size: size, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
@@ -242,7 +245,7 @@ struct Figure: View {
         }
     }
     // As wide as the grid's longest would be at this size, so every figure of it chooses the same one.
-    private func sized(_ k: CGFloat) -> some View { said(size * k).frame(minWidth: widest * k, alignment: .leading) }
+    private func sized(_ k: CGFloat) -> some View { figure(size * k).frame(minWidth: widest * k, alignment: .leading) }
 }
 
 extension View {

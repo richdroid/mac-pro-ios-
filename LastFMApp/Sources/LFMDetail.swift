@@ -46,6 +46,57 @@ struct WaitsFor: ViewModifier {
         content.opacity(on ? 1 : 0).animation(.linear(duration: W8.fadeIn), value: on).allowsHitTesting(on).accessibilityHidden(!on)
     }
 }
+// A page that has stood a second with something of it still missing says what is coming: the labels of the figures it waits for,
+// faint, in the places the figures will take. From then on every place on it is kept for the visit, whatever comes for it, so
+// what is being read stays where it is (run 255, a song's page folded: its figures, its tide and its words each pushed the rest
+// about as they came).
+private struct PlacesSaidKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var placesSaid: Bool { get { self[PlacesSaidKey.self] } set { self[PlacesSaidKey.self] = newValue } }
+}
+extension Arrival {
+    // No source: own.
+    static let named: UInt64 = 1_000_000_000
+    // Once the page has landed and stood that long.
+    @MainActor static func stood() async -> Bool {
+        await TurnState.settled()
+        try? await Task.sleep(nanoseconds: named)
+        return !Task.isCancelled
+    }
+}
+// The parts of a page in the order they are read, until the page has given up waiting (Arrival.patience) and shown what it has:
+// what comes after that comes under what is there, never over it.
+struct PartOrder<P: Hashable> {
+    private var stood: [P]?
+    mutating func close(_ there: [P]) { if stood == nil { stood = there } }
+    // Another thing's page in the same place (the next song): its parts in the order they are read, as far as they are known.
+    mutating func again(_ there: [P]) { if stood != nil { stood = there } }
+    mutating func add(_ there: [P]) { if let s = stood { stood = s + there.filter { !s.contains($0) } } }
+    func order(_ all: [P]) -> [P] {
+        guard let s = stood else { return all }
+        return s.filter(all.contains) + all.filter { !s.contains($0) }
+    }
+}
+// What a figure of a grid is, as far as is known: its value; its place, named, while it is asked for; and, when there turns out to be
+// none, nothing at all, or a place left empty if the grid already stands (`held`).
+enum Slot {
+    static func of(_ value: String?, _ label: String, known: Bool, held: Bool) -> (String, String)? {
+        if let value { return (value, label) }
+        if !known { return ("–", label) }
+        return held ? (" ", " ") : nil
+    }
+    // "of your 5,254 songs", the widest label a story's grid has: with the count it had last time while the story is read.
+    @MainActor private static var counts: [String: Int] = [:]
+    @MainActor static func ofYour(_ noun: String, _ st: Story?) -> String {
+        if let st, st.of > 0 {
+            if counts[noun] != st.of { counts[noun] = st.of; UserDefaults.standard.set(st.of, forKey: "of.your." + noun) }
+            return "of your \(number(st.of)) \(noun)"
+        }
+        let n = counts[noun] ?? UserDefaults.standard.integer(forKey: "of.your." + noun)
+        return n > 0 ? "of your \(number(n)) \(noun)" : "of your \(noun)"
+    }
+    static func typical(_ noun: String) -> String { "of your 9,999 " + noun }
+}
 extension View {
     // Drawn (faded in where it stands) once `on`: everything above it on the page has settled.
     func waits(for on: Bool) -> some View { modifier(WaitsFor(on: on)) }
@@ -150,17 +201,25 @@ struct StoryFigures: View {
     // The big "your plays" alone, the grid alone, or both (beside a cover upright the grid goes under it, full width).
     enum Part { case all, hero, grid }
     var part: Part = .all
+    @Environment(\.placesSaid) private var said
+    // The page named its places before the story was in: they are kept for the visit.
+    @State private var held = false
     var body: some View {
         let st = story
         VStack(alignment: .leading, spacing: S.inner) {
             if part != .grid { hero(st) }
             if part != .hero { grid(st) }
         }
+        .onChange(of: said && st == nil, initial: true) { _, w in if w, !held { held = true } }
     }
     @ViewBuilder private func hero(_ st: Story?) -> some View {
             VStack(alignment: .leading, spacing: S.pair) {
                 // Its place held until known, never a big dash (review 2026-11-14, item 4); none yet is a first listen.
-                if st?.plays == 0 {
+                if st?.plays == 0, held {
+                    // (In the place the page has been keeping for a figure.)
+                    Text("0").font(.zune(size: WP.pt(64), .thin)).lineLimit(1).hidden()
+                        .overlay(alignment: .bottomLeading) { Text("first listen").font(.zune(size: WP.flat() ? 42.667 : WP.pt(30), .light)).foregroundStyle(.white).lineLimit(1).fixedSize() }
+                } else if st?.plays == 0 {
                     // Words, not a figure, at the size of the figures beside it (Figure's 30 px: 24 pt), on up to two lines, never
                     // cut ("first list…", run 157 lfm-track folded). At 42.667 px it stood as large as a title (12-23).
                     Text("first listen").font(.zune(size: WP.flat() ? 42.667 : WP.pt(30), .light)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -175,32 +234,34 @@ struct StoryFigures: View {
                 }
                 // PhoneTextSubtleStyle (20 px Regular, the subtle colour), as every label under a figure is Regular: under the
                 // big ones it was Light, and read fainter than the small figures' labels beside it.
-                Text(st?.plays == 1 ? "your play" : "your plays").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle).opacity(st?.plays == 0 ? 0 : 1)
+                Text(st?.plays == 1 ? "your play" : "your plays").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle).opacity(st?.plays == 0 ? 0 : st == nil ? 0.45 : 1)
             }
             // No fade of its own: the page sets it at once before its turn-in is pictured, and with WinJS's fadeIn when it
             // lands after (fidelity-audit-1214 F24: a 0.2 s fade here was mid-way when the turn-in's picture was taken 50 ms
             // after the story came, so the page turned in with a hole and the figure popped in at the swap).
             // His plays lead the page's entrance (Enters): hidden, its place kept, until the page has landed and the story is
             // in, then risen in first, the grid's figures after it (run 173 review, #34).
-            .enters(0, ready: st != nil)
+            .enters(0, ready: st != nil || said)
             .accessibilityElement(children: .combine)
     }
+    // One grid from the first frame, waiting or filled: the same places in the same columns ("–", drawn as nothing or as a
+    // faint label, until each is known), Last.fm's shown no sooner than the phone's own.
     @ViewBuilder private func grid(_ st: Story?) -> some View {
-            if st == nil {
-                // His figures' places held from the first frame ("–"), the same slots the story fills (run 107 gate: the
-                // grid appeared in one frame ~0.3 s after every push).
-                FigureGrid(items: [("–", "of your \(noun)"), ("–", "first played"), ("–", "last played"), ("–", "listening")] + extra)
-            } else if let st, st.plays > 0 {
-                FigureGrid(items: [
-                    // "of 1,071 artists": "of your …" was the longest label and set one column folded (run 88's artist page).
-                    st.rank.map { ("#\(number($0))", "of your \(number(st.of)) \(noun)") },
-                    st.first.map { (dateShort($0), "first played") },
-                    st.last.map { (ago($0), "last played") },
-                    st.secs.map { (duration($0), "listening") },
-                ].compactMap { $0 } + extra)
-            } else if !extra.isEmpty {
-                FigureGrid(items: extra)
-            }
+        let items = figures(st)
+        if !items.isEmpty { FigureGrid(items: items, typical: st == nil || held ? Slot.typical(noun) : "") }
+    }
+    private func figures(_ st: Story?) -> [(String, String)] {
+        let of = Slot.ofYour(noun, st)
+        let world = st == nil && !said ? extra.map { ("–", $0.1) } : extra
+        if let st, st.plays == 0, !held { return world }
+        let none = st?.plays == 0
+        return [
+            // "of 1,071 artists": "of your …" was the longest label and set one column folded (run 88's artist page).
+            Slot.of(none ? nil : st?.rank.map { "#\(number($0))" }, of, known: st != nil, held: held),
+            Slot.of(none ? nil : st?.first.map(dateShort), "first played", known: st != nil, held: held),
+            Slot.of(none ? nil : st?.last.map(ago), "last played", known: st != nil, held: held),
+            Slot.of(none ? nil : st?.secs.map(duration), "listening", known: st != nil, held: held),
+        ].compactMap { $0 } + world
     }
 }
 
@@ -342,6 +403,36 @@ struct YourTide: View {
     }
     @ViewBuilder private func shape(_ few: Bool, _ c: Color) -> some View {
         if few { SparseTide(months: story.months, tint: c) } else { Tide(months: story.months, tint: c) }
+    }
+}
+
+// The tide on a page that may still be waiting for it: its place kept, empty, once the page has named what it waits for.
+struct TidePlace: View {
+    let story: Story?
+    let tint: Color
+    var known = true
+    // Part of its page's entrance (Enters).
+    var entrance: Int? = nil
+    @Environment(\.placesSaid) private var said
+    // Two years of nothing much, to be as tall as any.
+    private static let stand: Story = {
+        let m = LocalDay.month(LocalDay.today)
+        return Story(plays: 600, of: 0, months: Dictionary(uniqueKeysWithValues: (0..<24).map { (m - $0, 25) }))
+    }()
+    // The page named its places before the story was in.
+    @State private var held = false
+    var body: some View {
+        let keep = held || (said && story == nil)
+        let there = story.map { $0.plays > 0 && $0.months.values.filter { $0 > 0 }.count >= 2 } ?? false
+        if keep || there {
+            ZStack(alignment: .topLeading) {
+                if keep { YourTide(story: Self.stand, tint: .clear).hidden().accessibilityHidden(true) }
+                if there, let story {
+                    if let entrance { YourTide(story: story, tint: tint, known: known).enters(entrance) } else { YourTide(story: story, tint: tint, known: known) }
+                }
+            }
+            .onChange(of: keep, initial: true) { _, k in if k, !held { held = true } }
+        }
     }
 }
 
@@ -555,7 +646,7 @@ struct ArtistPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .artist, artist: name, album: cover?.album ?? "", image: cover?.url))) { EmptyView() }
         } rest: {
-            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil).enters(8) }
+            TidePlace(story: story, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil, entrance: 8)
             // The songs come with the tide over them, never before it, and never over a place the tide has yet to take (run
             // 185, O2, open flat: the list stood under an empty 240 pt for 0.4 s before "your tide" came into it; the songs'
             // entrance was decided before there were any, so they were simply there, while the tide's began as it arrived).
@@ -771,7 +862,7 @@ struct AlbumPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .album, artist: artist, album: album, image: image))) { EmptyView() }
         } rest: {
-            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil).enters(8) }
+            TidePlace(story: story, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil, entrance: 8)
             // The songs once, in the order they will keep: the album's own when Last.fm has said it (the list landed in his
             // order, Second Nature, Neon Rain, and turned into the album's, Seventeen, Rooftops; run 185, second review 4).
             tracks(ref).enters(9).waits(for: allIn)
@@ -888,6 +979,18 @@ struct TrackPage: View {
     @State private var infoIn: Bool
     @State private var similarIn: Bool
     @State private var late = false
+    @State private var said = false
+    // Under the tide, in the order they stand (PartOrder).
+    private enum Part: Hashable { case about, similar, ways }
+    @State private var order = PartOrder<Part>()
+    private var there: [Part] {
+        var p: [Part] = []
+        if let info, info.summary != nil || !info.tags.isEmpty { p.append(.about) }
+        if !similar.isEmpty { p.append(.similar) }
+        return p + [.ways]
+    }
+    // Last.fm's figures were still out when the phone's own came: their places stay, whatever it answers.
+    @State private var apart = false
     // What the last visit found: opened again, the page is whole in its first frame.
     struct Kept { var story: Story?; var info: TrackInfo?; var similar: [Entry]? }
     @MainActor static var kept: [String: Kept] = [:]
@@ -904,7 +1007,8 @@ struct TrackPage: View {
     var body: some View {
         // From the top down (Arrival): the words wait for his tide's place to be settled, the songs like it for the words,
         // the ways out for all of them, so the two buttons are drawn once, where they stay.
-        let storyIn = story != nil || late
+        // (The tide has its place kept once the page has named its places: it holds nothing up any longer.)
+        let storyIn = story != nil || late || said
         let aboutIn = storyIn && (infoIn || late)
         let allIn = aboutIn && (similarIn || late)
         // As the album page: the artist's photo, else the cover's own colours.
@@ -913,10 +1017,13 @@ struct TrackPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: StandInRule.pinImage(s.image, standIn: s.standIn)))) { EmptyView() }
         } rest: {
-            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil).enters(8) }
+            TidePlace(story: story, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil, entrance: 8)
             AfterTurn {
+            ForEach(order.order(there), id: \.self) { part in
+            switch part {
+            case .about:
             Group {
-            if let info, info.summary != nil || !info.tags.isEmpty {
+            if let info {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "about")
                     if let w = info.summary { AboutText(text: w) }
@@ -928,31 +1035,33 @@ struct TrackPage: View {
             }
             }
             .waits(for: storyIn)
-            Group {
-            if !similar.isEmpty {
+            case .similar:
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "like this")
                     VStack(spacing: 0) { ForEach(similar) { e in EntryRow(e: e, showRank: false, context: "like", trailing: e.plays > 0 ? nil : "new") } }
                 }
                 .padding(.horizontal, S.margin)
-            }
-            }
             .waits(for: aboutIn)
+            case .ways:
             WaysOut(what: .song, artist: s.artist, title: s.title, lastfm: (info?.url ?? s.url).flatMap(URL.init(string:))).padding(.horizontal, S.margin)
                 .waits(for: allIn)
             }
+            }
+            .onChange(of: there) { _, t in order.add(t) }
+            }
         }
+        .environment(\.placesSaid, said)
         .task(id: s.id) { await load() }
-        .task(id: s.id) { try? await Task.sleep(nanoseconds: Arrival.patience); if !late { Arrival.fade { late = true } } }
+        .task(id: s.id) { if await Arrival.stood(), story == nil || !infoIn { Arrival.fade { said = true } } }
+        .task(id: s.id) { try? await Task.sleep(nanoseconds: Arrival.patience); if !late { Arrival.fade { order.close(there); late = true } } }
         .onReceive(NotificationCenter.default.publisher(for: PullRefresh.name)) { _ in Task { await load() } }
     }
     // Everyone's listeners and the song's length, from Last.fm. Never a dash that stays (they read "–" until the answer, and
     // for good when Last.fm had neither or didn't answer): while the answer is awaited their two places are kept, empty,
     // so nothing moves when the figures come; once it is in, a figure it doesn't have is not on the page.
     private var worldFigures: [(String, String)] {
-        let waiting = !infoIn
         let l = info?.listeners.map(compact), d = info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) }
-        return [l.map { ($0, "listeners") } ?? (waiting ? (" ", " ") : nil), d.map { ($0, "length") } ?? (waiting ? ("  ", "  ") : nil)].compactMap { $0 }
+        return [Slot.of(l, "listeners", known: infoIn, held: apart || said), Slot.of(d, "length", known: infoIn, held: apart || said)].compactMap { $0 }
     }
     private var titles: some View {
         VStack(alignment: .leading, spacing: S.pair) {
@@ -1014,6 +1123,7 @@ struct TrackPage: View {
         // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
         // set at once so the turn-in's picture already has them (run 110).
         if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { story = story0 } } else { story = story0 }
+        if !infoIn { apart = true }
         PushTurn.shared.pageReady()
         let info0 = await inf
         await afterPush(opened)

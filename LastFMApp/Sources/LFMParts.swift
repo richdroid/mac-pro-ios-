@@ -540,12 +540,17 @@ struct WaysOut: View {
 struct FigureGrid: View {
     let items: [(String, String)]
     var size: CGFloat = WP.pt(30)
+    // The widest label it will have once everything in it is known: the columns are chosen for that one from the start, so a
+    // grid still waiting for its figures stands three across and two deep exactly where the filled one will (run 255, a song's
+    // page folded: three across as it waited, two once filled, and all under it moved).
+    var typical = ""
     @Environment(\.entranceIndex) private var entrance
     var body: some View {
         // A column is as wide as the longest figure needs, allowing it to shrink to 72 % (Figure's own limit is 70 %),
         // so no figure is ever cut short ("Mar 14, 20…" open flat, run 12).
-        let longest: Int = items.map { $0.0.count }.max() ?? 3
-        let label: Int = items.map { $0.1.count }.max() ?? 5
+        // (A date is the longest a story's grid has: counted from the start, too.)
+        let longest: Int = max(typical.isEmpty ? 0 : 12, items.map { $0.0.count }.max() ?? 3)
+        let label: Int = max(typical.count, items.map { $0.1.count }.max() ?? 5)
         // Room for the longest label too ("of your 1,077 artists" was cut open flat, run 16).
         let need: CGFloat = max(84, (CGFloat(longest) * size * 0.46 + 4) * 0.72, CGFloat(label) * 7.4 + 4)
         // The columns chosen from the width offered, in the same layout pass: the grid measured its own width and laid

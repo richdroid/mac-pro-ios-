@@ -21,7 +21,15 @@ import SwiftUI
     private(set) var similarArtists: [Entry] = []
     // The leading tag and how many people use it on Last.fm.
     private(set) var tagReach: (tag: String, reach: Int)?
+    // Whose numbers these are; whether Last.fm has answered for it (or won't); whether the phone's own were shown before it had; and
+    // whether what comes last is in, the songs and artists like it and the tag's reach.
+    private(set) var whose = ""
+    private(set) var answered = false
+    private(set) var apart = false
+    private(set) var moreIn = false
     @ObservationIgnored private var task: Task<Void, Never>?
+    // Faded in where it stands (WinJS fadeIn) on a page at rest; set at once while one is turning in.
+    private static func put(_ change: () -> Void) { if TurnState.shared.quiet { Arrival.fade(change) } else { change() } }
 
     @ObservationIgnored private var full = false
     // `full: false` (home's tile): only the song's own numbers, two quiet calls, so a launch never queues twenty
@@ -38,24 +46,46 @@ import SwiftUI
                 async let ti = TrackInfo.load(s)
                 let (t0, t1) = await (ts, ti)
                 guard !Task.isCancelled else { return }
-                trackStory = t0; track = t1
+                Self.put { trackStory = t0; track = t1; whose = k; answered = t1 != nil; apart = false; moreIn = false }
                 if t1 == nil { key = "" }
             }
             return
         }
-        // The last song's numbers stay until the next one's are in, then swap together (no blank line between songs).
+        // The last song's numbers stay until the next one's are in, then swap together (no blank line between songs). But the
+        // phone's own story of the song never waits for Last.fm on a page that has nothing yet, nor for longer than a second under
+        // another song's numbers: it is read on the phone, and all six answers were waited for before one figure was shown (run
+        // 255, now playing upright: four seconds of the cover over an empty page).
+        let same = whose == k
+        if !same || track == nil { answered = false; apart = false; moreIn = false }
         task = Task {
             let median = LengthFill.shared.median
-            async let ts = HistoryDB.reader.story(artist: s.artist, track: s.title, median: median)
-            async let ars = HistoryDB.reader.story(artist: s.artist, median: median)
-            async let als = s.album.isEmpty ? Story() : HistoryDB.reader.story(artist: s.artist, album: s.album, median: median)
+            let his = Task { await HistoryDB.pages.story(artist: s.artist, track: s.title, median: median) }
+            async let ars = HistoryDB.pages.story(artist: s.artist, median: median)
+            async let als = s.album.isEmpty ? Story() : HistoryDB.pages.story(artist: s.artist, album: s.album, median: median)
             async let ti = TrackInfo.load(s)
             async let ai = ArtistInfo.load(s.artist)
             async let li = s.album.isEmpty ? AlbumInfo() : AlbumInfo.load(artist: s.artist, album: s.album)
-            let (t0, a0, l0, t1, a1, l1) = await (ts, ars, als, ti, ai, li)
+            let early = Task { [weak self] in
+                let t0 = await his.value
+                if let self, !same, !self.whose.isEmpty { try? await Task.sleep(nanoseconds: Arrival.named) }
+                guard let self, !Task.isCancelled, self.key == k, !self.answered else { return }
+                Self.put {
+                    self.trackStory = t0
+                    if !same { self.track = nil; self.artist = nil; self.album = nil; self.artistStory = nil; self.albumStory = nil; self.tagReach = nil }
+                    self.whose = k; self.apart = true
+                }
+            }
+            let (a0, l0, t1, a1, l1) = await (ars, als, ti, ai, li)
+            let t0 = await his.value
+            early.cancel()
             guard !Task.isCancelled else { return }
-            trackStory = t0; artistStory = a0; albumStory = s.album.isEmpty ? nil : l0
-            track = t1; artist = a1; album = s.album.isEmpty ? nil : l1
+            Self.put {
+                trackStory = t0; artistStory = a0; albumStory = s.album.isEmpty ? nil : l0
+                // (An answer that didn't come never takes the place of one the page has for this very song.)
+                if t1 != nil || whose != k { track = t1 }
+                artist = a1; album = s.album.isEmpty ? nil : l1
+                whose = k; answered = true
+            }
             // Last.fm didn't answer: this song isn't done with, so the next look (the page opened again) asks again. It was
             // taken as answered, and a song begun underground kept its empty figures until another came on.
             if t1 == nil { full = false; key = "" }
@@ -80,9 +110,12 @@ import SwiftUI
                 reach = (tag, r)
             }
             guard !Task.isCancelled else { return }
-            similarTracks = Array(sims.prefix(8))
-            similarArtists = arts
-            tagReach = reach
+            Self.put {
+                similarTracks = Array(sims.prefix(8))
+                similarArtists = arts
+                tagReach = reach
+                moreIn = true
+            }
         }
     }
 }
@@ -95,14 +128,15 @@ struct BigFigures: View {
     // were 322, so rank, first played, last played and listening ran down one column with the right half of the page empty
     // (run 185, second review 11). The page's width is 418: two across. In the other postures nothing changes.
     var below = false
+    var typical = ""
     @Environment(\.stripInset) private var strip
     @Environment(\.pageBleed) private var bleed
     var body: some View {
         if !items.isEmpty {
             if below {
-                FigureGrid(items: items, size: WP.pt(40)).padding(.trailing, strip > 0 ? 0 : (bleed.trailing > 0 ? ClearOfStrip.backOverhang : 0))
+                FigureGrid(items: items, size: WP.pt(40), typical: typical).padding(.trailing, strip > 0 ? 0 : (bleed.trailing > 0 ? ClearOfStrip.backOverhang : 0))
             } else {
-                FigureGrid(items: items, size: WP.pt(40)).clearOfStrip()
+                FigureGrid(items: items, size: WP.pt(40), typical: typical).clearOfStrip()
             }
         }
     }
@@ -120,6 +154,7 @@ struct NowPlayingHub: View {
     @Environment(\.paneLayout) private var pane
     @Environment(\.horizontalSizeClass) private var size
     @State private var page: Int
+    @State private var said = false
     init(start: Int = 0) { _page = State(initialValue: min(max(start, 0), 3)) }
     private var store: Store { Store.shared }
     private var stats: NowStats { NowStats.shared }
@@ -140,7 +175,9 @@ struct NowPlayingHub: View {
                 }
             }
         }
+        .environment(\.placesSaid, said)
         .task(id: store.shown?.id) { if let s = store.shown { stats.load(s) } }
+        .task { if await Arrival.stood(), !stats.answered { Arrival.fade { said = true } } }
     }
 
     // `whole` (the phone's pivot): the song's own figures, tags, words and the songs like it stand under it on the first page.
@@ -165,14 +202,16 @@ struct NowPlayingHub: View {
         if store.shown != nil {
             NowHero(layout: layout, titled: false, beside: whole).clearOfStrip()
             // Under the cover, so below Back's box: the page's width (BigFigures, below).
-            if whole { SongStats(under: true) } else { NowFigures().padding(.horizontal, S.margin) }
-            if let s = store.shown {
-                // Zune HD's now playing: the artist's name huge, faint and lowercase, drifting while the song plays, in a band
-                // of its own over the artists like them, so nothing is ever written across it.
-                if playing { MixName(text: s.artist, size: layout == .wide ? 88 : 72, moving: true).id(s.artist).padding(.bottom, -S.inner) }
-                Later { MixView(artist: s.artist, center: s.art).padding(.horizontal, S.margin) }
-                // The ways out the song's own page ends with, so nothing of it is missing here.
-                if whole { WaysOut(what: .song, artist: s.artist, title: s.title, lastfm: (NowStats.shared.track?.url ?? s.url).flatMap(URL.init(string:))).padding(.horizontal, S.margin) }
+            if whole {
+                NowSong(playing: playing, wide: layout == .wide)
+            } else {
+                NowFigures().padding(.horizontal, S.margin)
+                if let s = store.shown {
+                    // Zune HD's now playing: the artist's name huge, faint and lowercase, drifting while the song plays, in a band
+                    // of its own over the artists like them, so nothing is ever written across it.
+                    if playing { MixName(text: s.artist, size: layout == .wide ? 88 : 72, moving: true).id(s.artist).padding(.bottom, -S.inner) }
+                    Later { MixView(artist: s.artist, center: s.art).padding(.horizontal, S.margin) }
+                }
             }
         } else {
             Text("Nothing played yet").font(.zune(.title3, .light)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin)
@@ -180,17 +219,24 @@ struct NowPlayingHub: View {
     }
 }
 
+// A figure of now playing's that Last.fm has: asked for, there, or its place left empty. Every grid here has the same places from
+// its first frame, whatever comes for them, so nothing under one moves.
+@MainActor enum NowSlot {
+    static func world(_ value: String?, _ label: String) -> (String, String)? { Slot.of(value, label, known: NowStats.shared.answered, held: true) }
+}
+
 // Under the hero: the song's numbers at a glance (everyone's listeners and scrobbles, his plays of it and of the artist).
 struct NowFigures: View {
     private var stats: NowStats { NowStats.shared }
     var body: some View {
+        let st = stats.trackStory, known = st != nil
         BigFigures(items: [
-            stats.track?.listeners.map { (compact($0), "listeners") },
-            stats.track?.plays.map { (compact($0), "plays on Last.fm") },
+            NowSlot.world(stats.track?.listeners.map(compact), "listeners"),
+            NowSlot.world(stats.track?.plays.map(compact), "plays on Last.fm"),
             // His plays of it and of the artist are the hero's own line; here his place and his first time with it.
-            stats.trackStory.flatMap { st in st.rank.map { ("#\(number($0))", "of your \(number(st.of)) songs") } },
-            stats.trackStory?.last.map { (ago($0), "last played") },
-        ].compactMap { $0 }, below: true)
+            Slot.of(st?.rank.map { "#\(number($0))" }, Slot.ofYour("songs", st), known: known, held: true),
+            Slot.of(st?.last.map(ago), "last played", known: known, held: true),
+        ].compactMap { $0 }, below: true, typical: Slot.typical("songs"))
         .animation(.linear(duration: W8.fadeIn), value: stats.key)
     }
 }
@@ -230,26 +276,18 @@ private struct StatsPage<C: View>: View {
 }
 
 private struct WhenFigures {
-    static func items(_ st: Story?, noun: String) -> [(String, String)] {
-        guard let st, st.plays > 0 else { return [] }
+    // One grid, six facts, equal columns, each fact once (12-24: four across and under them two and two, no column over
+    // another). What everyone plays and his share of it are the line under the grid. Until the story is known its places are
+    // named, not filled; the same for Last.fm's.
+    @MainActor static func six(_ mine: Int?, _ story: Story?, noun: String, _ fifth: (String?, String), listeners: Int?) -> [(String, String)] {
+        let known = story != nil, st = story.flatMap { $0.plays > 0 ? $0 : nil }, answered = NowStats.shared.answered
         return [
-            st.rank.map { ("#\(number($0))", "of your \(number(st.of)) \(noun)") },
-            st.first.map { (dateShort($0), "first played") },
-            st.last.map { (ago($0), "last played") },
-            st.secs.map { (duration($0), "listening") },
-        ].compactMap { $0 }
-    }
-    // The artist's and the album's pane, as the song's: one grid, six facts, equal columns (12-24: four across and under them
-    // two and two, no column over another). What everyone plays and his share of it are the line under the grid.
-    static func six(_ mine: Int?, _ st: Story?, noun: String, listeners: Int?) -> [(String, String)] {
-        let st = st.flatMap { $0.plays > 0 ? $0 : nil }
-        return [
-            mine.map { (number($0), $0 == 1 ? "your play" : "your plays") },
-            st?.first.map { (dateShort($0), "first played") },
-            st?.last.map { (ago($0), "last played") },
-            st.flatMap { st in st.rank.map { ("#\(number($0))", "of your \(number(st.of)) \(noun)") } },
-            st?.secs.map { (duration($0), "listening") },
-            listeners.map { (compact($0), "listeners") },
+            Slot.of(mine.map(number), mine == 1 ? "your play" : "your plays", known: known && answered, held: true),
+            Slot.of(st?.first.map(dateShort), "first played", known: known, held: true),
+            Slot.of(st?.last.map(ago), "last played", known: known, held: true),
+            Slot.of(st?.rank.map { "#\(number($0))" }, Slot.ofYour(noun, st), known: known, held: true),
+            Slot.of(fifth.0, fifth.1, known: fifth.1 == "length" ? answered : known, held: true),
+            NowSlot.world(listeners.map(compact), "listeners"),
         ].compactMap { $0 }
     }
     @MainActor static func line(_ mine: Int?, plays: Int?) -> String? {
@@ -259,57 +297,112 @@ private struct WhenFigures {
     }
 }
 
+// Under the song's cover and name on now playing's first page (the phone's pivot): not named again, its figures the page's width, as
+// all that stands below the cover. From the top down (Arrival): the grid and the tide have their places from the start, what
+// Last.fm says fades in under them, and each part waits for the one over it; what comes later than the page's patience comes
+// under what is there (PartOrder). Nothing on it moves once shown.
+struct NowSong: View {
+    let playing: Bool
+    let wide: Bool
+    private var stats: NowStats { NowStats.shared }
+    private var store: Store { Store.shared }
+    @State private var late = false
+    @State private var mixIn = false
+    private enum Part: Hashable { case average, tags, about, similar, name, mix, ways }
+    @State private var order = PartOrder<Part>()
+    @Environment(\.placesSaid) private var said
+    private var there: [Part] {
+        var p: [Part] = []
+        if average != nil { p.append(.average) }
+        if stats.track.map({ !$0.tags.isEmpty }) == true { p.append(.tags) }
+        if stats.track?.summary != nil { p.append(.about) }
+        if !stats.similarTracks.isEmpty { p.append(.similar) }
+        if playing { p.append(.name) }
+        return p + [.mix, .ways]
+    }
+    var body: some View {
+        if let s = store.shown {
+            let answered = stats.answered || late, moreIn = stats.moreIn || late
+            let length = stats.track?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) }
+            BigFigures(items: WhenFigures.six(SongStats.mine, stats.trackStory, noun: "songs", (length, "length"), listeners: stats.track?.listeners), below: true, typical: Slot.typical("songs"))
+                .padding(.horizontal, S.margin)
+                .task { try? await Task.sleep(nanoseconds: Arrival.patience); await TurnState.settled(); if !late { Arrival.fade { order.close(mixIn ? there : there.filter { $0 != .mix }); late = true } } }
+                .onChange(of: there) { _, t in order.add(t) }
+                .onChange(of: stats.whose) { _, _ in order.again(there) }
+            // His tide with the song, as its own page draws it: on the first page, where that page's other parts now are.
+            TidePlace(story: stats.trackStory, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil)
+            ForEach(order.order(there), id: \.self) { part in
+                switch part {
+                case .average: if let average { average.waits(for: stats.trackStory != nil || said || late) }
+                case .tags: TagsBlock(tags: stats.track?.tags ?? [], reach: stats.tagReach).waits(for: stats.trackStory != nil || said || late)
+                case .about: if let w = stats.track?.summary { VStack(alignment: .leading, spacing: S.head) { SectionHead(text: "about"); AboutText(text: w) }.padding(.horizontal, S.margin).waits(for: stats.trackStory != nil || said || late) }
+                case .similar: SongStats.like(stats.similarTracks).waits(for: answered)
+                // Zune HD's now playing: the artist's name huge, faint and lowercase, drifting while the song plays, in a band
+                // of its own over the artists like them, so nothing is ever written across it.
+                case .name: MixName(text: s.artist, size: wide ? 88 : 72, moving: true).id(s.artist).padding(.bottom, -S.inner).waits(for: moreIn)
+                case .mix: Later { MixView(artist: s.artist, center: s.art, settled: $mixIn).padding(.horizontal, S.margin) }.waits(for: moreIn)
+                // The ways out the song's own page ends with, so nothing of it is missing here.
+                case .ways: WaysOut(what: .song, artist: s.artist, title: s.title, lastfm: (stats.track?.url ?? s.url).flatMap(URL.init(string:))).padding(.horizontal, S.margin).waits(for: moreIn && (mixIn || late))
+                }
+            }
+        }
+    }
+    private var average: SongStats.Average? { SongStats.average(stats.track) }
+}
+
 struct SongStats: View {
     @Environment(\.w8Section) private var w8
     private var stats: NowStats { NowStats.shared }
     private var store: Store { Store.shared }
-    // Under the song's cover and name on now playing's first page (the phone's pivot): not named again, and its figures
-    // the page's width, as all that stands below the cover.
-    var under = false
+    // His plays of it: one number, said the same wherever the page says it (12-24: "2nd play of this song", "1 your
+    // play" and "you've played it 4 times" stood on one page: the running play counted in the first, the phone's
+    // history in the second, Last.fm's own count in the sentence). His whole history on the phone once it's in,
+    // Last.fm's count before; the play running now is not one yet. (Nor is one said before the one that will stand is known.)
+    static var mine: Int? {
+        let st = NowStats.shared.trackStory, t = NowStats.shared.track
+        if HistorySync.shared.complete { return st?.plays ?? t?.userPlays }
+        return t?.userPlays ?? (NowStats.shared.answered ? st?.plays : nil)
+    }
+    // What its listeners average, beside his own plays in the grid above (said again here until 12-24).
+    struct Average: View {
+        let per: Double
+        var body: some View {
+            Text("Everyone who plays it averages \(String(format: "%.1f", per)) plays.")
+                .font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    static func average(_ track: TrackInfo?) -> Average? {
+        guard let t = track, let l = t.listeners, l > 0, mine ?? 0 > 0, let all = t.plays, all > 0 else { return nil }
+        return Average(per: Double(all) / Double(l))
+    }
+    static func like(_ songs: [Entry]) -> some View {
+        VStack(alignment: .leading, spacing: S.head) {
+            SectionHead(text: "like this")
+            VStack(spacing: 0) { ForEach(songs) { e in EntryRow(e: e, showRank: false, context: "nowlike", trailing: e.plays > 0 ? nil : "new") } }
+        }
+        .padding(.horizontal, S.margin)
+    }
     var body: some View {
         if let s = store.shown {
-            StatsPage(title: s.title, byline: s.artist, open: .track(s), by: .artist(s.artist), named: !under && !(w8 && Win.bounds.height >= 500)) {
-                // His plays of it: one number, said the same wherever the page says it (12-24: "2nd play of this song", "1 your
-                // play" and "you've played it 4 times" stood on one page: the running play counted in the first, the phone's
-                // history in the second, Last.fm's own count in the sentence). His whole history on the phone once it's in,
-                // Last.fm's count before; the play running now is not one yet.
-                let mine = HistorySync.shared.complete ? (stats.trackStory?.plays ?? stats.track?.userPlays) : (stats.track?.userPlays ?? stats.trackStory?.plays)
-                let yours = mine.map { (number($0), $0 == 1 ? "your play" : "your plays") }
-                let length = stats.track?.duration.map { (String(format: "%d:%02d", $0 / 60, $0 % 60), "length") }
-                let listeners = stats.track?.listeners.map { (compact($0), "listeners") }
-                if under {
-                    // One grid under the song, equal columns, each fact once: his plays, first and last played, its place
-                    // among his songs, its length, everyone's listeners.
-                    let st = stats.trackStory.flatMap { $0.plays > 0 ? $0 : nil }
-                    BigFigures(items: [
-                        yours,
-                        st?.first.map { (dateShort($0), "first played") },
-                        st?.last.map { (ago($0), "last played") },
-                        st.flatMap { st in st.rank.map { ("#\(number($0))", "of your \(number(st.of)) songs") } },
-                        length, listeners,
-                    ].compactMap { $0 }, below: true).padding(.horizontal, S.margin)
-                } else {
-                    BigFigures(items: [listeners, stats.track?.plays.map { (compact($0), "plays on Last.fm") }, yours, length].compactMap { $0 }).padding(.horizontal, S.margin)
-                    let when = WhenFigures.items(stats.trackStory, noun: "songs")
-                    if !when.isEmpty { BigFigures(items: when, below: true).padding(.horizontal, S.margin) }
-                }
-                // His tide with the song, as its own page draws it: on the first page, where that page's other parts now are.
-                if under, let st = stats.trackStory, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil) }
-                if let t = stats.track, t.listeners.map({ $0 > 0 }) == true, mine ?? 0 > 0, let all = t.plays, all > 0 {
-                    // What its listeners average, beside his own plays in the grid above (said again here until 12-24).
-                    let per = Double(all) / Double(max(t.listeners ?? 1, 1))
-                    Text("Everyone who plays it averages \(String(format: "%.1f", per)) plays.")
-                        .font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).fixedSize(horizontal: false, vertical: true)
-                }
+            StatsPage(title: s.title, byline: s.artist, open: .track(s), by: .artist(s.artist), named: !(w8 && Win.bounds.height >= 500)) {
+                let mine = Self.mine
+                let st = stats.trackStory.flatMap { $0.plays > 0 ? $0 : nil }, known = stats.trackStory != nil
+                BigFigures(items: [
+                    NowSlot.world(stats.track?.listeners.map(compact), "listeners"),
+                    NowSlot.world(stats.track?.plays.map(compact), "plays on Last.fm"),
+                    Slot.of(mine.map(number), mine == 1 ? "your play" : "your plays", known: known && stats.answered, held: true),
+                    NowSlot.world(stats.track?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) }, "length"),
+                ].compactMap { $0 }).padding(.horizontal, S.margin)
+                BigFigures(items: [
+                    Slot.of(st?.rank.map { "#\(number($0))" }, Slot.ofYour("songs", st), known: known, held: true),
+                    Slot.of(st?.first.map(dateShort), "first played", known: known, held: true),
+                    Slot.of(st?.last.map(ago), "last played", known: known, held: true),
+                    Slot.of(st?.secs.map(duration), "listening", known: known, held: true),
+                ].compactMap { $0 }, below: true, typical: Slot.typical("songs")).padding(.horizontal, S.margin)
+                if let a = Self.average(stats.track) { a }
                 TagsBlock(tags: stats.track?.tags ?? [], reach: stats.tagReach)
                 if let w = stats.track?.summary { VStack(alignment: .leading, spacing: S.head) { SectionHead(text: "about"); AboutText(text: w) }.padding(.horizontal, S.margin) }
-                if !stats.similarTracks.isEmpty {
-                    VStack(alignment: .leading, spacing: S.head) {
-                        SectionHead(text: "like this")
-                        VStack(spacing: 0) { ForEach(stats.similarTracks) { e in EntryRow(e: e, showRank: false, context: "nowlike", trailing: e.plays > 0 ? nil : "new") } }
-                    }
-                    .padding(.horizontal, S.margin)
-                }
+                if !stats.similarTracks.isEmpty { Self.like(stats.similarTracks) }
             }
         }
     }
@@ -322,7 +415,7 @@ struct ArtistStats: View {
         if let s = store.shown {
             let mine = HistorySync.shared.complete ? (stats.artistStory?.plays ?? stats.artist?.userPlays) : (stats.artist?.userPlays ?? stats.artistStory?.plays)
             StatsPage(title: s.artist, byline: stats.artist?.tags.prefix(3).joined(separator: " · "), open: .artist(s.artist)) {
-                BigFigures(items: WhenFigures.six(mine, stats.artistStory, noun: "artists", listeners: stats.artist?.listeners)).padding(.horizontal, S.margin)
+                BigFigures(items: WhenFigures.six(mine, stats.artistStory, noun: "artists", (stats.artistStory?.secs.map(duration), "listening"), listeners: stats.artist?.listeners), typical: Slot.typical("artists")).padding(.horizontal, S.margin)
                 if let l = WhenFigures.line(mine, plays: stats.artist?.plays) { Text(l).font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).fixedSize(horizontal: false, vertical: true) }
                 if let st = stats.artistStory, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? Z.magenta, known: ArtStore.shared.palette(s.art) != nil) }
                 if let st = stats.artistStory, !st.top.isEmpty {
@@ -332,10 +425,11 @@ struct ArtistStats: View {
                     }
                     .padding(.horizontal, S.margin)
                 }
+                // (Said to be coming until they are in: the words under them wait, so they are never pushed down.)
                 if !stats.similarArtists.isEmpty {
                     Panorama(title: "similar", items: stats.similarArtists, tiles: true) { e in e.plays > 0 ? "\(number(e.plays)) plays" : "New to you" }
                 }
-                if let b = stats.artist?.bio { VStack(alignment: .leading, spacing: S.head) { SectionHead(text: "about"); AboutText(text: b) }.padding(.horizontal, S.margin) }
+                if let b = stats.artist?.bio { VStack(alignment: .leading, spacing: S.head) { SectionHead(text: "about"); AboutText(text: b) }.padding(.horizontal, S.margin).waits(for: stats.moreIn) }
             }
         }
     }
@@ -349,7 +443,7 @@ struct AlbumStats: View {
         if let s = store.shown, !s.album.isEmpty {
             let mine = HistorySync.shared.complete ? (stats.albumStory?.plays ?? stats.album?.userPlays) : (stats.album?.userPlays ?? stats.albumStory?.plays)
             StatsPage(title: s.album, byline: s.artist, open: .album(s.artist, s.album), by: .artist(s.artist)) {
-                BigFigures(items: WhenFigures.six(mine, stats.albumStory, noun: "albums", listeners: stats.album?.listeners)).padding(.horizontal, S.margin)
+                BigFigures(items: WhenFigures.six(mine, stats.albumStory, noun: "albums", (stats.albumStory?.secs.map(duration), "listening"), listeners: stats.album?.listeners), typical: Slot.typical("albums")).padding(.horizontal, S.margin)
                 if let l = WhenFigures.line(mine, plays: stats.album?.plays) { Text(l).font(.zune(.body)).foregroundStyle(Z.subtle).padding(.horizontal, S.margin).fixedSize(horizontal: false, vertical: true) }
                 if let tracks = stats.album?.tracks, !tracks.isEmpty {
                     let counts = Dictionary((stats.albumStory?.top ?? []).map { ($0.track.lowercased(), $0.plays) }) { a, _ in a }
@@ -410,9 +504,10 @@ struct TagsBlock: View {
                             .buttonStyle(Tilt())
                     }
                 }
-                if let r = reach, tags.contains(r.tag) {
-                    Text("\(compact(r.reach)) people listen to \(r.tag) on Last.fm").font(.zune(size: WP.pt(18))).foregroundStyle(Z.subtle)
-                }
+                // (Its line kept: the tag's reach is asked for after the tags are in.)
+                let r = reach.flatMap { tags.contains($0.tag) ? $0 : nil }
+                Text(r.map { "\(compact($0.reach)) people listen to \($0.tag) on Last.fm" } ?? " ").font(.zune(size: WP.pt(18))).foregroundStyle(Z.subtle)
+                    .accessibilityHidden(r == nil)
             }
             .padding(.horizontal, S.margin)
         }
