@@ -736,6 +736,44 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
   // history has the "stop" row): the ringing page says so and goes. livenoway<n>: 4 s after it is first read nothing
   // answers for 12 s (the phone's way to it is gone), so a Stop pressed then can't get through, and lands when it is back.
 };
+// 12-29: aring<name>, a whole ring from before it: the alarm is set for the first minute at least 75 s after the scene is first
+// asked for, rings 2 s into it, and goes on until it is stopped: by the app (a Stop takes 2.5 s, as his does while it rings),
+// or on the Chumby itself (/aring<name>/ctl?stop). A Snooze is 2 min and it rings again after it. ctl?down and ctl?up: nothing
+// answers in between. A name with "two": a second alarm, 3 min after the first, that rings whatever became of the first.
+// Everything that happens to it, and everything the app tells the Mac (port 9055), goes to /tmp/ring-stand.log by the clock.
+const standLog = s => { const d = new Date(); try { require('fs').appendFileSync('/tmp/ring-stand.log', `${(d / 1000).toFixed(2)} ${d.toTimeString().slice(0, 8)} ${s}\n`); } catch {} };
+const aringScene = name => {
+  if (chumbyLive[name]) return chumbyLive[name];
+  const now = Date.now(), at = Math.ceil((now + 75000) / 60000) * 60000, two = name.includes('two');
+  const day = ms => { const d = new Date(ms); return String(d.getHours() * 60 + d.getMinutes()); };
+  const st = JSON.parse(JSON.stringify(data.state)), music = { type: 'audio', arg: 'pandora', param: '1', param_description: 'Morning Mix', when: 'daily', snooze: '2' };
+  st.alarms = [alarm({ ...music, name: 'Morning', time: day(at) }), ...(two ? [alarm({ ...music, name: 'Second', time: day(at + 180000) })] : [])];
+  st.escalate = [60, 60]; st.ends = [];
+  const live = chumbyLive[name] = { sys: { ...data.sys, ring: '' }, state: st, at };
+  const ring = (n, t) => { live.sys.ring = `r\t${n}\tMorning Mix`; live.state.rang = { t: Math.floor(t / 1000) + 2, name: n }; standLog(`${name} CHUMBY rings ${n}`); };
+  live.end = (kind, until) => {
+    const n = live.sys.ring.split('\t')[1]; clearTimeout(live.again);
+    live.sys.ring = until ? `s\t${n}\tMorning Mix\t${Math.floor(until / 1000)}` : '';
+    live.state.ends = live.ends = [{ t: Math.floor(Date.now() / 1000), kind, name: n, ...(until ? { until: Math.floor(until / 1000) } : {}) }, ...live.state.ends];
+    if (until) live.again = setTimeout(() => ring(n, until), until - Date.now());
+    standLog(`${name} CHUMBY ${kind} ${n}`);
+  };
+  setTimeout(() => ring('Morning', at), at + 2000 - now);
+  if (two) setTimeout(() => { if (live.sys.ring) live.end('replaced'); ring('Second', at + 180000); }, at + 182000 - now);
+  standLog(`${name} set for ${new Date(at).toTimeString().slice(0, 8)}`);
+  return live;
+};
+// The Mac's notification desk, as far as the app tells it things: what it holds, what is up, each press.
+http.createServer((q, s) => {
+  let b = ''; q.on('data', c => b += c);
+  q.on('end', () => {
+    let j = {}; try { j = JSON.parse(b); } catch {}
+    if (j.kind === 'backup-report') standLog(`MAC backup: ${j.summary} | ${(j.armed || []).filter(x => x.fire * 1000 < Date.now() + 1800e3).map(x => new Date(x.fire * 1000).toTimeString().slice(0, 8) + (x.live ? '' : ' NOT LISTED')).join(' ')} | sounding ${j.sounding}`);
+    else if (j.kind === 'ring-diag') standLog(`MAC ${j.from} ${j.press} -> ${j.outcome} ${j.ms} ms`);
+    else if (j.kind) standLog(`MAC ${j.kind}`);
+    s.setHeader('content-type', 'application/json'); s.end('{"ok":true}');
+  });
+}).listen(9055, '127.0.0.1');
 const endScene = name => { if (!chumbyLive[name]) chumbyLive[name] = { first: Date.now(), sys: { ...data.sys, ring: 'r\tWork\tBeep' }, state: JSON.parse(JSON.stringify(data.state)) }; return chumbyLive[name]; };
 // Sounds as Richard's looks (build 281, 11-13): long Pandora station names on every alarm and on calendar alarms, and
 // "Woke up to" with three one-song rings whose artists run to two lines (soundsreal), or the five rings of the sample
@@ -831,7 +869,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|livepin[a-z]*|liveringing|livestale|livelate|liveslow|livestill|livequeued|liveended\d*|livenoway\d*|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday|noalarm)\//);
+  const m = q.url.match(/^\/(aring\w*|ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|livepin[a-z]*|liveringing|livestale|livelate|liveslow|livestill|livequeued|liveended\d*|livenoway\d*|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday|noalarm)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -892,6 +930,22 @@ function chumbyScene(q, s) {
       chumbyLive[scene].state.pandora.push(...['Built to Spill Radio', 'Duster Radio', 'Mazzy Star Radio', 'Alvvays Radio', 'Beach House Radio', 'Hum Radio', 'Failure Radio', 'Codeine Radio'].map((name, i) => ({ id: String(31 + i), name })));
     // soundsslow: every save is taken, but its answer comes after 4 s, for the film of a pick on a slow Chumby (no flip-flop).
     if (scene === 'soundsslow' && q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), 4000); return s; }; }
+  }
+  if (scene.startsWith('aring')) {
+    const live = aringScene(scene), ctl = (q.url.match(/\/ctl\?(\w+)/) || [])[1];
+    if (ctl) { standLog(`${scene} ctl ${ctl}`); if (ctl === 'stop' && live.sys.ring) live.end('stop'); if (ctl === 'down') live.down = true; if (ctl === 'up') live.down = false; return json({ ok: true, at: live.at / 1000 }); }
+    if (live.down) { q.socket.destroy(); return true; }
+    if (a === 'hist') return json({ ...data.hist, ends: live.state.ends });
+    const c = a === 'cmd' && q.method === 'POST' && new URL(q.url, 'http://x').searchParams.get('c');
+    if (c === 'ringoff' || c === 'ringsnooze') {
+      q.resume(); standLog(`${scene} press ${c}`);
+      const none = !live.sys.ring || (c === 'ringsnooze' && live.sys.ring[0] !== 'r');
+      setTimeout(() => {
+        if (!none) live.end(c === 'ringoff' ? 'stop' : 'snooze', c === 'ringoff' ? 0 : Date.now() + 120000);
+        json({ ok: true, done: true, how: none ? 'nothing ringing' : 'hook', ring: live.sys.ring });
+      }, none ? 300 : 2500);
+      return true;
+    }
   }
   if (/^live(ended|noway)/.test(scene)) {
     // (each scene's first asks, to the shots' log: the film's length is counted from the first, and a slow start is seen)

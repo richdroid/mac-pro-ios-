@@ -1,0 +1,54 @@
+name: One alarm screen through a ring (ring-1229)
+# Branch-only. The Chumby app as it is delivered (no pose), against a stand-in Chumby that rings by the clock and really stops,
+# with the iPhone's own backup alarms set for real, filmed; every alarm set, moved and taken away is in the app's own notes.
+on:
+  push:
+    branches: [ring-1229]
+permissions:
+  contents: write
+concurrency:
+  group: ring-1229
+  cancel-in-progress: true
+jobs:
+  ring:
+    runs-on: xcode-27
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The rules
+        run: ci/chumby-tests.sh
+      - name: Project
+        run: |
+          swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+          brew install xcodegen
+          sed -i '' 's|MacAddress: ""|MacAddress: "http://127.0.0.1:9055"|' project.yml
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      - name: Build notes on a failure
+        if: failure()
+        run: grep -E "error:" dist/build.log | sort -u | head -40 | tee dist/build-notes.txt || true
+      - name: Rings
+        continue-on-error: true
+        timeout-minutes: 100
+        run: bash ci/ring-films.sh
+      - name: Publish
+        if: always()
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          (cd dist && zip -qr ../logs.zip . -i '*.log' '*.txt' '*.png'; zip -qr ../films.zip . -i '*.mp4'; true)
+          { echo "$GITHUB_SHA ${{ job.status }}"; ls -l logs.zip films.zip; } > status.txt
+          gh release view ring-1229 >/dev/null 2>&1 || gh release create ring-1229 --target "$GITHUB_SHA" --prerelease --title "Rings (ring-1229)" --notes "Branch-only logs and films. Not a build to install."
+          for f in logs.zip films.zip status.txt; do
+            [ -f $f ] || continue
+            for i in 1 2 3; do gh release upload ring-1229 "$f" --clobber && break; sleep 15; done
+          done
