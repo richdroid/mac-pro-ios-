@@ -45,7 +45,7 @@ for go in 1 2; do
   tap "Alarms"; sleep 3; shot p4-switched-$go; tree p4-$go
   T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 2; sleep 12; shot p5-back-$go
 done
-on && say "ALARMS ON" || say "ALARMS OFF"
+on && say "ALARMS ON" || { say "ALARMS OFF"; OFF=1; }   # (off: only the films of the page itself, so the answer comes sooner)
 # What Device Hub's menus offer (Lock is not among its window's keys).
 osascript -e 'tell application "System Events" to tell process "DeviceHub" to get name of every menu item of every menu of every menu bar item of menu bar 1' > dist/menus.txt 2>&1
 lock() {
@@ -64,18 +64,22 @@ cut_() {
   front $APP; ctl stop > /dev/null; sleep 12; say "cleared"
 }
 
+if [ -z "$OFF" ]; then
 # c. In another app: the iPhone's alarm, its Stop, and the app opened while that Stop is on its way.
 ring one; front com.apple.Preferences; film c-other-app; shots 6 60 91 93; tree c; tap "Stop"; front $APP; for k in 1 2 3 4 5 6; do shot c-opened-$k; done; shots 130 150; cut_
 # b. Locked.
 ring one; say "$(lock)"; film b-locked; shots 1 6 60 91 95; tree b; tap "Stop"; for k in 1 2 3; do shot b-stopped-$k; done; shots 135 150; cut_; shot b-after
+fi
 # a. The app in front and touched a minute in; Stop slid at 2:10; then past every time the alarm was set for.
 ring one; film a-in-front; shots 6 40; until_s 60; touch 0.5 0.12; shots 88 92 118 122; until_s 130; T 30 $D "$DEVICE" path 0.183 0.652 0.1 0.84 0.652 0.4 1; say "slid Stop"; for k in 1 2 3 4 5 6; do shot a-stopping-$k; done; shots 160 200; cut_
+if [ -z "$OFF" ]; then
 # d. Opened a minute and a half in, as the iPhone's alarm goes off.
 ring one; front com.apple.Preferences; film d-opened-late; shots 6 91; until_s 93; front $APP; for k in 1 2 3 4 5; do shot d-opened-$k; done; shots 121 130; tap "Stop the alarm"; shots 145 170 195; cut_
 # e. The app in front, then put away.
 ring one; film e-put-away; until_s 60; touch 0.5 0.12; shots 92; until_s 100; front com.apple.Preferences; shots 104 122 140 152 162; tap "Stop"; shots 175; cut_
 # g. A second alarm three minutes after the first; the second stopped; then past the first's last time and the second's own.
 ring two; film g-second; shots 6 92; until_s 100; front com.apple.Preferences; shots 181 184; until_s 190; front $APP; shots 194; tap "Stop the alarm"; shots 206 243 246 273 280; cut_
+fi
 # h. Folded and upright, stopped on the Chumby itself with the iPhone's alarm due within the minute.
 $D "$DEVICE" pose closed; sleep 6; $D "$DEVICE" rotate 3; sleep 4; d=1; shot h0
 ring one; film h-folded; shots 6; until_s 60; touch 0.5 0.12; shots 80; until_s 100; ctl stop; for k in 1 2 3 4 5; do shot h-over-$k; done; shots 130 170; cut_
