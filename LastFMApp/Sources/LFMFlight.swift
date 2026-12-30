@@ -88,7 +88,9 @@ extension View {
 // How a page's title is set (HubTitle's own rule, worked out here for the flight): its size stepped down to fit where the
 // side strip is beside it, one size where it isn't, running off the edge if it must.
 enum TitleFit {
-    static let page: CGFloat = 72
+    // In the page's own measure (PageHead: WP.pt(72)). It was 72 points, a quarter larger than the title it came to be: upright it
+    // rose over Back and shrank to its size in one frame as the page came (run 260, tap-twice-portrait 76.32 to 76.35).
+    static var page: CGFloat { WP.pt(72) }
     static let lead: CGFloat = S.margin - 3
     // What the side strip takes from a title's room (HubTitle's trailing padding).
     static func pad(strip: CGFloat) -> CGFloat { strip > 0 ? strip + 8 + ClearOfStrip.backOverhang + TitleEdge.fade : 0 }
@@ -283,11 +285,17 @@ enum TitleFit {
 
     // The name lifted out of the leaving page's picture: the page's ground, read from a sliver just left of the name, drawn
     // across its place and faded out at its right end, so the row is left with an empty place and never a box.
-    func lift(from still: UIView, in win: UIWindow) {
+    // `ground`: that sliver, taken with the page's own picture, before anything of the turn is on the glass. Taken here, after the turn's
+    // box had gone to the render server, it waited for that box to be drawn first: 270 of the 306 ms between a first tap and its
+    // first motion (run 260, tap-twice-portrait).
+    static func sliver(_ s: Source, in win: UIWindow) -> UIView? {
+        let r = s.rect.insetBy(dx: -3, dy: -1)
+        guard r.minX >= 4, r.width > 4, r.height > 4 else { return nil }
+        return win.resizableSnapshotView(from: CGRect(x: r.minX - 4, y: r.minY, width: 2, height: r.height), afterScreenUpdates: false, withCapInsets: .zero)
+    }
+    func lift(from still: UIView, in win: UIWindow, ground: UIView?) {
         let r = source.rect.insetBy(dx: -3, dy: -1)
-        let x = r.minX - 4
-        guard x >= 0, r.width > 4, r.height > 4,
-              let ground = win.resizableSnapshotView(from: CGRect(x: x, y: r.minY, width: 2, height: r.height), afterScreenUpdates: false, withCapInsets: .zero) else { return }
+        guard let ground else { return }
         let wide = CGRect(x: r.minX, y: r.minY, width: r.width + 14, height: r.height)
         ground.frame = still.convert(wide, from: win)
         ground.isUserInteractionEnabled = false

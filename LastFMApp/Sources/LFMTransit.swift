@@ -746,6 +746,14 @@ extension EnvironmentValues {
     // found no place known and its name stood in its row until the page was built ("name waits for its title", run 217,
     // tap-artist 15.4, back-swipe-slow 13.9: 519 and 704 ms with nothing moving).
     static var titleGuess: [String: CGRect] = keptTitles() { didSet { if titleGuess != oldValue { keepTitles() } } }
+    // Until a page has been opened at this size: with the bar across the top the title starts right under Back's row, whatever the
+    // page. (Read from a page drawn off screen it was 50 points low: the first title of all came to rest there, stood a third of a
+    // second and jumped up; run 260, tap-artist-portrait 31.51 to 31.54.)
+    static func titleUnderBar(in win: UIWindow) -> CGRect? {
+        guard !W8.on, TopBar.across() != nil else { return nil }
+        let y = TopBar.caps(top: win.safeAreaInsets.top, height: PageCaps.height, pushed: true).y + PageCaps.height
+        return CGRect(x: win.safeAreaInsets.left, y: y, width: win.bounds.width, height: 0)
+    }
     private static let titlesKey = "titlePlace." + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0")
     private static func keptTitles() -> [String: CGRect] {
         (UserDefaults.standard.dictionary(forKey: titlesKey) as? [String: String] ?? [:]).mapValues { NSCoder.cgRect(for: $0) }.filter { $0.value.width > 1 && $0.value.height > 1 }
@@ -798,6 +806,7 @@ extension EnvironmentValues {
         let barUp = nav.view.window === win && !nav.navigationBar.isHidden
         let pageView = barUp ? nav.topViewController?.view : nil
         guard let snapshot = (pageView ?? win).snapshotView(afterScreenUpdates: false) else { move(); return }
+        let sliver = what == "page" && !W8.on ? name.flatMap { NameFlight.sliver($0, in: win) } : nil
         busy = true
         label = what
         // The still hangs from its left edge inside a box that carries the perspective, so its turn is one number (the
@@ -855,7 +864,7 @@ extension EnvironmentValues {
         if what == "page", !w8, let name {
             let f = NameFlight(name, in: win)
             lettered = CACurrentMediaTime()
-            f.lift(from: still, in: win)
+            f.lift(from: still, in: win, ground: sliver)
             flight = f
             TitleHold.shared.hold(name.text)
         } else { TitleHold.shared.release() }
@@ -911,7 +920,7 @@ extension EnvironmentValues {
                 //   as built   the page grows from half its size in 350 ms: with the title if it is built by T+0.152, by
                 //              itself when it is later (Continuum.plan; WinJS's page is never late, ours is being built).
                 // Windows waits for nothing here and neither does this: the page is built during all of it, behind it.
-                if let mark = Self.titleGuess[Self.sizeKey(win.bounds.size)] {
+                if let mark = Self.titleGuess[Self.sizeKey(win.bounds.size)] ?? Self.titleUnderBar(in: win) {
                     let at = CACurrentMediaTime() + 0.01
                     outAt = at
                     continuumOut(box, at: at)
@@ -1168,6 +1177,7 @@ extension EnvironmentValues {
             if let mark = TitleMarkView.find(in: v) {
                 let r = mark.convert(mark.bounds, to: nil)
                 Self.titleGuess[Self.sizeKey(win(of: v).bounds.size)] = r
+                if let g = f.goal { let p = NameFlight.letters(r); HitchLog.shared.note(String(format: "turn title sent %.1f, %.1f from its place", g.x - p.x, g.y - p.y)) }
                 if f.goal == nil { f.rise(to: NameFlight.letters(r), at: outStart + plan.titleAt) }
                 f.aim(r, now: CACurrentMediaTime())
             }

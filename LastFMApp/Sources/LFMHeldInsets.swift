@@ -19,10 +19,12 @@ import ObjectiveC
 // are the system's own.
 @MainActor enum HeldInsets {
     private final class Rest {
-        var insets: UIEdgeInsets, size: CGSize, missed = false, moved = false
+        var insets: UIEdgeInsets, size: CGSize, missed = false
         init(_ i: UIEdgeInsets, _ s: CGSize) { insets = i; size = s }
     }
     private static let rests = NSMapTable<UIView, Rest>.weakToStrongObjects()
+    // Every page on the stack (one under another may never have been in front), and those not told that they moved.
+    private static let pages = NSHashTable<UIView>.weakObjects(), moved = NSHashTable<UIView>.weakObjects()
     private static var known: Set<ObjectIdentifier> = []
     private typealias Get = @convention(c) (UIView, Selector) -> UIEdgeInsets
     private typealias Told = @convention(c) (UIView, Selector) -> Void
@@ -40,7 +42,7 @@ import ObjectiveC
     static func record() {
         guard !off, let nav = TopBar.navigation(), nav.transitionCoordinator == nil, !RestHold.shared.holding,
               let v = nav.topViewController?.viewIfLoaded, v.window != nil, v.bounds.width > 100 else { return }
-        put(type(of: v))
+        for page in nav.viewControllers.compactMap(\.viewIfLoaded) { pages.add(page); put(type(of: page)) }
         plain = true
         let i = v.safeAreaInsets
         plain = false
@@ -49,19 +51,16 @@ import ObjectiveC
     // A drag is over: the pages answer for themselves again.
     static func letGo() {
         if kept + stood > 0 { HitchLog.shared.note("insets kept from a page \(kept) times, its place \(stood)"); kept = 0; stood = 0 }
+        for v in moved.allObjects where v.window != nil {
+            // Told by the system itself: a point away and back, before anything is drawn.
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            let c = v.center
+            v.center = CGPoint(x: c.x + 1, y: c.y); v.center = c
+            CATransaction.commit()
+        }
+        moved.removeAllObjects()
         for case let v as UIView in rests.keyEnumerator().allObjects {
-            guard let r = rests.object(forKey: v) else { continue }
-            if r.moved {
-                r.moved = false
-                if v.window != nil {
-                    // Told by the system itself: a point away and back, before anything is drawn.
-                    CATransaction.begin(); CATransaction.setDisableActions(true)
-                    let c = v.center
-                    v.center = CGPoint(x: c.x + 1, y: c.y); v.center = c
-                    CATransaction.commit()
-                }
-            }
-            guard r.missed else { continue }
+            guard let r = rests.object(forKey: v), r.missed else { continue }
             r.missed = false
             guard v.window != nil, v.safeAreaInsets != r.insets || v.bounds.size != r.size else { continue }
             v.safeAreaInsetsDidChange()
@@ -103,8 +102,8 @@ import ObjectiveC
         let own = unsafeBitCast(was, to: Moved.self), sel = place
         let new: @convention(block) (UIView, UnsafeRawPointer?, UIView?) -> Void = { v, how, above in
             if Thread.isMainThread, MainActor.assumeIsolated({
-                guard v.window != nil, let r = held(v) else { return false }
-                r.moved = true; stood += 1
+                guard v.window != nil, pages.contains(v), PostureHold.shared.window == nil, RestHold.shared.holding else { return false }
+                moved.add(v); stood += 1
                 return true
             }) { return }
             own(v, sel, how, above)

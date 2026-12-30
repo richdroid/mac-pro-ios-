@@ -565,8 +565,10 @@ private struct PanIndicator: View {
     static func run(pane: Bool, size: CGSize? = nil) async {
         guard !running else { return }
         running = true; defer { running = false }
-        let recent = Store.shared.recent
-        guard let s = recent.first else { return }
+        // (Asked at two seconds, a slow launch had no plays yet, and the pages were not made at all before the first tap; run 260,
+        // hub-reopen-portrait: 1020 ms, 433 the second time.)
+        for _ in 0..<80 where Store.shared.recent.isEmpty && !Task.isCancelled { try? await Task.sleep(nanoseconds: 250_000_000) }
+        guard !Task.isCancelled, let s = Store.shared.recent.first else { return }
         let routes: [(String, Route)] = [("artist", .artist(ChartsModel.shared.entries.first(where: { $0.kind == .artists })?.artist ?? s.artist)),
                                           ("album", .album(s.artist, s.album)), ("track", .track(s))]
         for (name, r) in routes where !done.contains("\(name)|\(pane)") {
@@ -662,6 +664,9 @@ private struct PanIndicator: View {
             return true
         }
         guard await part({ TurnState.shared.rehearse() }) else { done = false; return }
+        // What lies under a finger, asked without one: nothing is pressed. SwiftUI works it out the first time it is asked, 60 of
+        // the first touch's 175 ms (run 260).
+        guard await part({ for y in [0.45, 0.7] { _ = win.hitTest(CGPoint(x: win.bounds.width * 0.4, y: win.bounds.height * y), with: nil) } }) else { done = false; return }
         let box = UIView(frame: win.bounds)
         box.isUserInteractionEnabled = false
         box.accessibilityElementsHidden = true
@@ -774,7 +779,7 @@ private struct PanIndicator: View {
             took.append((CACurrentMediaTime() - t0) * 1000)
         }
         // Where a page's title lies at this size, so continuum can fly the tapped name to it before the page is built.
-        if title, let t = TitleMarkView.find(in: h.view), PushTurn.titleGuess[PushTurn.sizeKey(win.bounds.size)] == nil {
+        if title, PushTurn.titleUnderBar(in: win) == nil, let t = TitleMarkView.find(in: h.view), PushTurn.titleGuess[PushTurn.sizeKey(win.bounds.size)] == nil {
             PushTurn.titleGuess[PushTurn.sizeKey(win.bounds.size)] = t.convert(t.bounds, to: nil)
         }
         HitchLog.shared.note(String(format: "warm %@ %.0f ms, longest part %.0f ms (%@)", name, took.reduce(0, +), took.max() ?? 0, took.map { String(format: "%.0f", $0) }.joined(separator: " ")))
