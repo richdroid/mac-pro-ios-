@@ -351,18 +351,18 @@ private struct LaunchCover: UIViewRepresentable {
     private static func lay() { if let w = window { UIView.performWithoutAnimation { w.layoutIfNeeded() } } }
     private static func turn() {
         lay()
-        if let w = window { look(w, 0) }
+        if let w = window { look(w.layer, 0) }
         if CACurrentMediaTime() > until, let o = watch {
             CFRunLoopRemoveObserver(CFRunLoopGetMain(), o, .commonModes)
             watch = nil
             LaunchLog.mark("first sizes: \(took) growths taken off")
         }
     }
-    // The window's own views down to a page's: no deeper than that.
-    private static func look(_ v: UIView, _ depth: Int) {
-        if grows(v.layer) { took += 1; still(v.layer, 0); return }
-        guard depth < 14 else { return }
-        for s in v.subviews where !s.isHidden { look(s, depth + 1) }
+    // Through what is as large as a page, and no further.
+    private static func look(_ l: CALayer, _ depth: Int) {
+        if grows(l) { took += 1; still(l, 0); return }
+        guard depth < 60 else { return }
+        for s in l.sublayers ?? [] where !s.isHidden && s.bounds.width > 200 && s.bounds.height > 200 { look(s, depth + 1) }
     }
     // On its way from next to nothing to a page's size.
     private static func grows(_ l: CALayer) -> Bool {

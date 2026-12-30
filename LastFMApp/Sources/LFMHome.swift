@@ -563,7 +563,11 @@ private struct PanIndicator: View {
     private static var running = false
     // `size`: the window's in the other posture, for the layout a turn will show.
     static func run(pane: Bool, size: CGSize? = nil) async {
-        guard !running else { return }
+        // (One already under way is waited for, not left to: a page that says its layout again as it opens ends its first asking and
+        // makes a second, which found the first still on its way out and went away, and nothing was made ready before the first
+        // tap; run 264, tap-twice-portrait: 752 ms, 346 the second time.)
+        for _ in 0..<60 where running && !Task.isCancelled { try? await Task.sleep(nanoseconds: 250_000_000) }
+        guard !running, !Task.isCancelled else { return }
         running = true; defer { running = false }
         // (Asked at two seconds, a slow launch had no plays yet, and the pages were not made at all before the first tap; run 260,
         // hub-reopen-portrait: 1020 ms, 433 the second time.)
@@ -571,7 +575,9 @@ private struct PanIndicator: View {
         guard !Task.isCancelled, let s = Store.shared.recent.first else { return }
         let routes: [(String, Route)] = [("artist", .artist(ChartsModel.shared.entries.first(where: { $0.kind == .artists })?.artist ?? s.artist)),
                                           ("album", .album(s.artist, s.album)), ("track", .track(s))]
-        for (name, r) in routes where !done.contains("\(name)|\(pane)") {
+        // Each asked for up to three times: what a finger or a busy launch had cut short once was never taken up again (run 264,
+        // hub-reopen-portrait and any-first-portrait: stopped at the artist's first part, two seconds in).
+        for (name, r) in routes.flatMap({ [$0, $0, $0] }) where !done.contains("\(name)|\(pane)") {
             // (Asked for more than once: a launch still busy after ten seconds went without, and the first tap paid for the page's
             // types itself, 250 ms of it; run 258, hub-reopen-portrait.)
             var rested = false
@@ -596,7 +602,8 @@ private struct PanIndicator: View {
             default: break
             }
             // The read may have taken a moment: never built under a touch or a turn that began meanwhile.
-            guard !Task.isCancelled, HubWarm.quiet(pushed: true) else { lent?(); return }
+            if Task.isCancelled { lent?(); return }
+            guard HubWarm.quiet(pushed: true) else { lent?(); continue }
             let page = Group {
                 switch r {
                 case .artist(let a): ArtistPage(name: a)
@@ -606,8 +613,8 @@ private struct PanIndicator: View {
             }
             let whole = await OffscreenWarm.host("page \(name)\(pane ? " w8" : "")", page.environment(\.paneLayout, pane), title: !pane && size == nil, size: size, parts: 3, pushed: true)
             lent?()
-            // A finger came down in the middle of it: left for the next rest, and no page after it either.
-            guard whole else { return }
+            // A finger came down in the middle of it: left for the next rest.
+            guard whole else { if Task.isCancelled { return }; continue }
             #endif
             done.insert("\(name)|\(pane)")
             try? await Task.sleep(nanoseconds: 400_000_000)
