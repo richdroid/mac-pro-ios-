@@ -436,7 +436,7 @@ struct TitlePage: View {
                 // Closed, by a pick or by its own row, the page goes back to its top in the same move: left where the list
                 // had been, it rested part-way down, the show's name cut in half through the whole start.
                 .onChange(of: choosingEpisode) { _, open in
-                    guard open else { withAnimation(.snappy(duration: 0.28)) { sp.scrollTo(Self.pageTop, anchor: .top) }; return }
+                    guard open else { sp.scrollTo(Self.pageTop, anchor: .top); return }
                     let rows = st.seasonEpisodes
                     guard let i = rows.firstIndex(where: { $0.id == st.episode?.id }) else { return }
                     Task { @MainActor in
@@ -565,6 +565,15 @@ struct TitlePage: View {
     @State private var listedNow = ""
     @State private var nudge = false
     @State private var choosingEpisode = false
+    // What's under the episodes' row, faded in once the list over it is gone.
+    @State private var underShows = true
+    // The list closes at once, the page at its top, and what it had pushed down fades in where it stands: slid back up
+    // through a season's rows, the row's words left their row and "Streams" crossed its own list for a quarter of a second.
+    private func closeEpisodes() {
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { choosingEpisode = false; underShows = false }
+        NextFrame.then { withAnimation(Arrives.fade) { underShows = true } }
+    }
     @State private var wore = CardFace()
     // What the card wears: the stream it carries, and where it starts.
     // `away`: the card is out of its place, thrown or lent to a row that is. What it wears stays as it was until it is back, already
@@ -999,20 +1008,23 @@ struct TitlePage: View {
                     .opacity(st.meta == nil ? 0.45 : 1).allowsHitTesting(st.meta != nil)
                     .animation(.easeOut(duration: 0.25), value: st.meta == nil)
             }
-            if st.ref != nil {
-                // A show whose episodes didn't come shows that here, under its right name: "Streams" over "Couldn't get
-                // the episodes" read wrong (later list 11-26).
-                SectionTitle(episodesOut ? "Episodes" : "Streams")
-                // The list comes in where it stands (Arrives): it took the waiting line's place whole, in one frame, a
-                // moment after the page's slide (stab films: open-show upright 12.68-12.72 s, folded 13.57-13.62 s, flat
-                // 20.365-20.395 s).
-                Group { streamList }.animation(Arrives.fade, value: st.streams.isEmpty)
-            }
+            Group {
+                if st.ref != nil {
+                    // A show whose episodes didn't come shows that here, under its right name: "Streams" over "Couldn't get
+                    // the episodes" read wrong (later list 11-26).
+                    SectionTitle(episodesOut ? "Episodes" : "Streams")
+                    // The list comes in where it stands (Arrives): it took the waiting line's place whole, in one frame, a
+                    // moment after the page's slide (stab films: open-show upright 12.68-12.72 s, folded 13.57-13.62 s, flat
+                    // 20.365-20.395 s).
+                    Group { streamList }.animation(Arrives.fade, value: st.streams.isEmpty)
+                }
 
-            if about, let a = aboutWords {
-                SectionTitle("About").padding(.top, 24).id("about")
-                Group { Blurb(text: a).id(a).transition(Arrives.transition) }.animation(Arrives.fade, value: a)
+                if about, let a = aboutWords {
+                    SectionTitle("About").padding(.top, 24).id("about")
+                    Group { Blurb(text: a).id(a).transition(Arrives.transition) }.animation(Arrives.fade, value: a)
+                }
             }
+            .opacity(underShows ? 1 : 0)
             // Room under a season's last episodes for them to come up to the top like any other.
             if choosingEpisode { Color.clear.frame(height: 160) }
         }
@@ -1110,7 +1122,7 @@ struct TitlePage: View {
     // MARK: episodes
     @ViewBuilder var episodeChooser: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { model.tick(); withAnimation(.snappy(duration: 0.28)) { choosingEpisode.toggle() } } label: {
+            Button { model.tick(); if choosingEpisode { closeEpisodes() } else { withAnimation(.snappy(duration: 0.28)) { choosingEpisode = true } } } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "list.bullet").font(.system(size: 15, weight: .semibold)).foregroundStyle(TVLook.accent).frame(width: 22)
                     // The episode itself is named under the title already: this row is the way to another one (pre-gate on r1:
@@ -1139,7 +1151,7 @@ struct TitlePage: View {
             }
         }
         // A pick closes the list: the card has it, and the streams for it come under.
-        .onChange(of: st.episode?.id) { _, _ in if choosingEpisode { withAnimation(.snappy(duration: 0.28)) { choosingEpisode = false } } }
+        .onChange(of: st.episode?.id) { _, _ in if choosingEpisode { closeEpisodes() } }
     }
     var seasonStrip: some View {
         ScrollViewReader { sp in
@@ -1180,7 +1192,7 @@ struct TitlePage: View {
         let playing = model.isOn(imdb: r.imdb, title: st.item.title, episode: e.id)
         // The tap iOS reports with the release of a held still is that release (the lift's own onTap chose it already).
         // The one the card already has, tapped: the list closes on it too.
-        let pick = { Haptic.fire(.tick); if on { withAnimation(.snappy(duration: 0.28)) { choosingEpisode = false } } else { st.choose(e) } }
+        let pick = { Haptic.fire(.tick); if on { closeEpisodes() } else { st.choose(e) } }
         let at = whereHeIs
         let seen = at.map { e.season > 0 && ((e.season, e.episode) < ($0.episode.season, $0.episode.episode) || (e == $0.episode && !playing && $0.progress > 0.9)) } ?? false
         return Button { guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; pick() } label: {

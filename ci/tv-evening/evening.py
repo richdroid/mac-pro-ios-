@@ -27,9 +27,10 @@ class Film:
     def launch(s, tab, *more, fresh=True):
         s.say('launch' if fresh else 'back to the app')
         a = ['xcrun', 'simctl', 'launch'] + (['--terminate-running-process'] if fresh else []) + [U, APP] + (['-address', BASE, '-tab', str(tab), '-handLog', 'YES', *more] if fresh else [])
+        s.box = sh('xcrun', 'simctl', 'get_app_container', U, APP, 'data').stdout.strip() + '/Library/Caches/'
+        if fresh and os.path.exists(s.box + 'hand-log.txt'): os.remove(s.box + 'hand-log.txt')
         r = sh(*a)
         if r.returncode: s.say('launch said', r.stderr.strip()[-200:])
-        s.box = sh('xcrun', 'simctl', 'get_app_container', U, APP, 'data').stdout.strip() + '/Library/Caches/'
     def ask(s, order='', wait=8):
         s.n += 1; k = f'{int(time.time() * 1000)}'; f = f'{s.box}eyes-{k}.txt'
         with open(s.box + 'eyes-ask.tmp', 'w') as h: h.write(f'{k} {order}\n')
@@ -132,9 +133,9 @@ def pick():  # an episode chosen, the page after it; the list closed by its own 
     get('/reset'); f = Film('8-pick'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap(NEXT, rest=2.5)
     f.tap('^Other episodes', rest=2); f.screen('the list'); f.tap('^10. Low Water, Part Two', rest=2.5, foot=.92); f.screen('S2 E10 chosen')
     f.tap('^Other episodes', rest=2); f.screen('the list again')
-    for i in range(4):
+    for i in range(9):
         if f.find('^Choose an episode', top=.12, foot=.85): break
-        x = .75 if POSE == 'open' else .5; f.say('scrolls up'); f.drag(x, .55, x, .8, .3); time.sleep(1.2)
+        x, y = (.72, .4) if POSE == 'open' else (.5, .7); f.say('scrolls up'); f.drag(x, y, x, .97, .12); time.sleep(1.2)
     f.tap('^Choose an episode', rest=2.5, top=.12); f.screen('closed by its own row')
     f.tap('^Other episodes', rest=2); f.screen('the list a third time'); at = row(f, '^11. A Lamp')
     if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('thrown from its row'); f.wait('^Pause$', 14); time.sleep(2.5); f.screen('playing')
