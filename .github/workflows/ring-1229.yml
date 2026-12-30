@@ -31,6 +31,18 @@ jobs:
           mkdir -p dist
           xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      # Build 364 as it is on the phone, with one thing more: started with -cilose it takes iOS's alarms away without its own lists knowing.
+      - name: Build 364 for the repair
+        run: |
+          set -o pipefail
+          git fetch -q --depth 1 https://github.com/richdroid/mac-pro-ios-.git e78d162e811c0facd430acdb80a5e47d7dd0d811
+          git worktree add -q ../old FETCH_HEAD && cd ../old
+          python3 "$GITHUB_WORKSPACE/ci/ring-lose.py"
+          swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+          sed -i '' 's|MacAddress: ""|MacAddress: "http://127.0.0.1:9055"|' project.yml
+          xcodegen generate
+          xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$GITHUB_WORKSPACE/dist/build-364.log" | tail -1
       - name: Build notes on a failure
         if: failure()
         run: grep -E "error:" dist/build.log | sort -u | head -40 | tee dist/build-notes.txt || true
