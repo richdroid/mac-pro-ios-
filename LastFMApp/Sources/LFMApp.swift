@@ -572,9 +572,16 @@ private struct SidewaysPane<C: View>: View {
 @MainActor final class Lies {
     private var rule = LiesRule()
     func see(_ s: CGSize) -> LiesRule { rule.see(s, window: Win.bounds.size); return rule }
-    // A size read inside the safe area.
+    // A size read inside the safe area, and the whole it is of. The insets are asked for once for each size: asked for in every
+    // layout they had Home and now playing worked out again in every frame of a drag, though neither the size nor the answer
+    // changed (RestInsets.read says why).
+    private static var whole: [CGSize: CGSize] = [:]
     func see(_ g: GeometryProxy) -> LiesRule {
+        let s = g.size
+        if let w = Self.whole[s] { return see(w) }
         let i = g.safeAreaInsets
-        return see(CGSize(width: g.size.width + i.leading + i.trailing, height: g.size.height + i.top + i.bottom))
+        let w = CGSize(width: s.width + i.leading + i.trailing, height: s.height + i.top + i.bottom)
+        if s.width > 100, s.height > 100, !RestHold.shared.holding { if Self.whole.count > 60 { Self.whole.removeAll() }; Self.whole[s] = w }
+        return see(w)
     }
 }

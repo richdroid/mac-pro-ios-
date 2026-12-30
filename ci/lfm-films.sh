@@ -178,7 +178,7 @@ films_upright() {
   STEPS="shot:5 aim=send-now,0.11,0.63:1 shot:1 shot:2 shot:2" film send-now-portrait 3 14 -hub scrobbling -scrobbleState connected -mockQueue YES
   STEPS="shot:5 aim=send-now,0.11,0.63:1 shot:1 shot:2 shot:5" film send-fails-portrait 3 18 -hub scrobbling -scrobbleState connected -mockQueue YES -mockSendFail YES
   # The range picker by a preset (#61): "the past 3 days", charted.
-  STEPS="shot:6 aim=preset-the-past-3-days,0.3,0.34:1 shot:1 shot:3" film range-preset-portrait 3 16 -tab 1 -pose weeks
+  STEPS="shot:6 aim=preset-3-days,0.3,0.34:1 shot:1 shot:3" film range-preset-portrait 3 16 -tab 1 -pose weeks
   # The small capitals on Back's row as a pushed page's scroll starts (run 185 follow-up): they fade out over the
   # scroll's first points, never cut off whole in one frame, and are whole again when the page is back at its top.
   STEPS="shot:7 slow:1 shot:2 flingback:2 shot:2" film caps-scroll-portrait 3 18 -tab 0 -pose artist
@@ -416,7 +416,7 @@ films_open() {
   # A day chosen in the calendar (it was tapped below the month's last row), then done.
   STEPS="shot:6 aim=day-pick,0.66,0.30:1 shot:1 shot:1 aim=date-done,0.16,0.38:1 shot:3" film date-pick-open 3 18 -tab 0 -pose date
   STEPS="shot:5 aim=send-now,0.17,0.86:1 shot:1 shot:2 shot:2" film send-now-open 3 14 -hub scrobbling -scrobbleState connected -mockQueue YES
-  STEPS="shot:6 aim=preset-the-past-3-days,0.2,0.34:1 shot:1 shot:3" film range-preset-open 3 16 -tab 1 -pose weeks
+  STEPS="shot:6 aim=preset-3-days,0.2,0.34:1 shot:1 shot:3" film range-preset-open 3 16 -tab 1 -pose weeks
   # What opens in place, open flat, where Windows 8.1 times it (B18: the others move for 367 ms, what is revealed fades in
   # 167 ms after 200): a song's "about", whole; "show all" under what search found; an album played through.
   STEPS="shot:7 slow:1 shot:1 shot:2 slow:1 shot:1 shot:2" film more-open 3 18 -tab 0 -pose track

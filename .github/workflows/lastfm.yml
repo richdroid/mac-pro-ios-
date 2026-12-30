@@ -450,8 +450,10 @@ jobs:
           POSTURE: ${{ matrix.posture }}
           FRESH: ${{ contains(github.event.head_commit.message, '[fresh films]') }}
           FRESH_TOO: ${{ contains(github.event.head_commit.message, '[and fresh]') }}
+          MSG: ${{ github.event.head_commit.message }}
         run: |
           set +e
+          export JUST=$(printf '%s' "$MSG" | sed -n 's/.*\[just \([a-z0-9,-]*\)\].*/\1/p' | head -1)
           mkdir -p dist
           exec > >(tee dist/films.log) 2>&1
           ditto -x -k LastFM-sim.zip sim-app

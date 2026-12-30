@@ -256,6 +256,45 @@ final class StallSampler: @unchecked Sendable {
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
         else { try? data.write(to: url) }
     }
+    // -nameStacks YES (a run that films only what is named, [just ...]): the system's own methods by name, which atos cannot
+    // tell from an offset (the simulator's libraries are one file without their private symbols). Every method of these images
+    // by its address, made once on the queue that writes the stalls; a frame is the last one that begins before it.
+    private static let naming = UserDefaults.standard.bool(forKey: "nameStacks")
+    private static let methods: [(at: UInt64, name: String)] = {
+        var out: [(UInt64, String)] = []
+        for i in 0..<_dyld_image_count() {
+            guard let c = _dyld_get_image_name(i) else { continue }
+            let path = String(cString: c)
+            guard ["UIKitCore", "SwiftUI", "SwiftUICore", "QuartzCore", "UIFoundation"].contains((path as NSString).lastPathComponent) else { continue }
+            var n: UInt32 = 0
+            guard let names = objc_copyClassNamesForImage(c, &n) else { continue }
+            for k in 0..<Int(n) {
+                guard let cls = objc_getClass(names[k]) as? AnyClass else { continue }
+                for (of, sign) in [(cls as AnyClass?, "-"), (object_getClass(cls), "+")] {
+                    var m: UInt32 = 0
+                    guard let of, let list = class_copyMethodList(of, &m) else { continue }
+                    for j in 0..<Int(m) { out.append((UInt64(UInt(bitPattern: method_getImplementation(list[j]))) & 0x0000_FFFF_FFFF_FFFF, "\(sign)[\(String(cString: names[k])) \(NSStringFromSelector(method_getName(list[j])))]")) }
+                    free(list)
+                }
+            }
+            free(names)
+        }
+        return out.sorted { $0.0 < $1.0 }.map { (at: $0.0, name: $0.1) }
+    }()
+    private static func method(_ a: UInt64, _ image: String) -> String? {
+        guard naming else { return nil }
+        var best: (at: UInt64, name: String)?
+        var lo = 0, hi = methods.count
+        while lo < hi { let m = (lo + hi) / 2; if methods[m].at <= a { lo = m + 1 } else { hi = m } }
+        if lo > 0, a - methods[lo - 1].at < 0x3000 { best = methods[lo - 1] }
+        var info = Dl_info()
+        if dladdr(UnsafeRawPointer(bitPattern: UInt(a)), &info) != 0, let s = info.dli_sname, let at = info.dli_saddr {
+            let v = UInt64(UInt(bitPattern: at)), n = String(cString: s)
+            let before = best?.at ?? 0, near = a >= v && (a &- v) < 0x3000
+            if n != "<redacted>", near, v > before { best = (v, n) }
+        }
+        return best?.name
+    }
     // `since`: when the finger came down (the touch's own stamp, the display link's clock).
     func flush(since t: CFTimeInterval) {
         guard StallSampler.always else { return }
@@ -273,7 +312,8 @@ final class StallSampler: @unchecked Sendable {
                 for st in m.raw {
                     lines.append("  " + st.map { a -> String in
                         guard let img = Self.image(a, in: dragImgs) else { return String(format: "0x%llx", a) }
-                        return img.app ? String(format: "@%@+0x%llx", img.name, a - img.lo) : img.name + "`+" + String(format: "0x%llx", a - img.lo)
+                        if img.app { return String(format: "@%@+0x%llx", img.name, a - img.lo) }
+                        return Self.method(a, img.name).map { img.name + "`" + $0 } ?? img.name + "`+" + String(format: "0x%llx", a - img.lo)
                     }.joined(separator: " | "))
                 }
             }

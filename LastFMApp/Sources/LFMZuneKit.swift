@@ -957,7 +957,7 @@ struct LiveTile<Front: View, Back: View>: View {
                         front().environment(\.tileFoot, TileFoot(width: 24 * s + TileNames.width(name, 14.67 * s), height: 30 * s, named: named))
                             .environment(\.tileSign, TileSign(icon: f.icon, colour: colour, box: 60 * s))
                     } else {
-                        logo(f.icon, 60 * s).modifier(OnItsSign())
+                        logo(f.icon, 60 * s).modifier(OnItsSign(tile: id))
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading).clipped()
@@ -1068,14 +1068,14 @@ struct AppBar<Buttons: View>: View {
     // WP7's minimised bar (ApplicationBar Mode="Minimized"): a 30 px strip with only "•••" until raised, then the whole bar
     // with its buttons' names (Richard's answer, 12-02: home gets the mini bar, with refresh).
     var mini = false
-    @State private var rest = RestInsets()
+    @State private var rest = RestInsets("bar")
     @ViewBuilder let buttons: () -> Buttons
     static var band: CGFloat { 64 }
     // WP7's minimised bar: 30 px of an 800 px screen.
     static var miniBand: CGFloat { 27 }
     var body: some View {
         GeometryReader { g in
-            let i = rest.read(g.safeAreaInsets)
+            let i = rest.read(g).insets
             let l = i.leading, t = i.trailing
             // The buttons centred on the screen (half the side strip's width the other way), and WP7's "•••" at the bar's
             // own right edge, in the strip's foot when there is one (the strip's status sits at its top): kept inside the
@@ -1100,6 +1100,7 @@ struct AppBar<Buttons: View>: View {
             .frame(height: mini && !open ? Self.miniBand : Self.band)
             .frame(maxHeight: .infinity, alignment: .top)
         }
+        .watched(rest)
         .frame(height: open ? Self.band + 22 : (mini ? Self.miniBand : Self.band))
         // Raised and lowered over 0.3 s, eased in and out: on the front-loaded ease a 98 ms stall at the tap ate the travel
         // and the raise read as a cut (runs 123, 124).
@@ -1203,9 +1204,19 @@ struct TileGrid<Item: Identifiable, Cell: View>: View {
 // The window's bounds, for what must reach the screen's foot however its container is laid out: a pushed hub stopped
 // ~17 pt short of the bottom edge with a black band over its last row (run 61 gate, blocking 2), safe area or not.
 enum Win {
+    #if canImport(UIKit)
+    // Asked for many times in a layout: looked for among the scenes only when the one known is no longer the key window.
+    @MainActor private static weak var last: UIWindow?
+    @MainActor static var key: UIWindow? {
+        if let w = last, w.isKeyWindow, w.windowScene != nil { return w }
+        let w = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        last = w
+        return w
+    }
+    #endif
     @MainActor static var bounds: CGRect {
         #if canImport(UIKit)
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.bounds ?? .zero
+        key?.bounds ?? .zero
         #else
         .zero
         #endif
@@ -1213,16 +1224,10 @@ enum Win {
     // The status line's height: the window's own top inset, no navigation bar in it. Nil before there is a window.
     @MainActor static var top: CGFloat? {
         #if canImport(UIKit)
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top
+        key?.safeAreaInsets.top
         #else
         nil
         #endif
-    }
-    // How far below this reader's frame the window goes on: the foot it must still cover.
-    @MainActor static func foot(_ g: GeometryProxy) -> CGFloat {
-        let w = bounds
-        guard w.height > 0 else { return g.safeAreaInsets.bottom }
-        return max(g.safeAreaInsets.bottom, w.maxY - g.frame(in: .global).maxY)
     }
 }
 

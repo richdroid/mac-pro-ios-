@@ -47,15 +47,23 @@ extension EdgeInsets {
             MainActor.assumeIsolated { self?.ended() }
         }
     }
-    func holds(_ r: RestInsets) -> Bool {
+    // A page is under the finger, or was a moment ago.
+    var holding: Bool {
         let now = CACurrentMediaTime(), finger = swiping
         if finger { seen = true; until = now + RestHoldRule.unsaid }
-        guard RestHoldRule.holds(finger: finger, seen: seen, now: now, until: until) else { return false }
-        readers.add(r)
-        return true
+        return RestHoldRule.holds(finger: finger, seen: seen, now: now, until: until)
+    }
+    func add(_ r: RestInsets) { readers.add(r) }
+    // The window has come to a size and nothing is moving: what stands in it is at rest.
+    func rest() {
+        #if canImport(UIKit)
+        guard UIApplication.shared.applicationState == .active, PostureHold.shared.window == nil, !NavTransit.shared.inFlight, !PushTurn.shared.busy, !holding else { return }
+        settle()
+        #endif
     }
     private func ended() {
-        guard seen else { return }
+        // (A move with no finger in it held nothing: each page's reading is put right, and learnt, as it ends.)
+        guard seen else { settle(); return }
         until = CACurrentMediaTime() + RestHoldRule.grace
         DispatchQueue.main.asyncAfter(deadline: .now() + RestHoldRule.grace + 0.02) { [weak self] in MainActor.assumeIsolated { self?.letGo() } }
     }
@@ -63,42 +71,116 @@ extension EdgeInsets {
         // Another swipe begun meanwhile lets go at its own end.
         guard !swiping, CACurrentMediaTime() >= until else { return }
         seen = false
-        let all = readers.allObjects
-        readers.removeAllObjects()
-        for r in all { r.settle() }
+        #if canImport(UIKit)
+        HeldInsets.letGo()
+        #endif
+        settle()
+    }
+    private func settle() {
+        for r in readers.allObjects { r.settle() }
+        #if canImport(UIKit)
+        HeldInsets.record()
+        #endif
     }
 }
 // How many times a page's readers were asked for its layout (RestInsets.read), for the hitch log's line a second ("laid"):
 // at rest and in a move nothing is asked; a number near the frames drawn is a page laid out again in every frame.
 enum LaidCount { nonisolated(unsafe) static var n = 0 }
+// What a page is laid out from, asked of its reader once and kept: the insets, and how far down the window its foot is. Read off
+// the reader itself in every layout, they tied the whole page to its place in the window as well (SwiftUI works the insets out
+// from it), so a page dragged by a finger was built again in every frame of the drag, and the one under it too: about sixteen
+// times a second upright, 39 frames a second and one of 300 ms (run 256, edge-back-portrait). Now a layout asks only for the
+// reader's size. The rest is told by a watcher beside it (`watched`), which lays nothing out, and the page is laid out again
+// only for a reading that is truly another.
+struct PageReading: Equatable, Sendable {
+    var size: CGSize, insets: EdgeInsets, bottom: CGFloat
+    init(_ g: GeometryProxy) { size = g.size; insets = g.safeAreaInsets; bottom = g.frame(in: .global).maxY }
+    init(size: CGSize, insets: EdgeInsets, bottom: CGFloat) { self.size = size; self.insets = insets; self.bottom = bottom }
+    @MainActor var foot: CGFloat {
+        let w = Win.bounds
+        return w.height > 0 ? max(insets.bottom, w.maxY - bottom) : insets.bottom
+    }
+    func like(_ o: PageReading) -> Bool {
+        same(size, o.size) && zip([insets.top, insets.leading, insets.bottom, insets.trailing, bottom], [o.insets.top, o.insets.leading, o.insets.bottom, o.insets.trailing, o.bottom]).allSatisfy { abs($0 - $1) <= 0.5 }
+    }
+    func same(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5 }
+}
 @MainActor @Observable final class RestInsets {
-    @ObservationIgnored private var kept: EdgeInsets?
-    // The insets the system last gave while the page was held.
-    @ObservationIgnored private var given: EdgeInsets?
+    @ObservationIgnored private let kind: String?
+    @ObservationIgnored private var kept: PageReading?
+    // The watcher's last word.
+    @ObservationIgnored private var given: PageReading?
+    // Kept from a page at rest, not from the first frame of a move.
+    @ObservationIgnored private var sure = false
+    // Covered by another page: what the system says of it there is no rest of its own.
+    @ObservationIgnored private var covered = false
     private var tick = 0
-    // The insets to lay out from: the live ones at rest (kept), the kept ones while held.
-    func read(_ live: EdgeInsets) -> EdgeInsets {
+    // What readers of a kind read at rest at a size: a new page of that kind is laid out by it from its first frame. A kind
+    // found with two readings at one size is not told either.
+    private static var known: [String: PageReading?] = [:]
+    // `kind`: a name shared by pages that stand alike in the window; nil, one that may be a pane among others.
+    init(_ kind: String? = nil) { self.kind = kind }
+    private func key(_ s: CGSize) -> String? { kind.map { "\($0) \(Int(s.width.rounded()))x\(Int(s.height.rounded()))" } }
+    // The reading to lay out from: the one kept, for a reader of this size.
+    func read(_ g: GeometryProxy) -> PageReading {
         LaidCount.n += 1
         _ = tick
+        RestHold.shared.add(self)
         // Through a fold or a turn too, while the page is still laid out in the old shape (PostureHold).
         if PostureHold.shared.window != nil, let kept { return kept }
-        guard RestHold.shared.holds(self) else { kept = live; given = nil; return live }
-        given = live
-        return kept ?? live.sides(Win.insets)
+        let size = g.size
+        if RestHold.shared.holding {
+            if let kept { return kept }
+            // First seen under the finger: the sides are the window's.
+            if let k = key(size), let r = Self.known[k], let r { return r }
+            var r = PageReading(g)
+            r.insets = r.insets.sides(Win.insets)
+            return r
+        }
+        if let kept, kept.same(kept.size, size) { return kept }
+        if let k = key(size), let r = Self.known[k], let r { kept = r; sure = true; return r }
+        let r = PageReading(g)
+        kept = r; sure = false
+        return r
     }
-    // The hold is over: laid out again only if the page came to rest on other insets than it is drawn with.
+    // The watcher saw another reading.
+    func watch(_ r: PageReading) {
+        given = r
+        guard !covered, PostureHold.shared.window == nil, !RestHold.shared.holding else { return }
+        // On its way in or back: what is known of it at rest stands until the move is over (RestHold.ended).
+        if sure, NavTransit.shared.inFlight { return }
+        take(r)
+    }
+    func cover(_ on: Bool) { covered = on }
+    private func take(_ r: PageReading) {
+        guard r.size.width > 1, r.size.height > 1 else { return }
+        if let kept, kept.like(r) { return }
+        kept = r
+        tick += 1
+    }
+    // A move is over: laid out again only if the page came to rest on other insets than it is drawn with.
     func settle() {
-        if RestHoldRule.again(kept: kept.map(Self.four), given: given.map(Self.four)) { tick += 1 }
-        given = nil
+        guard !covered, PostureHold.shared.window == nil, let r = given else { return }
+        take(r)
+        sure = true
+        guard let k = key(r.size), r.size.width > 1 else { return }
+        if let was = Self.known[k] { if let was, !was.like(r) { Self.known[k] = .some(nil) } } else { Self.known[k] = .some(r) }
     }
-    private static func four(_ e: EdgeInsets) -> [Double] { [e.top, e.leading, e.bottom, e.trailing].map { Double($0) } }
+}
+extension View {
+    // The watcher of the reader this is put on.
+    func watched(_ rest: RestInsets) -> some View {
+        onGeometryChange(for: PageReading.self) { PageReading($0) } action: { rest.watch($0) }
+            .onAppear { rest.cover(false) }
+            .onDisappear { rest.cover(true) }
+    }
 }
 
 extension Win {
     // The window's safe area: it never moves with a page.
     @MainActor static var insets: EdgeInsets {
         #if canImport(UIKit)
-        guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return EdgeInsets() }
+        guard let w = Win.key else { return EdgeInsets() }
         let i = w.safeAreaInsets
         return EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
         #else
@@ -179,6 +261,7 @@ extension Win {
             for wait in [0.35, 0.55, 0.6, 0.8, 1.0, 1.5] {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
                 if Task.isCancelled { return }
+                RestHold.shared.rest()
                 if refresh() { good += 1 }
                 if good == 2 { return }
             }
@@ -1134,6 +1217,9 @@ extension EnvironmentValues {
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
             HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms, %@", label, (begin - started) * 1000, plan.together ? "with its title" : String(format: "%.0f ms after its title began", (plan.pageAt - plan.titleAt) * 1000)))
+            // What the main thread was at from the tap to here, written out while it is still known (films only).
+            let tapped = started
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { StallSampler.shared.flush(since: tapped - 0.4) }
             MotionProbe.shared.note(String(format: "turn %@ continuum moves %.0f", label, ms))
             busy = false
             return
@@ -1188,6 +1274,9 @@ extension EnvironmentValues {
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ continuum back moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
             HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms, %@", label, (begin - started) * 1000, named ? "its row's name coming back" : "no row to come back to"))
+            // What the main thread was at from the tap to here, written out while it is still known (films only).
+            let tapped = started
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { StallSampler.shared.flush(since: tapped - 0.4) }
             MotionProbe.shared.note(String(format: "turn %@ continuum back moves %.0f", label, ms))
             busy = false
             return

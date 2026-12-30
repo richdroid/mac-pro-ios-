@@ -69,6 +69,8 @@ struct HomeView: View {
         .task(id: store.shown?.id) { if let s = store.shown { NowStats.shared.load(s, full: false) } }
         // What the rediscover tile shows, worked out off the main thread once the screen has settled.
         .task { try? await Task.sleep(nanoseconds: 2_500_000_000); RediscoverModel.shared.appear() }
+        // Nothing found for the discover tile yet (its hub never opened): asked for once Home has rested, so it has covers to stand on.
+        .task { try? await Task.sleep(nanoseconds: 6_000_000_000); if !Task.isCancelled, DiscoverModel.shared.recs.isEmpty { DiscoverModel.shared.appear() } }
         // The hubs prewarmed once home is at rest: the backdrops a hub and now playing open on, baked for the song shown,
         // so a push's first frame never waits on them (gate on build 71: bare frames after a tile tap).
         .task(id: store.shown?.id) {
@@ -113,7 +115,7 @@ struct HomeView: View {
 // scaled to the screen's height.
 private struct MetroHub: View {
     let go: (String, Hub, Int?) -> Void
-    @State private var rest = RestInsets()
+    @State private var rest = RestInsets("home wide")
     // Where the hub is panned: put back at its start on a fold, an unfold or a turn (see below).
     @State private var pan = ScrollPosition(edge: .leading)
     @State private var zoomedOut = false
@@ -147,7 +149,7 @@ private struct MetroHub: View {
     }
     var body: some View {
         GeometryReader { out in
-            let insets = rest.read(out.safeAreaInsets)
+            let insets = rest.read(out).insets
             GeometryReader { g in
                 let H = max(g.size.height, 1)
                 let u = min(1.15, max(0.8, H / 768))
@@ -314,6 +316,7 @@ private struct MetroHub: View {
             }
             .ignoresSafeArea()
         }
+        .watched(rest)
     }
 
     // A group: its header (Windows 8's subheader, 20 pt Light), then its items.
@@ -748,11 +751,11 @@ private struct HomePanorama: View {
     @Environment(\.zoomSpace) private var space
     @Environment(\.turnstileArrived) private var arrived
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
-    @State private var rest = RestInsets()
+    @State private var rest = RestInsets("home")
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { out in
-            let insets = rest.read(out.safeAreaInsets)
+            let insets = rest.read(out).insets
             GeometryReader { g in
                 let side = (leading: insets.leading, trailing: insets.trailing)
                 // Home first made under a Back swipe is offered no size for a while (run 93: built 10 s into the drag): it takes
@@ -849,6 +852,7 @@ private struct HomePanorama: View {
             }
             .ignoresSafeArea(.container, edges: .all)
         }
+        .watched(rest)
     }
 
     // A hosted section keeps what the stack hands down (its own hosting controller doesn't inherit it).
@@ -1040,10 +1044,14 @@ struct TileWords: View {
 // A symbol in the tile's centre, white, as WP7's tile icons are.
 struct TileIcon: View {
     let name: String
+    // The tile it is the sign of, when its picture may still come (SignWait.awaited).
+    var tile = ""
+    // Laid over a cover by design (the scrobbling tile): the picture is there, and nothing is waited for.
+    var onCover = false
     var body: some View {
         Image(systemName: name).font(.system(size: 38, weight: .light)).foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.bottom, 14).modifier(OnItsSign())
+            .padding(.bottom, 14).modifier(OnItsSign(tile: tile, off: onCover))
     }
 }
 // Where a tile's name stands at its foot, told to the picture under it: how wide the name is and how tall its line.
@@ -1359,7 +1367,7 @@ struct DiscoverLiveTile: View {
                           short: r.because.first.map { ["because you play \($0)", "like \($0)", "for you"] } ?? ["for you"])
             }
         } else {
-            LiveTile(id: "discover", name: "discover", w8Face: W8Face(icon: "sparkles")) { TileIcon(name: "sparkles") } back: { TileIcon(name: "sparkles") }
+            LiveTile(id: "discover", name: "discover", w8Face: W8Face(icon: "sparkles")) { TileIcon(name: "sparkles", tile: "discover") } back: { TileIcon(name: "sparkles") }
         }
     }
 }
@@ -1416,7 +1424,7 @@ struct ScrobbleLiveTile: View {
                     TileCover(ref: song.art, px: 300).environment(\.tileFoot, nil).grayscale(on ? 0 : 1)
                     // (Even, and enough for white words on any cover: 0.55 takes white itself to 4.5:1.)
                     Color.black.opacity(0.56)
-                    TileIcon(name: icon)
+                    TileIcon(name: icon, onCover: true)
                 }
             } else { TileIcon(name: icon) }
         } back: {
@@ -1673,7 +1681,7 @@ struct W8Hub: View {
     var width: (Int) -> CGFloat = { _ in 480 }
     // The section it opens on (Discover's "friends" from its tile, or the page he was on before unfolding), at the hub's margin.
     var start: Int? = nil
-    @State private var rest = RestInsets()
+    @State private var rest = RestInsets("hub wide")
     // The strip's foot read again once the push has placed the bar's buttons (read in the first body it was often unread).
     @State private var stripFoot: CGFloat?
     @State private var hubX: CGFloat = 0
@@ -1710,7 +1718,7 @@ struct W8Hub: View {
     }
     var body: some View {
         GeometryReader { out in
-            let insets = rest.read(out.safeAreaInsets)
+            let insets = rest.read(out).insets
             GeometryReader { g in
                 let H = max(g.size.height, 1)
                 let u = min(1.15, max(0.8, H / 768))
@@ -1850,6 +1858,7 @@ struct W8Hub: View {
             }
             .ignoresSafeArea()
         }
+        .watched(rest)
         .environment(\.paneLayout, false)
         .task {
             for wait in [0.05, 0.6, 1.5] {

@@ -338,6 +338,11 @@ aim_at() {
 # more. Nothing on it twice in a row, or two films in a row that never got their pose, and the filming ends (films_stop), so
 # a run can't go on for hours recording a dark display.
 film() {
+  # A commit tagged [just NAME,NAME] films those alone (their names without the posture at the end).
+  if [ -n "$JUST" ]; then
+    local short=${1%-portrait}; short=${short%-open}
+    case ",$JUST," in *",$short,"*) set -- "$@" -nameStacks YES;; *) return 0;; esac
+  fi
   stopped && { echo "== film $1 passed over: the filming was stopped"; return 1; }
   local rc
   pose_ready "$1" "$2"

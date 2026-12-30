@@ -341,10 +341,10 @@ final class ArtStore: @unchecked Sendable {
         case tinted(Palette.RGB)         // now playing over the artist's photo: the photo in the cover's colour
         var tag: String {
             switch self {
-            // (2: the lettering taken out and bright pictures held down, 12-23; the looks kept on disk before are not used.)
-            case .muted: return "muted2"
-            case .duotone: return "duo2"
-            case .tinted(let c): return String(format: "duo2-%02x%02x%02x", Int(c.r * 255), Int(c.g * 255), Int(c.b * 255))
+            // (3: a cover's shapes softened away too; the looks kept on disk before are not used.)
+            case .muted: return "muted3"
+            case .duotone: return "duo3"
+            case .tinted(let c): return String(format: "duo3-%02x%02x%02x", Int(c.r * 255), Int(c.g * 255), Int(c.b * 255))
             }
         }
     }
@@ -380,7 +380,8 @@ final class ArtStore: @unchecked Sendable {
         images.setObject(CGImageBox(out), forKey: "\(ref.key)@\(t.tag)" as NSString, cost: out.bytesPerRow * out.height)
         let m = NSMutableData()
         if let dest = CGImageDestinationCreateWithData(m, "public.jpeg" as CFString, 1, nil) {
-            CGImageDestinationAddImage(dest, out, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+            // (A soft field shows the squares of a JPEG that a photo hides.)
+            CGImageDestinationAddImage(dest, out, [kCGImageDestinationLossyCompressionQuality: ref.isPhoto ? 0.85 : 0.96] as CFDictionary)
             if CGImageDestinationFinalize(dest) { try? (m as Data).write(to: disk, options: .atomic) }
         }
         return out
@@ -388,8 +389,10 @@ final class ArtStore: @unchecked Sendable {
     // A cover for a ground, its title gone (12-23, thing 2: "Tender Horizons" stood readable behind Home's title, "rizons"
     // behind Back on every hub). No blur, which he turned down on 11-25: every stroke thinner than about 4 % of the cover is
     // closed over with what's round it (openings and closings in growing steps, so a letter goes before its neighbours can
-    // run together), and the shapes and colours of the picture stay where they were, with their edges. Tried on the mock's 80
-    // covers. Half size (it only ever lies under a wash), once per cover, off the main thread, shared by both looks.
+    // run together). Then the shapes' own edges: a cover with a hard square in it stood behind Home's title as a purple block
+    // with a straight side (run 256, upright), so what is left is softened over a ninth of its side, colour fields with no
+    // line anywhere, as an artist's page has them (Calm). Half size (it only ever lies under a wash), once per cover, off the
+    // main thread, shared by both looks.
     private func calm(_ ref: ArtRef, _ img: CGImage) -> CGImage {
         let key = "\(ref.key)@calm" as NSString
         if let c = images.object(forKey: key)?.image { return c }
@@ -404,7 +407,8 @@ final class ArtStore: @unchecked Sendable {
                 .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: r * 2])
                 .applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: r])
         }
-        ci = ci.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 2.5 * unit]).cropped(to: e)
+        // (Its own sides held out past themselves, or the softening would darken them.)
+        ci = ci.cropped(to: e).clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 56 * unit]).cropped(to: e)
         let context = lock.withLock { self.context }
         guard let out = context.createCGImage(ci, from: e) else { return img }
         images.setObject(CGImageBox(out), forKey: key, cost: out.bytesPerRow * out.height)
@@ -438,16 +442,25 @@ struct TreatedArt: View {
         self.ref = ref; self.treat = treat
         _img = State(initialValue: ArtStore.shared.treatedCached(ref, treat))
     }
+    // What the look is laid over for the moment before the baked one is in: a photo in its smallest size; a cover as its
+    // fields of colour alone (Calm), or those its name stands for, never its shapes (its 96 px copy had their edges).
+    @ViewBuilder private var stand: some View {
+        if ref.isPhoto { ArtView(ref, px: 96, corner: 0) }
+        else if let c = Calm.ready(ref) { Image(decorative: c.image, scale: 1).resizable().interpolation(.high) }
+        else {
+            let p = ArtStore.shared.palette(ref) ?? Palette.from(name: ref.artist + ref.album)
+            LinearGradient(colors: [p.vivid.color, p.deep.color], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
     @ViewBuilder private var fallback: some View {
         switch treat {
-        // Its smallest size, too soft for a title to be read, for the moment before the baked one is in.
-        case .muted: ArtView(ref, px: 96, corner: 0).saturation(0.6)
+        case .muted: stand.saturation(0.6)
         case .duotone, .tinted:
             let v: Color = {
                 if case .tinted(let c) = treat { return c.color }
                 return (ArtStore.shared.palette(ref) ?? Palette.from(name: ref.artist + ref.album)).vivid.color
             }()
-            ArtView(ref, px: 96, corner: 0).grayscale(1).colorMultiply(v.mix(with: .white, by: 0.15))
+            stand.grayscale(1).colorMultiply(v.mix(with: .white, by: 0.15))
         }
     }
     var body: some View {

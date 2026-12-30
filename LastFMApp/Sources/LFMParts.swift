@@ -664,6 +664,7 @@ struct Page<C: View>: View {
     @ViewBuilder let content: () -> C
     @Environment(\.paneLayout) private var paned
     @State private var restBox = RestInsets()
+    @State private var restWhole = RestInsets("page")
     // A plain page of its own (search, a report, tags, the date picker, a biography) cuts what scrolls under Back's row
     // itself; a page that says `scrolled` is cut by whoever holds it (PageLayout, the any-time page), over both its panes.
     @State private var beneath = false
@@ -671,12 +672,14 @@ struct Page<C: View>: View {
     var body: some View {
         if capsRow && scrolled == nil { page.modifier(BarFade(on: beneath)) } else { page }
     }
+    // A page alone in the window, or one pane of two (whose sides are its own).
+    private var box: RestInsets { paned ? restBox : restWhole }
     private var page: some View {
         GeometryReader { g in
             // As a pivot's page does: the scroll runs on under the side bars (the rail open flat, the side tabs folded),
             // the content padded clear of them, and the bleed said, so a strip reaches the screen's edge. Inside the safe
             // area the scroll clipped it at an invisible line short of the rail (run 49 gate: comebacks on Discover).
-            let rest = restBox.read(g.safeAreaInsets)
+            let read = box.read(g), rest = read.insets, foot = read.foot
             let side = (leading: rest.leading, trailing: rest.trailing)
             // Folded and upright (WP7) the page runs under the side strip; open flat and sideways (W8, the strip a narrow
             // column beside two panes) it stays clear of it: there Back sat over the right pane's figures (run 129, open flat).
@@ -687,8 +690,8 @@ struct Page<C: View>: View {
             // WP7's top: the page starts at the top margin, or right under Back's row when the bar runs across the top;
             // never a bar's height lower (Richard, 2026-11-25). The page's own small capitals sit S.head into it.
             let first: CGFloat = capsRow && TopBar.across() != nil
-                ? TopBar.caps(top: g.safeAreaInsets.top, height: PageCaps.height, pushed: true).y
-                : TopBar.across().map { $0.maxY - 4 } ?? (TopBar.caps(top: g.safeAreaInsets.top, height: 0, pushed: true).y - 4)
+                ? TopBar.caps(top: rest.top, height: PageCaps.height, pushed: true).y
+                : TopBar.across().map { $0.maxY - 4 } ?? (TopBar.caps(top: rest.top, height: 0, pushed: true).y - 4)
             ScrollViewReader { proxy in
                 WPScroll(keep: keep) {
                     // A capsRow page's top marker lies over its content, not above it: as a row of its own the stack's
@@ -705,12 +708,12 @@ struct Page<C: View>: View {
                         .overlay(alignment: .top) { if capsRow { Color.clear.frame(height: 0).id("top") } }
                 }
                 .contentMargins(.top, max(0, first), for: .scrollContent)
-                .contentMargins(.bottom, Win.foot(g), for: .scrollContent)
+                .contentMargins(.bottom, foot, for: .scrollContent)
                 .ignoresSafeArea(.container, edges: [.horizontal, .top])
                 // No mask: scrolled up beside the clock and Back a page passes under them whole, as iOS has it. Cut out of the
                 // strip's box, a cover lost its corner (run 251) and a graph a square (run 246), and the mask was an offscreen
                 // pass in every frame. What rests there stays clear of the box by itself (RestTop).
-                .padding(.bottom, -Win.foot(g))
+                .padding(.bottom, -foot)
                 // Only at a real edge of the screen: open flat a page is a pane and its edge the seam (Richard, 11-26).
                 .scrollIndicators(paned || side.trailing > 0 ? .hidden : .automatic)
                 .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
@@ -737,6 +740,7 @@ struct Page<C: View>: View {
             .environment(\.stripInset, under)
             .environment(\.capsTravel, capsRow && TopBar.across() != nil ? caps : nil)
         }
+        .watched(box)
     }
 }
 

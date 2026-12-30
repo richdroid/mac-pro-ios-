@@ -531,11 +531,13 @@ private struct DriftHost: UIViewRepresentable {
 // capitals on Back's row (run 63 gate: a black bar holding Back, the page "artificially lowered").
 struct BarFade: ViewModifier {
     var on = true
+    @State private var rest = RestInsets()
     private static let far: CGFloat = 4000
     func body(content: Content) -> some View {
         GeometryReader { g in
-            let minY = g.frame(in: .global).minY
-            let top = max(g.safeAreaInsets.top, minY)
+            let read = rest.read(g)
+            let minY = read.bottom - read.size.height
+            let top = max(read.insets.top, minY)
             // The bar's foot in the page's own space; no bar across the top (folded: the clock is on the side strip), no cut.
             let cut: CGFloat = on && top > 30 ? (TopBar.across()?.maxY ?? top) - minY : -Self.far
             content
@@ -544,6 +546,7 @@ struct BarFade: ViewModifier {
                 .clipped()
                 .padding(EdgeInsets(top: cut, leading: -Self.far, bottom: -Self.far, trailing: -Self.far))
         }
+        .watched(rest)
     }
 }
 // Where a cover tapped opens its page from, so the page grows out of it and shrinks back into it.
@@ -724,7 +727,8 @@ private struct FilmAimProbe: UIViewRepresentable {
     private static var last: [String: CGPoint] = [:]
     static func note(_ name: String, _ r: CGRect) {
         let w = Win.bounds
-        guard w.width > 100, r.width > 20, r.height > 10 else { return }
+        // (Down to 10 pt wide: a switch's thumb is 14, and at 20 its two ends were never written down.)
+        guard w.width > 100, r.width > 10, r.height > 10 else { return }
         let c = CGPoint(x: r.midX, y: r.midY)
         // On screen and clear of the edges (a pivot builds its neighbours off to the side).
         guard c.x > 24, c.x < w.width - 24, c.y > 24, c.y < w.height - 24 else { return }

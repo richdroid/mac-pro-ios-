@@ -109,6 +109,8 @@ struct Coming {
     private(set) var lastEnd = -Double.infinity
     mutating func begin(_ now: Double) -> Int { next += 1; since[next] = now; return next }
     mutating func end(_ id: Int, _ now: Double) { if since.removeValue(forKey: id) != nil { lastEnd = now } }
+    // How long one has been on its way (0 once it is done).
+    func age(_ id: Int, _ now: Double) -> Double { since[id].map { now - $0 } ?? 0 }
     func count(_ now: Double, within: Double) -> Int { since.values.filter { now - $0 < within }.count }
 }
 

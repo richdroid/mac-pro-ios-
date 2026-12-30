@@ -1,0 +1,85 @@
+#if canImport(UIKit)
+import UIKit
+import ObjectiveC
+
+// The pages of the stack, held still while a finger drags one of them back (run 256, edge-back-portrait). At each move of the
+// finger UIKit hands the sliding page and the one under it another safe area, though both stand on the glass exactly as they
+// did, and each new one is a layout of the whole page. RestInsets has every page keep what it read at rest; what SwiftUI lays out from
+// the safe area by itself (a scroll's own margins, a ground that runs past it) could not be kept from in there. So the page's own
+// hosting view goes on answering with the insets it had at rest, for as long as a finger has the page and while it is out of
+// the window (covered, it was given none, and laid out twice as the drag brought it back). The drag over, it answers with
+// the system's again, and is told of a change only if there was one.
+//
+// Only for a page's own view, only at the size it was read at, and only the two methods below, put on its class once: at any other moment they
+// are the system's own.
+@MainActor enum HeldInsets {
+    private final class Rest {
+        var insets: UIEdgeInsets, size: CGSize, missed = false
+        init(_ i: UIEdgeInsets, _ s: CGSize) { insets = i; size = s }
+    }
+    private static let rests = NSMapTable<UIView, Rest>.weakToStrongObjects()
+    private static var known: Set<ObjectIdentifier> = []
+    private typealias Get = @convention(c) (UIView, Selector) -> UIEdgeInsets
+    private typealias Told = @convention(c) (UIView, Selector) -> Void
+    private static let get = #selector(getter: UIView.safeAreaInsets), told = #selector(UIView.safeAreaInsetsDidChange)
+    // The system's own answer (the methods below step aside).
+    private static var plain = false
+    // The build's "before" films: -noHeldInsets YES.
+    private static let off = UserDefaults.standard.bool(forKey: "noHeldInsets")
+    // For the hitch log: how often a drag's changes were kept from the pages.
+    private static var kept = 0
+
+    // The page in front as it stands, with nothing moving (RestHold.settle).
+    static func record() {
+        guard !off, let nav = TopBar.navigation(), nav.transitionCoordinator == nil, !RestHold.shared.holding,
+              let v = nav.topViewController?.viewIfLoaded, v.window != nil, v.bounds.width > 100 else { return }
+        put(type(of: v))
+        plain = true
+        let i = v.safeAreaInsets
+        plain = false
+        if let r = rests.object(forKey: v) { r.insets = i; r.size = v.bounds.size } else { rests.setObject(Rest(i, v.bounds.size), forKey: v) }
+    }
+    // A drag is over: the pages answer for themselves again.
+    static func letGo() {
+        if kept > 0 { HitchLog.shared.note("insets kept from a page \(kept) times"); kept = 0 }
+        for case let v as UIView in rests.keyEnumerator().allObjects {
+            guard let r = rests.object(forKey: v), r.missed else { continue }
+            r.missed = false
+            guard v.window != nil, v.safeAreaInsets != r.insets || v.bounds.size != r.size else { continue }
+            v.safeAreaInsetsDidChange()
+        }
+    }
+    private static func held(_ v: UIView) -> Rest? {
+        guard !plain, let r = rests.object(forKey: v), abs(v.bounds.width - r.size.width) < 0.5, abs(v.bounds.height - r.size.height) < 0.5,
+              PostureHold.shared.window == nil, v.window == nil || RestHold.shared.holding else { return nil }
+        return r
+    }
+    private static func put(_ c: AnyClass) {
+        guard known.insert(ObjectIdentifier(c)).inserted else { return }
+        if let was = class_getMethodImplementation(c, get), let m = class_getInstanceMethod(c, get) {
+            let own = unsafeBitCast(was, to: Get.self), sel = get
+            let new: @convention(block) (UIView) -> UIEdgeInsets = { v in
+                guard Thread.isMainThread else { return own(v, sel) }
+                return MainActor.assumeIsolated { held(v)?.insets } ?? own(v, sel)
+            }
+            set(c, get, imp_implementationWithBlock(new), m)
+        }
+        if let was = class_getMethodImplementation(c, told), let m = class_getInstanceMethod(c, told) {
+            let own = unsafeBitCast(was, to: Told.self), sel = told
+            let new: @convention(block) (UIView) -> Void = { v in
+                if Thread.isMainThread, MainActor.assumeIsolated({
+                    guard let r = held(v) else { return false }
+                    r.missed = true; kept += 1
+                    return true
+                }) { return }
+                own(v, sel)
+            }
+            set(c, told, imp_implementationWithBlock(new), m)
+        }
+    }
+    // Added to the class itself, or put in the place of its own; never on a class above it.
+    private static func set(_ c: AnyClass, _ s: Selector, _ i: IMP, _ m: Method) {
+        if !class_addMethod(c, s, i, method_getTypeEncoding(m)) { method_setImplementation(m, i) }
+    }
+}
+#endif

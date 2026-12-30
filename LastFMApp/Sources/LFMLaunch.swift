@@ -254,11 +254,28 @@ import ImageIO
 // that has stood on its sign for a while has none to come (HomePictureRule.sign), and stands in no picture's way.
 @MainActor enum SignWait {
     private static var on = Coming()
-    static var young: Int { on.count(CACurrentMediaTime(), within: HomePictureRule.sign) }
-    static func begin() -> Int { on.begin(CACurrentMediaTime()) }
-    static func end(_ id: Int) { on.end(id, CACurrentMediaTime()) }
+    static var young: Int { on.count(CACurrentMediaTime(), within: HomePictureRule.sign) + awaited }
+    static func begin(_ tile: String) -> Int { let i = on.begin(CACurrentMediaTime()); if !tile.isEmpty { tiles[i] = tile }; return i }
+    static func end(_ id: Int) { on.end(id, CACurrentMediaTime()); tiles[id] = nil }
+    // Discover and rediscover have their covers worked out, minutes after a first opening: however long they have stood on their
+    // signs, a picture of Home with them so is not kept while the covers may still come. One was (run 256, upright), and every
+    // opening after it began on a flat pink square and a grey one, though both tiles had their covers by then.
+    private static var tiles: [Int: String] = [:]
+    static var awaited: Int {
+        let now = CACurrentMediaTime()
+        return tiles.filter { on.age($0.key, now) >= HomePictureRule.sign && mayCome($0.value) }.count
+    }
+    private static func mayCome(_ tile: String) -> Bool {
+        switch tile {
+        case "discover": let m = DiscoverModel.shared; return m.recs.isEmpty && !m.failed && m.day != LocalDay.today
+        case "rediscover": let m = RediscoverModel.shared; return m.tile.isEmpty && m.day != LocalDay.today
+        default: return false
+        }
+    }
 }
 struct OnItsSign: ViewModifier {
+    var tile = ""
+    var off = false
     @State private var id: Int?
     @Environment(\.offscreen) private var offscreen
     func body(content: Content) -> some View {
@@ -268,7 +285,7 @@ struct OnItsSign: ViewModifier {
                 let f = g.frame(in: .global), b = Win.bounds
                 return f.width > 1 && f.maxY > 1 && f.minY < b.height - 1 && f.minX < b.width - 1 && f.maxX > 1
             } action: { seen in
-                if seen { if id == nil, !offscreen { id = SignWait.begin() } } else if let i = id { SignWait.end(i); id = nil }
+                if seen { if id == nil, !offscreen, !off { id = SignWait.begin(tile) } } else if let i = id { SignWait.end(i); id = nil }
             }
             .onDisappear { if let i = id { SignWait.end(i); id = nil } }
     }

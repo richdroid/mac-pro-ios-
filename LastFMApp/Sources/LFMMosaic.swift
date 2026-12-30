@@ -325,7 +325,7 @@ struct CycleTile: View {
     @State private var said = 0
     var body: some View {
         if cards.isEmpty {
-            LiveTile(id: id, name: name, fill: bare ?? Z.magenta, w8Face: W8Face(icon: icon)) { TileIcon(name: icon) } back: { TileIcon(name: icon) }
+            LiveTile(id: id, name: name, fill: bare ?? Z.magenta, w8Face: W8Face(icon: icon)) { TileIcon(name: icon, tile: id) } back: { TileIcon(name: icon) }
         } else {
             // The picture and the tile's name; turned over, who and what, on a flat ground of the picture's own dark colour. (Up to
             // four lines and a face lay on the picture itself until 12-24.)
