@@ -737,30 +737,31 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
   // answers for 12 s (the phone's way to it is gone), so a Stop pressed then can't get through, and lands when it is back.
 };
 // 12-29: aring<name>, a whole ring from before it: the alarm is set for the first minute at least 45 s after the scene is first
-// asked for, rings 2 s into it, and goes on until it is stopped: by the app (a Stop takes 2.5 s, as his does while it rings),
+// asked for, or begun again at the same address (ctl?new_<kind>: the app keeps the address it first read), rings 2 s into it, and goes on until it is stopped: by the app (a Stop takes 2.5 s, as his does while it rings),
 // or on the Chumby itself (/aring<name>/ctl?stop). A Snooze is 2 min and it rings again after it. ctl?down and ctl?up: nothing
-// answers in between. A name with "two": a second alarm, 3 min after the first, that rings whatever became of the first.
+// answers in between. The kind "two": a second alarm, 3 min after the first, that rings whatever became of the first; "quiet": an alarm an hour away.
 // Everything that happens to it, and everything the app tells the Mac (port 9055), goes to /tmp/ring-stand.log by the clock.
 const standLog = s => { const d = new Date(); try { require('fs').appendFileSync('/tmp/ring-stand.log', `${(d / 1000).toFixed(2)} ${d.toTimeString().slice(0, 8)} ${s}\n`); } catch {} };
-const aringScene = name => {
-  if (chumbyLive[name]) return chumbyLive[name];
-  const now = Date.now(), at = Math.ceil((now + 45000) / 60000) * 60000, two = name.includes('two');
+const aringScene = (name, kind) => {
+  if (chumbyLive[name] && !kind) return chumbyLive[name];
+  if (chumbyLive[name]) for (const t of chumbyLive[name].timers) clearTimeout(t);
+  const now = Date.now(), two = kind === 'two', at = Math.ceil((now + (kind === 'quiet' ? 3600000 : 45000)) / 60000) * 60000;
   const day = ms => { const d = new Date(ms); return String(d.getHours() * 60 + d.getMinutes()); };
   const st = JSON.parse(JSON.stringify(data.state)), music = { type: 'audio', arg: 'pandora', param: '1', param_description: 'Morning Mix', when: 'daily', snooze: '2' };
   st.alarms = [alarm({ ...music, name: 'Morning', time: day(at) }), ...(two ? [alarm({ ...music, name: 'Second', time: day(at + 180000) })] : [])];
   st.escalate = two ? [180, 60] : [60, 60]; st.ends = [];   // (two: the first's second backup, 4 min in, falls after the second has begun)
-  const live = chumbyLive[name] = { sys: { ...data.sys, ring: '' }, state: st, at };
+  const live = chumbyLive[name] = { sys: { ...data.sys, ring: '' }, state: st, at, timers: [] };
   const ring = (n, t) => { live.sys.ring = `r\t${n}\tMorning Mix`; live.state.rang = { t: Math.floor(t / 1000) + 2, name: n }; standLog(`${name} CHUMBY rings ${n}`); };
   live.end = (kind, until) => {
     const n = live.sys.ring.split('\t')[1]; clearTimeout(live.again);
     live.sys.ring = until ? `s\t${n}\tMorning Mix\t${Math.floor(until / 1000)}` : '';
     live.state.ends = live.ends = [{ t: Math.floor(Date.now() / 1000), kind, name: n, ...(until ? { until: Math.floor(until / 1000) } : {}) }, ...live.state.ends];
-    if (until) live.again = setTimeout(() => ring(n, until), until - Date.now());
+    if (until) live.timers.push(live.again = setTimeout(() => ring(n, until), until - Date.now()));
     standLog(`${name} CHUMBY ${kind} ${n}`);
   };
-  setTimeout(() => ring('Morning', at), at + 2000 - now);
-  if (two) setTimeout(() => { if (live.sys.ring) live.end('replaced'); ring('Second', at + 180000); }, at + 182000 - now);
-  standLog(`${name} set for ${new Date(at).toTimeString().slice(0, 8)}`);
+  live.timers.push(setTimeout(() => ring('Morning', at), at + 2000 - now));
+  if (two) live.timers.push(setTimeout(() => { if (live.sys.ring) live.end('replaced'); ring('Second', at + 180000); }, at + 182000 - now));
+  standLog(`${kind || name} set for ${new Date(at).toTimeString().slice(0, 8)}`);
   return live;
 };
 // The Mac's notification desk, as far as the app tells it things: what it holds, what is up, each press.
@@ -769,7 +770,7 @@ http.createServer((q, s) => {
   q.on('end', () => {
     let j = {}; try { j = JSON.parse(b); } catch {}
     if (j.kind === 'backup-report') standLog(`MAC backup: ${j.summary} | ${(j.armed || []).filter(x => x.fire * 1000 < Date.now() + 1800e3).map(x => new Date(x.fire * 1000).toTimeString().slice(0, 8) + (x.live ? '' : ' NOT LISTED')).join(' ')} | sounding ${j.sounding}`);
-    else if (j.kind === 'ring-diag') standLog(`MAC ${j.from} ${j.press} -> ${j.outcome} ${j.ms} ms`);
+    else if (j.kind === 'ring-diag' && j.from !== 'plan') standLog(`MAC ${j.from} ${j.press} -> ${j.outcome} ${j.ms} ms`);
     else if (j.kind) standLog(`MAC ${j.kind}`);
     if (Object.values(chumbyLive).some(l => l.down)) return;   // (out of reach with the Chumby: ctl?down)
     s.setHeader('content-type', 'application/json'); s.end('{"ok":true}');
@@ -933,7 +934,7 @@ function chumbyScene(q, s) {
     if (scene === 'soundsslow' && q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), 4000); return s; }; }
   }
   if (scene.startsWith('aring')) {
-    const live = aringScene(scene), ctl = (q.url.match(/\/ctl\?(\w+)/) || [])[1];
+    const ctl = (q.url.match(/\/ctl\?(\w+)/) || [])[1], live = aringScene(scene, ctl && ctl.startsWith('new_') ? ctl.slice(4) : '');
     if (ctl) { standLog(`${scene} ctl ${ctl}`); if (ctl === 'stop' && live.sys.ring) live.end('stop'); if (ctl === 'down') live.down = true; if (ctl === 'up') live.down = false; return json({ ok: true, at: live.at / 1000 }); }
     if (live.down) { q.socket.destroy(); return true; }
     if (a === 'hist') return json({ ...data.hist, ends: live.state.ends });
