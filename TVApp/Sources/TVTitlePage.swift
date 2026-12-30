@@ -432,6 +432,15 @@ struct TitlePage: View {
                         withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(top.id, anchor: UnitPoint(x: 0.5, y: min(0.5, gap / max(1, room - StreamRow.height)))) }
                     }
                 }
+                // The list opens on the episode he's on: a long season opened on its first, and he scrolled to where he is.
+                .onChange(of: choosingEpisode) { _, open in
+                    guard open, let id = st.episode?.id, let i = st.seasonEpisodes.firstIndex(where: { $0.id == id }), i > 1 else { return }
+                    Task { @MainActor in
+                        // A frame on, so the rows it goes to are laid out.
+                        try? await Task.sleep(nanoseconds: 50_000_000)
+                        if choosingEpisode { withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(id, anchor: .center) } }
+                    }
+                }
                 // The build's film of an episode's row thrown from this page ("-openEpisodes YES", under a pose): the episodes
                 // opened as his tap opens them, and the second one brought where a finger can take it. The list is closed
                 // when the page opens, so the row was never there to throw (r33: "no card position for pagerow-throw").
@@ -1131,23 +1140,46 @@ struct TitlePage: View {
             .onAppear { sp.scrollTo(st.season, anchor: .center) }
         }
     }
+    // Where he is in the show: the episode on the TV, else Continue watching's, by the rule the Remote's episodes go by.
+    var whereHeIs: (episode: StremioEpisode, progress: Double)? {
+        guard let r = st.ref, let m = st.meta else { return nil }
+        if let e = TitleState.episodeOnTV(item: st.item, meta: m, model: model) {
+            let s = model.status?.session
+            return (e, s.flatMap { s in s.duration.map { $0 > 0 ? (s.position ?? 0) / $0 : 0 } } ?? 0)
+        }
+        guard let row = BrowseStore.shared(.stremio).rows.first(where: { $0.title == "Continue watching" })?.items.first(where: { $0.stremioRef?.imdb == r.imdb }),
+              let v = row.stremioRef?.video, let e = m.episodes.first(where: { $0.id == v }) else { return nil }
+        return (e, row.progress ?? 0)
+    }
     func episodeRow(_ e: StremioEpisode) -> some View {
         let on = e.id == st.episode?.id
         let r = st.ref!
         let item = MediaItem(title: st.item.title, subtitle: "S\(e.season) E\(e.episode)", art: e.thumb.isEmpty ? st.item.art : e.thumb, id: NextUp.link(r.imdb, e.id), kind: "series")
         let playing = model.isOn(imdb: r.imdb, title: st.item.title, episode: e.id)
         // The tap iOS reports with the release of a held still is that release (the lift's own onTap chose it already).
-        return Button { guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; Haptic.fire(.tick); st.choose(e) } label: {
+        // The one the card already has, tapped: the list closes on it too.
+        let pick = { Haptic.fire(.tick); if on { withAnimation(.snappy(duration: 0.28)) { choosingEpisode = false } } else { st.choose(e) } }
+        let at = whereHeIs
+        let seen = at.map { e.season > 0 && ((e.season, e.episode) < ($0.episode.season, $0.episode.episode) || (e == $0.episode && !playing && $0.progress > 0.9)) } ?? false
+        return Button { guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; pick() } label: {
             HStack(alignment: .top, spacing: 14) {
                 // In the hand or in the air the still is gone from its row: the one picture, not a copy of it.
                 HiddenInHand(id: item.id) {
                     Art(url: URL(string: item.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() }
                 }
-                    .frame(width: 128, height: 72).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: 128, height: 72)
+                    // How far into it he is, as the Remote's episodes show it.
+                    .overlay(alignment: .bottomLeading) {
+                        if let at, at.episode == e, at.progress > 0 {
+                            ZStack(alignment: .leading) { Color.white.opacity(0.25); TVLook.accent.frame(width: 128 * min(at.progress, 1)) }.frame(height: 3)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(e.title).font(.system(size: 17, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         if playing { Image(systemName: "play.tv.fill").font(.system(size: 13)).foregroundStyle(TVLook.accent) }
+                        else if seen { Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(TVLook.grey).accessibilityLabel("Watched") }
                     }
                     Text(e.overview ?? (e.runtime.map { "\($0) min" } ?? "")).font(.system(size: 15)).foregroundStyle(TVLook.grey).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -1162,7 +1194,7 @@ struct TitlePage: View {
             // 128 x 72 still; "its not useful when so small and FLICKING OMG", 11-14). Its still is what lifts. Held and
             // let go where it was is a tap on this row: the card becomes this episode, on this page.
             .modifier(EpisodeFlick(item: item, still: item.art, width: 128, lead: 10, top: 10,
-                                   onThrow: { Thrower.sendBest(model, item: item, velocity: FlickAttempt.lastV) }, onTap: { Haptic.fire(.tick); st.choose(e) }))
+                                   onThrow: { Thrower.sendBest(model, item: item, velocity: FlickAttempt.lastV) }, onTap: pick))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, -10)

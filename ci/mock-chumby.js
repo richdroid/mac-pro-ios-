@@ -548,6 +548,8 @@ function tvRoute(q, s) {
     q.on('end', () => { try { for (const h of JSON.parse(body).hitches || []) require('fs').appendFileSync('/tmp/tv-hitches.log', `${new Date(h.at).toISOString()} ${h.note ? 'ASSERT ' + h.note : h.mark ? 'MARK ' + h.mark : h.ms + ' ms'}\n`); } catch {} s.setHeader('content-type', 'application/json'); s.end('{"ok":true}'); });
     return;
   }
+  // /evening: a TV that lives, for the evening's films (ci/tv-evening/scene.js).
+  if ((tvRoute.evening = tvRoute.evening || require('./tv-evening/scene.js')({ tvStatus, posterFor, artFor, stillFor }))(q, s)) return;
   if (tvPose(q, s)) return;
   const scene = (q.url.match(/^\/(stremio|youtube|ending|longabout)(?=\/)/) || [])[1];
   if (scene) q.url = q.url.slice(scene.length + 1);

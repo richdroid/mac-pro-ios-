@@ -43,7 +43,7 @@ struct TVApp: App {
                 .onChange(of: phase, initial: true) { _, p in
                     switch p {
                     case .active:
-                        model.start(); TVNotify.shared.share()
+                        model.start(); TVNotify.shared.share(); WatchFresh.ask()
                         // The hand's haptics readied as the app comes to the front, a moment after its first frame: the
                         // first throw of a launch, from a shelf, built them at the lift (gate 12-23, fix 7).
                         Task { @MainActor in try? await Task.sleep(nanoseconds: 400_000_000); HandFeel.warm() }
@@ -336,7 +336,9 @@ struct RootView: View {
                 #endif
                 UserDefaults.standard.set(t, forKey: "tab")
                 // Opening Playing shows what's on now, not what was on at the last look.
-                if t == 2 { Task { await model.load() } }
+                // The Remote the same: its poll wakes up to 5 s after he gets there, having slept by the tab before.
+                if t == 2 || t == 0 { Task { await model.load() } }
+                if t == 3 { WatchFresh.ask() }
             }
             // A poster lifted off a shelf, over everything, where his finger has it (Liftable).
             .overlay { HandOverlay() }
@@ -407,6 +409,8 @@ private struct StatusFollower: View {
     var body: some View {
         Color.clear
             .onChange(of: symbol, initial: true) { _, s in if s != playingSymbol { playingSymbol = s } }
+            // What's on has changed: where he is in what was on has too.
+            .onChange(of: model.status.map(TVModel.faceKey)) { was, _ in if was != nil { WatchFresh.ask() } }
             // The one picture behind every page follows what's on.
             .task(id: model.ambienceArt) {
                 await AmbienceStore.shared.show(model.ambienceArt)
@@ -4311,6 +4315,8 @@ struct DiscoverColumn: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let continuing {
                     shelf(continuing)
+                        // A newer row (the next episode, another title first) turns in place rather than cutting.
+                        .settledAnimation(.easeOut(duration: 0.25), value: continuing.items)
                         .opacity(home.keptSince != nil ? 0.55 : 1)
                         // Said only from the real row on screen, so CI fails a pane still showing grey boxes, whatever the
                         // store holds (r28: the store had the rows, the screen didn't, and the check passed).
@@ -4394,7 +4400,7 @@ struct DiscoverColumn: View {
         .onChange(of: home.rows.isEmpty || !store.query.isEmpty ? nil : continuing.map { $0.items.prefix(4).map(\.isYouTube) }, initial: true) { _, w in
             if let w, part != .right { UserDefaults.standard.set(w, forKey: "continueWide") }
         }
-        .refreshable { await store.load(force: true) }
+        .refreshable { async let lead: Void = home.loadHome(force: true); await store.load(force: true); await lead }
         .task(id: kind) { await store.load() }
         .onChange(of: store.rows, initial: true) { _, _ in built = computeRows() }
         .onChange(of: home.rows) { _, _ in built = computeRows() }
@@ -4532,20 +4538,29 @@ struct VideoProgress: View {
     var duration: Double { session.duration ?? 0 }
     var scrubbable: Bool { session.pkg == "com.stremio.one" }
     var canSeek: Bool { scrubbable && session.canSeek == true && duration > 0 && live }
-    // Where the TV is known to be: the player's own answer to a jump for a moment after it, else the status.
-    func confirmed(at date: Date) -> Double {
-        var now = seeker.held(for: session, at: date) ?? (session.position ?? 0)
+    // Where the TV's last word puts the film now, for the bar and the lip alike: the player's own answer to a jump for a moment
+    // after it, else the reading run on. A reading that differs only in its clock is never published (TVModel.onlyTheClock), so
+    // it can be an hour old and still be the one to count from.
+    @MainActor static func reading(_ session: TVStatus.Session, live: Bool, model: TVModel, at date: Date) -> Double {
+        let jumped = SeekQueue.shared.held(for: session, at: date)
+        var now = jumped ?? (session.position ?? 0)
         // While a ⏯ press is held, the clock goes by the press, not the TV's last word: paused, it stops where it was
         // pressed (r18: it kept counting 0:05 to 0:08 under a paused key); played, it runs from the press.
         let held = model.playHeld
         let running = held?.playing ?? session.playing
-        if seeker.held(for: session, at: date) == nil, live, let at = session.sampledAt {
+        if jumped == nil, live, let at = session.sampledAt {
             // Frozen at the press: a reading taken after the press, the TV still playing on, is wound back to the press, or
             // the fresh readings the hold asks for carried the clock on under a paused key (r21: 0:04 to 0:07).
-            if session.playing && held?.playing == false { now += held!.at.timeIntervalSince1970 * 1000 - at }
+            if session.playing, let held, !held.playing { now += held.at.timeIntervalSince1970 * 1000 - at }
             else if running && session.playing { now += max(0, date.timeIntervalSince1970 * 1000 - at) }
             else if running, let h = held { now += max(0, date.timeIntervalSince(h.at) * 1000) }
         }
+        return now
+    }
+    // Where the TV is known to be: the player's own answer to a jump for a moment after it, else the status.
+    func confirmed(at date: Date) -> Double {
+        var now = Self.reading(session, live: live, model: model, at: date)
+        let running = model.playHeld?.playing ?? session.playing
         // Playing, the clock never steps back for a reading a few seconds behind (a stalled report repeating its last spot
         // with a fresh time): it holds where it was. It never runs on past the TV, or a real stall (buffering) would run it
         // ahead and then jump it back (r20). A real jump back (a seek, a restart) is more than 6 s, or asked.

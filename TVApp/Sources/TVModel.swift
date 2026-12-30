@@ -1285,7 +1285,9 @@ final class TVModel {
     @ObservationIgnored private(set) static weak var current: TVModel?
     func start() {
         Self.current = self
-        stop()
+        // Back from Notification Centre or the app switcher, never having left: the polls are still going, and starting them over
+        // stopped the TV's live picture and began it again in front of him.
+        guard loops.isEmpty else { Task { await load() }; return }
         foregroundAt = Date(); failingSince = nil
         // Back after hours: the reading in hand says nothing about now, and no key or running bar goes by it.
         if !staleStatus, ReachRule.readsAsKept(sinceHeard: Date().timeIntervalSince(heardAt)) { staleStatus = true; keptAt = heardAt }

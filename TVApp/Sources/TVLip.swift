@@ -322,9 +322,10 @@ private struct LipLine: View {
         }
     }
     func clock(_ session: TVStatus.Session?, at date: Date) -> String? {
-        guard let session, var ms = session.position else { return nil }
-        let running = model.shownPlaying(session.playing) == true && session.playing
-        if running, !model.staleStatus, let at = session.sampledAt { ms += max(0, min(120_000, date.timeIntervalSince1970 * 1000 - at)) }
+        guard let session, session.position != nil else { return nil }
+        // The bar's own clock: with one of its own it stopped two minutes after the last reading that changed anything, and stood
+        // on "95 min left" for the rest of the film, and a jump never reached it.
+        var ms = max(0, VideoProgress.reading(session, live: !model.staleStatus, model: model, at: date) + SeekQueue.shared.offset(for: session))
         // With a length known, what's left, in the cards' own words ("41 min left"; 12-16 designer review: a bare "1:25:09"
         // read as either elapsed or left).
         if let d = session.duration, d > 0 {

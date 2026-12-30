@@ -1,0 +1,82 @@
+name: An evening with the TV app (tv-evening-1229)
+# Branch-only: the evening walked by a real finger against a stand-in TV that lives (ci/tv-evening), folded, open upright and
+# open flat. [part show play] in the commit's title films only those parts, [pose openup] only that posture.
+on:
+  push:
+    branches: [tv-evening-1229]
+permissions:
+  contents: write
+concurrency:
+  group: tv-evening-1229
+  cancel-in-progress: true
+jobs:
+  evening:
+    runs-on: xcode-27
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Project
+        run: |
+          swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+          brew install xcodegen
+          cp ci/tv-evening/Eyes.swift TVApp/Sources/Eyes.swift
+          grep -c 'onAppear { BackFinder.start();' TVApp/Sources/TVViews.swift
+          sed -i '' 's/onAppear { BackFinder.start();/onAppear { Eyes.start(); BackFinder.start();/' TVApp/Sources/TVViews.swift
+          xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme TV -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
+      - name: Build notes on a failure
+        if: failure()
+        run: grep -E "error:" dist/build.log | sort -u | head -40 | tee dist/build-notes.txt || true
+      - name: The evening
+        continue-on-error: true
+        timeout-minutes: 100
+        env:
+          SAID: ${{ github.event.head_commit.message }}
+        run: |
+          set +e
+          exec > >(tee dist/sim.log) 2>&1
+          nohup node ci/mock-chumby.js > /tmp/mock.log 2>&1 &
+          sleep 2
+          T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+          xcrun simctl list devices available | grep -m1 "$DEVICE"
+          xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+          for a in TV; do T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/$a.app || true; done
+          git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 \
+            && F=$(grep -rl 'args\[1\] == "touch" || args\[1\] == "drag"' Sources) \
+            && python3 -c 'import sys; f,p=sys.argv[1:]; m="if args[1] == \"touch\" || args[1] == \"drag\" {"; s=open(f).read(); assert m in s; open(f,"w").write(s.replace(m, open(p).read()+m, 1))' "$F" $GITHUB_WORKSPACE/ci/flick-hands/devicehub-path.swift \
+            && swift build -c release 2>&1 | tail -1)
+          D=/tmp/dh/.build/release/devicehubctl
+          open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+          PARTS=$(printf '%s' "$SAID" | sed -n 's/.*\[part \([a-z ]*\)\].*/\1/p' | head -1); POSES=$(printf '%s' "$SAID" | sed -n 's/.*\[pose \([a-z ]*\)\].*/\1/p' | head -1)
+          T 60 xcrun simctl launch --terminate-running-process "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/evening -tab 3; sleep 15; T 60 xcrun simctl terminate "$DEVICE" local.macpro.TV
+          for P in openup closed open; do
+            case $P in
+              openup) $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; d=3 ;;
+              closed) $D "$DEVICE" rotate 3 || true; sleep 5; $D "$DEVICE" pose closed || true; d=1 ;;
+              open) $D "$DEVICE" pose open || true; d=3 ;;
+            esac
+            sleep 5; echo "== $P"
+            case " ${POSES:-openup closed open} " in *" $P "*) python3 ci/tv-evening/evening.py "$DEVICE" "$D" $P $d dist $PARTS ;; esac
+          done
+          T 60 xcrun simctl shutdown "$DEVICE" || true
+          ls -l dist
+      - name: Publish
+        if: always()
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../logs.zip . -i '*.log' '*.txt'; zip -qr ../films.zip . -i '*.mp4' && rm -f *.mp4)
+          { echo "$GITHUB_SHA ${{ job.status }}"; ls -l logs.zip films.zip; } > status.txt
+          gh release view tv-evening-1229 >/dev/null 2>&1 || gh release create tv-evening-1229 --target "$GITHUB_SHA" --prerelease --title "Evening (tv-evening-1229)" --notes "Branch-only logs and films. Not a build to install."
+          for f in logs.zip films.zip status.txt; do
+            for i in 1 2 3; do gh release upload tv-evening-1229 "$f" --clobber && break; sleep 15; done
+          done

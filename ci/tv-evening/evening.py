@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""An evening with the TV app, played by a real finger: evening.py UDID DEVICEHUBCTL POSTURE DISPLAY OUT [part...]
+Each part is one film with a log beside it (seconds into the film, what was done, what the screen said). Elements are found by
+their words (Eyes.swift); a check that fails is written as NOT and never stops the evening."""
+import os, re, signal, subprocess, sys, time, urllib.request
+U, HUB, POSE, DISP, OUT = sys.argv[1:6]
+PARTS = sys.argv[6:]
+APP, BASE = 'local.macpro.TV', 'http://127.0.0.1:9002/evening'
+sh = lambda *a, t=60: subprocess.run(a, capture_output=True, text=True, timeout=t)
+def get(p):
+    try: return urllib.request.urlopen(BASE + p, timeout=5).read()
+    except Exception as e: return repr(e).encode()
+class Film:
+    def __init__(s, name):
+        s.name = f'{name}-{POSE}'; s.log = open(f'{OUT}/{s.name}.txt', 'w'); s.n = 0
+        s.p = subprocess.Popen(['xcrun', 'simctl', 'io', U, 'recordVideo', '--codec=h264', f'--display={DISP}', '--force', f'{OUT}/{s.name}.mp4'], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        os.set_blocking(s.p.stderr.fileno(), False); end = time.time() + 15; got = ''
+        while time.time() < end and 'started' not in got.lower(): time.sleep(.02); got += s.p.stderr.read() or ''
+        s.t0 = time.time(); s.say(f'film from {s.t0:.2f}')
+    def say(s, *a): line = f'{time.time() - s.t0:7.2f} ' + ' '.join(map(str, a)); print(s.name, line, flush=True); s.log.write(line + '\n'); s.log.flush()
+    def launch(s, tab, *more, fresh=True):
+        s.say('launch' if fresh else 'back to the app')
+        a = ['xcrun', 'simctl', 'launch'] + (['--terminate-running-process'] if fresh else []) + [U, APP] + (['-address', BASE, '-tab', str(tab), '-handLog', 'YES', *more] if fresh else [])
+        r = sh(*a)
+        if r.returncode: s.say('launch said', r.stderr.strip()[-200:])
+        s.box = sh('xcrun', 'simctl', 'get_app_container', U, APP, 'data').stdout.strip() + '/Library/Caches/'
+    def ask(s, order='', wait=8):
+        s.n += 1; k = f'{int(time.time() * 1000)}'; f = f'{s.box}eyes-{k}.txt'
+        with open(s.box + 'eyes-ask.tmp', 'w') as h: h.write(f'{k} {order}\n')
+        os.replace(s.box + 'eyes-ask.tmp', s.box + 'eyes-ask.txt'); end = time.time() + wait
+        while time.time() < end:
+            if os.path.exists(f): t = open(f).read(); os.remove(f); return [l.split('\t') for l in t.splitlines()]
+            time.sleep(.02)
+        s.say('NOT answered: the app is busy or gone'); return []
+    def type(s, words): s.say('types', words); return s.ask('type ' + words, 20)
+    def all(s): return [e for e in s.ask() if len(e) >= 6 and not e[0].startswith('#')]
+    def find(s, rx, seen=None, top=0.0, foot=1.0):
+        return [e for e in (seen or s.all()) if re.search(rx, e[0] + (' = ' + e[1] if e[1] else ''), re.I) and top <= float(e[3]) <= foot and 0 <= float(e[2]) <= 1]
+    def wait(s, rx, most=12, note=True, **k):
+        t = time.time()
+        while time.time() - t < most:
+            f = s.find(rx, **k)
+            if f:
+                if note: s.say(f'sees "{f[0][0]}{" = " + f[0][1] if f[0][1] else ""}" after {time.time() - t:.2f} s')
+                return f[0]
+            time.sleep(.1)
+        s.say(f'NOT seen in {most} s: {rx}'); return None
+    def screen(s, why=''): s.say('screen', why, '| ' + ' | '.join((e[0] + ('=' + e[1] if e[1] else '') + (' (off)' if e[6:7] == ['off'] else ''))[:70] for e in s.all()[:60]))
+    def touch(s, e, hold='0.08'): sh(HUB, U, 'touch', e[2], e[3], hold)
+    def tap(s, rx, most=8, rest=1.0, **k):
+        e = s.wait(rx, most, note=False, **k)
+        if e: s.say(f'TAP "{e[0]}" at {e[2]} {e[3]}'); s.touch(e); s.say('  up'); time.sleep(rest)
+        return e
+    def tab(s, name, rest=1.5):
+        c = s.find(f'^{name}$'); c.sort(key=lambda e: max(float(e[2]), float(e[3])))
+        if not c: s.say('NOT found: tab', name); return
+        s.say('TAB', name, c[-1][2], c[-1][3]); s.touch(c[-1]); time.sleep(rest)
+    def flick(s, x, y, dy=.34, hold=.32, t=.12): s.say(f'FLICK from {x} {y}'); sh(HUB, U, 'path', str(x), str(y), str(hold), str(x), str(max(.02, float(y) - dy)), str(t), '0'); s.say('  let go')
+    def drag(s, x, y, x2, y2, t=.35): sh(HUB, U, 'path', *map(str, (x, y, .03, x2, y2, t, 1)))
+    def end(s):
+        for f in ('hand-log.txt', 'pic-log.txt', 'hitch-log.txt'):
+            if os.path.exists(s.box + f): s.log.write(f'--- {f}\n' + open(s.box + f).read())
+        s.p.send_signal(signal.SIGINT)
+        try: s.p.wait(40)
+        except subprocess.TimeoutExpired: s.p.kill()
+        s.log.close()
+def leave(f, secs): f.say('leaves the app'); sh('xcrun', 'simctl', 'launch', U, 'com.apple.Preferences'); time.sleep(secs)
+
+def away():  # hours away, the evening having moved on without the phone
+    get('/reset'); f = Film('1-away'); f.launch(3); f.wait('S2 E9', 25); time.sleep(3); f.screen('Watch as he left it')
+    leave(f, 2); get('/set?watched=S2E11'); f.say('the TV has gone on to S2 E11'); time.sleep(62)
+    f.launch(3, fresh=False); f.wait('S2 E11', 12); time.sleep(3); f.screen('Watch, back'); f.end()
+def show():  # Watch, the show, its episodes, a flick, playing
+    get('/reset'); f = Film('2-show'); f.launch(3); f.wait('Harbour Lights', 25); time.sleep(4)
+    f.tap('Harbour Lights', rest=2.5); f.screen('the show'); f.tap('Other episodes', rest=1.6); f.screen('its episodes, S2 E9 on the card')
+    e = f.wait('Slack Tide, Part Two|The Pilot Boat, Part Two|Fog Signal, Part Two|Low Water, Part Two', 4)
+    f.tap('Low Water, Part Two', most=3, rest=2.0); f.screen('S2 E10 chosen')
+    c = f.find('Harbour Lights.*(flick|S2 E10|card|play)') or f.find('Harbour Lights'); w = max(c, key=lambda e: float(e[4]) * float(e[5])) if c else ['', '', '.5', '.3']
+    f.flick(w[2], w[3]); f.wait('Starting|Loading|Sending|Reaching|Opening', 3); f.screen('just thrown'); f.wait('^Pause$', 14); time.sleep(2.5); f.screen('playing'); f.end()
+def play():  # the Remote with a film on: pause, play, skips, the bar, the next episode; its end; and out
+    get('/reset'); f = Film('3-play'); f.launch(3); f.wait('Harbour Lights', 25); time.sleep(3)
+    e = f.wait('Harbour Lights', 3); f.flick(e[2], e[3]); f.wait('^Pause$', 16); time.sleep(3)
+    f.tap('^Pause$', rest=.15); f.wait('^Play$', 2); time.sleep(3); f.screen('paused'); f.tap('^Play$', rest=.15); f.wait('^Pause$', 2); time.sleep(2.5)
+    f.tap('Forward 10', rest=.25); f.tap('Forward 10', rest=.25); f.tap('Forward 10', rest=3); f.screen('three skips'); f.tap('Back 10', rest=2.5)
+    b = f.wait('^Position|Scrub|^Where', 2)
+    if b: x, w = float(b[2]), float(b[4]); f.say('DRAG the bar'); sh(HUB, U, 'path', f'{x - w * .1:.3f}', b[3], '0.1', f'{x + w * .25:.3f}', b[3], '0.6', '1'); time.sleep(3.5); f.screen('after the bar')
+    f.tap('Next episode', rest=.3); f.wait('S2 E10|Starting|Loading', 4); f.wait('^Pause$', 14); time.sleep(3); f.screen('the next episode')
+    get('/set?left=8'); f.say('8 s from its end'); f.wait('S2 E11', 25); time.sleep(2.5); f.screen('gone on by itself')
+    f.tab('Watch', 3); f.screen('Watch after two episodes'); f.end()
+def clock():  # the lip's time against the TV's, over more than two minutes
+    get('/reset'); f = Film('4-clock'); f.launch(3); f.wait('Harbour Lights', 25); time.sleep(3)
+    e = f.wait('Harbour Lights', 3); f.flick(e[2], e[3]); f.wait('^Pause$', 16); f.tab('Watch', 2)
+    for i in range(5):
+        l = f.find('min left', top=.0); f.say('lip:', [x[0] for x in l if x[0].startswith('TV')][:1] or [x[0] for x in l][:2], 'TV:', re.findall(rb'"position":(\d+),"sampledAt":(\d+)', get('/api/tv/status'))); time.sleep(48)
+    f.end()
+def search():  # a film by its name, thrown
+    get('/reset'); f = Film('5-search'); f.launch(6); time.sleep(8); f.tap('Shows, films', rest=2.5); f.type('low t'); f.wait('Low Tide', 6); time.sleep(1.5); f.screen('low t')
+    e = f.find('Low Tide')
+    if e: f.flick(e[0][2], e[0][3]); f.wait('Starting|Loading|Sending|Opening', 3); f.wait('^Pause$', 14); time.sleep(2.5); f.screen('the film on')
+    f.tab('Search', 2.5); f.screen('Search, back on it'); f.end()
+def music():
+    get('/reset'); f = Film('6-music'); f.launch(2); f.wait('Sample Album', 25); time.sleep(2); f.screen('Music, nothing on')
+    e = f.find('Sample Album')
+    if e: f.flick(e[0][2], e[0][3]); f.wait('First Light', 8); time.sleep(3)
+    f.tab('Music', 2.5); f.screen('the album on')
+    f.tap('^Next song$', rest=.1); f.wait('Second Wind', 3); time.sleep(2.5); f.tap('^Next song$', rest=.1); f.tap('^Next song$', rest=.1); f.wait('Fourth Wall', 4); time.sleep(3)
+    f.tap('^Up next', rest=1.8); f.screen('Up next open'); f.tap('Sixth Sense', rest=3.5); f.screen('jumped in the queue')
+    f.tap('^Pause$', rest=2); f.tap('^Play$', rest=2)
+    f.drag(.4 if POSE == 'closed' else .3, .8, .4 if POSE == 'closed' else .3, .35); time.sleep(4); f.screen('the words'); f.end()
+def lock():  # locked mid-film and back; the TV put to sleep and woken; the network gone 10 s under a press
+    get('/reset'); f = Film('7-lock'); f.launch(3); f.wait('Harbour Lights', 25); time.sleep(3)
+    e = f.wait('Harbour Lights', 3); f.flick(e[2], e[3]); f.wait('^Pause$', 16); time.sleep(3)
+    leave(f, 20); f.launch(0, fresh=False); f.wait('^Pause$', 5); time.sleep(3); f.screen('back after 20 s')
+    get('/set?outage=10'); f.say('the network goes for 10 s'); f.tap('^Pause$', rest=0); f.wait('^Play$', 2)
+    for i in range(6): f.screen(f'network out, look {i + 1}'); time.sleep(2)
+    time.sleep(4); f.screen('network back')
+    get('/set?refuse=1'); f.say('the next key is refused'); f.tap('^(Pause|Play)$', rest=1); f.screen('refused'); time.sleep(3); f.screen('and after')
+    get('/set?screen=asleep'); f.say('the TV asleep'); time.sleep(4); f.screen('asleep'); f.tap('Turn.*on|^Power|Wake', rest=.3); f.screen('waking'); time.sleep(4.5); f.screen('awake')
+    f.end()
+ALL = dict(away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock)
+for p in PARTS or ALL:
+    try: ALL[p]()
+    except Exception as e: print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', 'simctl io .* recordVideo']); time.sleep(3)
+    try: open(f'{OUT}/{p}-{POSE}-tv.log', 'w').write(open('/tmp/tv-evening.log').read())
+    except OSError: pass

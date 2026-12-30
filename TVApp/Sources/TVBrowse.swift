@@ -189,12 +189,13 @@ final class BrowseStore: ObservableObject {
         if keptSince != nil { keptSince = nil }
         if q.isEmpty, !decoded.isEmpty { keep(data) }
     }
+    var freshAt: Date { loadedAt }
     // Stremio's home for Continue watching: one request that every asker waits on, rather than two panes' loads cancelling
     // each other's bookkeeping through the search guards (r27, open: the row stayed four grey boxes). Applied whenever no
     // search or genre is up. The mock is told by the row itself once it's on screen (DiscoverColumn), not from here.
     private var homeTask: Task<[MediaRow]?, Never>?
-    func loadHome() async {
-        if !rows.isEmpty && loadedFor == "" && Date().timeIntervalSince(loadedAt) < 60 { return }
+    func loadHome(force: Bool = false) async {
+        if !force && !rows.isEmpty && loadedFor == "" && Date().timeIntervalSince(loadedAt) < 60 { return }
         let task = homeTask ?? Task {
             let data = await TVBridge.data(TVBridge.url(source.endpoint("")), timeout: 20)
             let rows = await Task.detached(priority: .userInitiated) { () -> [MediaRow]? in
@@ -261,6 +262,30 @@ final class BrowseStore: ObservableObject {
         searching = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
             if !Task.isCancelled { await self?.load() }
+        }
+    }
+}
+
+// Watch kept as it is now while the app lives: asked for as the app comes back to the front, as Watch does, and as what's on
+// the TV changes. It was asked for once a launch, so after a night in the background, or an episode watched, Continue watching
+// stood on yesterday's, and a card thrown from it went by yesterday's place.
+@MainActor enum WatchFresh {
+    private static var task: Task<Void, Never>?
+    static func ask() {
+        guard task == nil else { return }
+        task = Task {
+            defer { task = nil }
+            let home = BrowseStore.shared(.stremio), shelves = BrowseStore.discover(UserDefaults.standard.string(forKey: "watchKind") ?? "movie")
+            let began = Date()
+            // The phone's first ask after hours away often dies on a dead line: a few more goes, then the next occasion's.
+            for _ in 0..<4 {
+                // Never under a card in his hand.
+                while Hand.shared.lifted != nil { try? await Task.sleep(nanoseconds: 300_000_000) }
+                await home.loadHome()
+                await shelves.load()
+                if [home, shelves].allSatisfy({ began.timeIntervalSince($0.freshAt) < 60 }) { return }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
         }
     }
 }
