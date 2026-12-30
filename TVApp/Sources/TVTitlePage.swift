@@ -1098,6 +1098,8 @@ struct TitlePage: View {
                     // The episode itself is named under the title already: this row is the way to another one (pre-gate on r1:
                     // "EPISODE · S2 E3" repeated the line above it).
                     Text(choosingEpisode ? "Choose an episode" : "Other episodes").font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                        // The words change at once: faded, the two were printed over each other as the list opened.
+                        .transaction { $0.animation = nil }
                     Spacer(minLength: 8)
                     // A chevron, not a word: "Other epis…" was cut sideways beside "Change" (gate B on r2).
                     Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(TVLook.accent)
