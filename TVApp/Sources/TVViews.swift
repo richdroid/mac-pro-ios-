@@ -410,7 +410,7 @@ private struct StatusFollower: View {
         Color.clear
             .onChange(of: symbol, initial: true) { _, s in if s != playingSymbol { playingSymbol = s } }
             // What's on has changed: where he is in what was on has too.
-            .onChange(of: model.status.map(TVModel.faceKey)) { was, _ in if was != nil { WatchFresh.ask() } }
+            .onChange(of: model.status.map(TVModel.faceKey)) { was, _ in if was != nil { WatchFresh.ask(after: 3) } }
             // The one picture behind every page follows what's on.
             .task(id: model.ambienceArt) {
                 await AmbienceStore.shared.show(model.ambienceArt)

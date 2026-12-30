@@ -271,10 +271,12 @@ final class BrowseStore: ObservableObject {
 // stood on yesterday's, and a card thrown from it went by yesterday's place.
 @MainActor enum WatchFresh {
     private static var task: Task<Void, Never>?
-    static func ask() {
+    // `after`: a change of what's on is asked about once its turn is over, so new rows never redraw a page in the middle of it.
+    static func ask(after: Double = 0) {
         guard task == nil else { return }
         task = Task {
             defer { task = nil }
+            if after > 0 { try? await Task.sleep(nanoseconds: UInt64(after * 1_000_000_000)) }
             let home = BrowseStore.shared(.stremio), shelves = BrowseStore.discover(UserDefaults.standard.string(forKey: "watchKind") ?? "movie")
             let began = Date()
             // The phone's first ask after hours away often dies on a dead line: a few more goes, then the next occasion's.
