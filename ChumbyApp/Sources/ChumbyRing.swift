@@ -223,6 +223,20 @@ enum RingLink {
 }
 
 #if canImport(UIKit)
+// The app opened, for "is he here" (RingOne.Door), by iOS's own word of it: SwiftUI's can skip the background when the app is
+// put to sleep at once, and a view "appears" again whenever the ringing page over it closes (12-30, on film: the page that
+// had given way to the iPhone's alarm came back three seconds later and put the alarm off, with nobody there).
+@MainActor enum RingDoor {
+    private static var door = RingOne.Door(), watching = false
+    static func watch(_ opened: @escaping @MainActor () -> Void) {
+        guard !watching else { return }
+        watching = true
+        let c = NotificationCenter.default
+        _ = c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { door.left() } }
+        _ = c.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { if door.active() { opened() } } }
+        if UIApplication.shared.applicationState == .active, door.active() { opened() }
+    }
+}
 // Any touch in the app, for "is he here" (RingOne): it only looks, and never takes a touch from anything.
 final class HandWatch: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private let touched: () -> Void

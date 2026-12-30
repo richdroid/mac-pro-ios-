@@ -2549,6 +2549,12 @@ do {
     expect(BackupPlan.stopped(q!.map(\.entries) + [[]], now: p.addingTimeInterval(3), name: "Work").flatMap(\.entries).isEmpty, "and confirmed, all of them go")
     expect(RingOne.pressed([up[0], [], up[2]], sounding: [], now: p) == nil, "Stop on the only one: no new one is set")
     expect(RingOne.pressed([[one(w.addingTimeInterval(3600), 90)]], sounding: [], now: p) == nil, "never a ring still to come")
+    // who counts as him: the app opened, never the alarm over it
+    var door = RingOne.Door()
+    expect(door.active(), "launched: he opened it")
+    expect(!door.active() && !door.active(), "active again without having left (the iPhone's alarm over it, Control Center): not him")
+    door.left()
+    expect(door.active() && !door.active(), "back from the background: he opened it, once")
     // iOS's late word of one taken away
     let x = UUID(), y = UUID()
     expect(RingOne.sounding([x], taken: [x]).isEmpty && RingOne.sounding([x, y], taken: [x]) == [y], "one taken away is not sounding, whatever iOS still tells")

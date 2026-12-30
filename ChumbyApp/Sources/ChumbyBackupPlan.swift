@@ -584,6 +584,13 @@ enum RingOne {
     static let hand: TimeInterval = 180, reading: TimeInterval = 10, near: TimeInterval = 30, ahead: TimeInterval = 60
     // How long after iOS took its alarm down the page waits: his Stop on it reaches the app a moment later.
     static let settle: TimeInterval = 5
+    // Opening the app is a sign of him: the first time it is in front after it was launched, ended or in the background. Not
+    // each time it is made active: the iPhone's alarm over an app left open does that with nobody there (12-30, on film).
+    struct Door {
+        private var away = true
+        mutating func left() { away = true }
+        mutating func active() -> Bool { defer { away = false }; return away }
+    }
     // `came`: when he last came to the app or pressed something in it.
     static func here(came: Date, now: Date) -> Bool { let t = now.timeIntervalSince(came); return t >= -1 && t < hand }
     // Whether the ring is his by the page: he is here, and the Chumby says it rings (or his press is on its way to it). The one

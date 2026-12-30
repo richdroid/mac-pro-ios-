@@ -66,34 +66,31 @@ cut_() {
   front $APP; ctl stop > /dev/null; sleep 12; say "cleared"
 }
 
-permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }
-# Does the lock work folded?
-hand lock; shot lock-folded; LOCKED=$(python3 ci/ring-hand.py locked); say "folded, locked: $LOCKED"; hand unlock
-# b. Locked: the iPhone's alarm there, and its Stop.
-locked() { ring one; hand lock; film b-locked; shots 1 6 60 91 95 125; hand labels; alarm_stop; for k in 1 2 3; do shot b-stopped-$k; done; until_s 330; hand unlock; cut_; shot b-after; }
-[ "$LOCKED" = True ] && locked
-# h. Folded and upright, stopped on the Chumby itself with the iPhone's alarm due within the minute.
-ring one; film h-folded; shots 6; until_s 60; touch 0.5 0.12; shots 80; until_s 100; ctl stop; for k in 1 2 3 4 5; do shot h-over-$k; done; shots 130 170; cut_
-$D "$DEVICE" pose open; sleep 5; $D "$DEVICE" rotate 1; d=3; sleep 5
+upright() { [ "$POSE" = upright ] && return; $D "$DEVICE" pose open; sleep 5; $D "$DEVICE" rotate 1; POSE=upright; d=3; sleep 5; }
+scene_() { case $1 in
+# a. The app in front and touched a minute in; Stop slid at 2:10; then past every time the alarm was set for.
+a) upright; ring one; film a-in-front; shots 6 40; until_s 60; touch 0.5 0.12; shots 92 122; until_s 130; T 30 $D "$DEVICE" path 0.183 0.652 0.1 0.84 0.652 0.4 1; say "slid Stop"; for k in 1 2 3 4; do shot a-stopping-$k; done; shots 160 200; cut_;;
 # c. In another app until both of the iPhone's alarms have come: its Stop, and nothing in its place.
-ring one; front com.apple.Preferences; film c-other-app; shots 6 91; until_s 122; alarm_stop; shots 200; cut_
+c) upright; ring one; front com.apple.Preferences; film c-other-app; shots 6 91; until_s 122; alarm_stop; shots 200; cut_;;
 # d. Opened a minute and a half in, as the iPhone's alarm goes off.
-ring one; front com.apple.Preferences; film d-opened-late; shots 6 91; until_s 93; front $APP; for k in 1 2 3 4 5; do shot d-opened-$k; done; until_s 125; tap "Stop the alarm"; shots 145 195; cut_
-# u. The app left open with nobody there: the iPhone's alarm after three minutes and there it stays; a touch gives the page the ring.
-ring one; film u-nobody; shots 6 92; until_s 290; touch 0.5 0.12; shots 292 295; until_s 310; tap "Stop the alarm"; shots 320 375; cut_
+d) upright; ring one; front com.apple.Preferences; film d-opened-late; shots 6 91; until_s 93; front $APP; for k in 1 2 3 4 5; do shot d-opened-$k; done; until_s 125; tap "Stop the alarm"; shots 145 195; cut_;;
+# e. The app in front, then put away.
+e) upright; ring one; film e-put-away; until_s 60; touch 0.5 0.12; until_s 100; front com.apple.Preferences; shots 104 140 162; alarm_stop; shots 175; cut_;;
 # g. A second alarm three minutes after the first; the second stopped; then past the first's last time and the second's own.
-ring two; film g-second; shots 6 92; until_s 100; front com.apple.Preferences; until_s 190; front $APP; shots 194; tap "Stop the alarm"; shots 206 243 280; cut_
-# i. Open flat, the Chumby and the Mac out of reach and back; then Snooze, and Stop in the snooze.
-$D "$DEVICE" rotate 3; sleep 6; shot i0
-ring one; film i-flat; shots 6; until_s 60; touch 0.2 0.12; until_s 72; ctl down; shots 88 91 95 104; ctl up; touch 0.2 0.12; shots 110 116; tap "Snooze, 2 min"; for k in 1 2 3; do shot i-snoozing-$k; done; shots 140; tap "Stop the alarm"; shots 150 210; cut_
-# b again, on an iPhone with no fold, if this one wouldn't lock.
-if [ "$LOCKED" != True ]; then
-  xcrun simctl shutdown "$DEVICE"; sleep 5
-  DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone [0-9]+")) | select(.name | test("Duo") | not)][0].udid'); xcrun simctl list devices | grep -m1 "$DEVICE"; d=
-  xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b; T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app
-  pkill -f "xcodebuild test-without-building"; sleep 3
-  permit plain; on && locked
-fi
+g) upright; ring two; film g-second; shots 6 92; until_s 100; front com.apple.Preferences; until_s 190; front $APP; shots 194; tap "Stop the alarm"; shots 206 243 280; cut_;;
+# q. The app ended before the ring: iOS rings both of its alarms by itself; Stop on the one up, and nothing in its place.
+q) upright; ring one; front com.apple.Preferences; until_s -20; xcrun simctl terminate "$DEVICE" $APP; say "app ended"; film q-ended; shots 6 91; until_s 125; alarm_stop; shots 200; cut_;;
+# u. The app left open with nobody there: the iPhone's alarm after three minutes and there it stays; a touch gives the page the ring.
+u) upright; ring one; film u-nobody; shots 6 92; until_s 290; touch 0.5 0.12; shots 292 295; until_s 310; tap "Stop the alarm"; shots 320 375; cut_;;
+# h. Folded and upright, stopped on the Chumby itself with the iPhone's alarm due within the minute. (Before any other pose.)
+h) ring one; film h-folded; shots 6; until_s 60; touch 0.5 0.12; shots 80; until_s 100; ctl stop; for k in 1 2 3 4 5; do shot h-over-$k; done; shots 130 170; cut_;;
+# i. Open flat, the Chumby and the Mac out of reach and back; then Snooze, and Stop in the snooze. (After the upright ones.)
+i) upright; $D "$DEVICE" rotate 3; sleep 6; POSE=flat; shot i0
+  ring one; film i-flat; shots 6; until_s 60; touch 0.2 0.12; until_s 72; ctl down; shots 88 91 95 104; ctl up; touch 0.2 0.12; shots 110 116; tap "Snooze, 2 min"; for k in 1 2 3; do shot i-snoozing-$k; done; shots 140; tap "Stop the alarm"; shots 150 210; cut_;;
+esac; }
+# (The phone locked can't be filmed: neither WebDriverAgent nor Device Hub locks this simulator. In order: h first, i last.)
+POSE=folded; permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }
+for x in $(cat ci/ring-scenes.txt); do scene_ $x; done
 
 cp /tmp/mock.log dist/mock.log; trace
 xcrun simctl spawn "$DEVICE" log show --last 40m --style compact --predicate 'subsystem CONTAINS[c] "alarm" OR process CONTAINS[c] "alarm" OR process == "ClockAngel"' 2>/dev/null | grep -i -E "chumby|alert|fire|schedul|cancel" | tail -1500 > dist/os-alarms.log

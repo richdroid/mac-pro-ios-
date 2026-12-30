@@ -123,9 +123,13 @@ final class ChumbyModel: ObservableObject {
     // iPhone's own alarm, or keeps that alarm waiting. Asked at every fresh reading of a ring, and as the alarm comes and goes.
     private var ringCameAt = Date.distantPast
     private var ringPageRule = RingOne.Page()
-    // He is at the app: it came to the front, or he touched it anywhere (HandWatch). Asked of a ring at once, not at the
-    // next reading.
-    func ringHere() { ringCameAt = Date(); ringAsk() }
+    // He is at the app: he opened it, or touched it anywhere (HandWatch). Asked of a ring at once, not at the next reading.
+    func ringHere(_ how: String = "a touch") {
+        let now = Date(), new = !RingOne.here(came: ringCameAt, now: now)
+        ringCameAt = now
+        if new, sys.ringing != nil, !ChumbyNotify.shared.staged { RingTrace.note("he is here, " + how) }
+        ringAsk()
+    }
     private func ringAsk() { ringPage(sounding: sys.ringing.map { !$0.snoozed } ?? false, begins: false, heard: ringHeardAt) }
     func ringPage(sounding: Bool, begins: Bool, heard: Date) {
         guard !ChumbyNotify.shared.staged else { return }
@@ -356,7 +360,6 @@ final class ChumbyModel: ObservableObject {
         let left = stoppedAt
         stop()
         running = true
-        if Self.onScreen { ringCameAt = Date() }
         ringSwept = false
         stateConfirmed = false      // it may have been hours; the list could have changed from elsewhere
         // Opening starts afresh: what was kept is shown at once, and only a failure that lasts from here is mentioned.
