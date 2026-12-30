@@ -102,6 +102,24 @@ final class ImageStore {
         c.totalCostLimit = 120 << 20
         return c
     }()
+    // The pictures drawn last, held firmly (48 MB, some thirty covers): iOS empties an NSCache as the app leaves the screen,
+    // and coming back open flat, where the page is laid out anew, every cover on it was blank until it was fetched again.
+    private var lately: [URL: (image: TVImage, cost: Int, drawn: Int)] = [:]
+    private var draws = 0
+    private func drew(_ url: URL, _ i: TVImage) {
+        draws += 1
+        if let had = lately[url], had.image === i { lately[url]?.drawn = draws; return }
+        #if canImport(UIKit)
+        let cost = Int(i.size.width * i.size.height * i.scale * i.scale) * 4
+        #else
+        let cost = 0
+        #endif
+        lately[url] = (i, cost, draws)
+        var held = lately.values.reduce(0) { $0 + $1.cost }
+        while held > 48 << 20, lately.count > 1, let old = lately.min(by: { $0.value.drawn < $1.value.drawn }) {
+            held -= old.value.cost; lately[old.key] = nil
+        }
+    }
     // The wall, the cover and the band often ask for the same picture at once; fetch it once.
     private var fetching: [URL: Task<TVImage?, Never>] = [:]
     // A cover's band colour, as Mint tints its items: the picture's average, muted and darkened so white text reads.
@@ -187,7 +205,10 @@ final class ImageStore {
     // read and decoded here, six at a time on the open Remote, froze the throw). The disk copies come in through warm().
     func cached(_ url: URL?) -> TVImage? {
         guard let url else { return nil }
-        return cache.object(forKey: url as NSURL)
+        if let i = cache.object(forKey: url as NSURL) { drew(url, i); return i }
+        guard let i = lately[url] else { return nil }
+        cache.setObject(i.image, forKey: url as NSURL, cost: i.cost)
+        return i.image
     }
     // The apps' banners kept on disk between launches, read and decoded off the main thread at launch, so a cold launch
     // still draws them from its first frames rather than as empty tiles (r20).
