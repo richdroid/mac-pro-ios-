@@ -203,8 +203,9 @@ final class ChumbyBackupAlarm: ObservableObject {
 
     // After every successful read of the Chumby's list: the rings coming up (BackupPlan.rings), and how the newest rings
     // ended there (a Stop or Snooze on the Chumby reaches the backup with any read, not only by the Mac's quiet push).
-    func sync(rings: [BackupPlan.Ring], escalation: BackupPlan.Escalation = .standard, ends: [RingEnd] = [], length: @escaping (String) -> Int = { _ in 30 }) {
-        wanted = rings; self.length = length
+    func sync(rings: [BackupPlan.Ring], escalation: BackupPlan.Escalation = .standard, ends: [RingEnd] = [], length: ((String) -> Int)? = nil) {
+        wanted = rings
+        if let length { self.length = length }
         if self.escalation != escalation { self.escalation = escalation }
         queue { [self] in
             await apply()
