@@ -43,6 +43,9 @@ struct ChumbyApp: App {
                 }
                 .onAppear {
                     model.start()
+                    #if canImport(UIKit)
+                    DispatchQueue.main.async { HandWatch.install { [weak model] in model?.ringHere() } }
+                    #endif
                     ChumbyApp.dressBars()
                     if ChumbyModel.pose == "phonealarm" { Task { await ChumbyBackupAlarm.shared.ciShow() } }
                     // Calendar alarms follow the calendar from the start, not only once the Alarms tab has been opened.

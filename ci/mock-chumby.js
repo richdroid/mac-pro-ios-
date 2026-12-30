@@ -736,7 +736,7 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
   // history has the "stop" row): the ringing page says so and goes. livenoway<n>: 4 s after it is first read nothing
   // answers for 12 s (the phone's way to it is gone), so a Stop pressed then can't get through, and lands when it is back.
 };
-// 12-29: aring<name>, a whole ring from before it: the alarm is set for the first minute at least 75 s after the scene is first
+// 12-29: aring<name>, a whole ring from before it: the alarm is set for the first minute at least 45 s after the scene is first
 // asked for, rings 2 s into it, and goes on until it is stopped: by the app (a Stop takes 2.5 s, as his does while it rings),
 // or on the Chumby itself (/aring<name>/ctl?stop). A Snooze is 2 min and it rings again after it. ctl?down and ctl?up: nothing
 // answers in between. A name with "two": a second alarm, 3 min after the first, that rings whatever became of the first.
@@ -744,11 +744,11 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
 const standLog = s => { const d = new Date(); try { require('fs').appendFileSync('/tmp/ring-stand.log', `${(d / 1000).toFixed(2)} ${d.toTimeString().slice(0, 8)} ${s}\n`); } catch {} };
 const aringScene = name => {
   if (chumbyLive[name]) return chumbyLive[name];
-  const now = Date.now(), at = Math.ceil((now + 75000) / 60000) * 60000, two = name.includes('two');
+  const now = Date.now(), at = Math.ceil((now + 45000) / 60000) * 60000, two = name.includes('two');
   const day = ms => { const d = new Date(ms); return String(d.getHours() * 60 + d.getMinutes()); };
   const st = JSON.parse(JSON.stringify(data.state)), music = { type: 'audio', arg: 'pandora', param: '1', param_description: 'Morning Mix', when: 'daily', snooze: '2' };
   st.alarms = [alarm({ ...music, name: 'Morning', time: day(at) }), ...(two ? [alarm({ ...music, name: 'Second', time: day(at + 180000) })] : [])];
-  st.escalate = [60, 60]; st.ends = [];
+  st.escalate = two ? [180, 60] : [60, 60]; st.ends = [];   // (two: the first's second backup, 4 min in, falls after the second has begun)
   const live = chumbyLive[name] = { sys: { ...data.sys, ring: '' }, state: st, at };
   const ring = (n, t) => { live.sys.ring = `r\t${n}\tMorning Mix`; live.state.rang = { t: Math.floor(t / 1000) + 2, name: n }; standLog(`${name} CHUMBY rings ${n}`); };
   live.end = (kind, until) => {

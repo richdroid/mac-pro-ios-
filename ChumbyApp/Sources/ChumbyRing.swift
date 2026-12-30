@@ -181,6 +181,7 @@ enum RingLink {
     // Up and still: its slide up over, and not yet on its way out. Only then does the page see the fold (RingFoldRule).
     private static var settled = false
     static var atRest: Bool { shown != nil && settled }
+    static var up: Bool { shown != nil }
     private static func uncover(_ model: ChumbyModel?) { if shown == nil, model?.ringCover == true { model?.ringCover = false } }
     static func sync(_ model: ChumbyModel) {
         if !model.ringScreen {
@@ -216,9 +217,33 @@ enum RingLink {
     }
     #else
     static var atRest: Bool { false }
+    static var up: Bool { false }
     static func sync(_ model: ChumbyModel) {}
     #endif
 }
+
+#if canImport(UIKit)
+// Any touch in the app, for "is he here" (RingOne): it only looks, and never takes a touch from anything.
+final class HandWatch: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private let touched: () -> Void
+    private static weak var on: UIWindow?
+    static func install(_ touched: @escaping () -> Void) {
+        guard on == nil, let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        on = w
+        w.addGestureRecognizer(HandWatch(touched))
+    }
+    private init(_ touched: @escaping () -> Void) {
+        self.touched = touched
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false
+        delegate = self
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { touched(); state = .failed }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+}
+#endif
 
 // Where the Duo's fold crosses this page, in the page's own space: nil folded, or on a phone with no fold. Read at
 // rest; while the page slides up or away it can't see the fold, and goes by what a page of its size last read at rest,
