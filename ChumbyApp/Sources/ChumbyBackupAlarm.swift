@@ -190,6 +190,8 @@ final class ChumbyBackupAlarm: ObservableObject {
         }
         set { wantedMemory = newValue; UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: Self.wantedKey) }
     }
+    // A ring of the plan is due about now: the open app asks the Chumby for it at once (ChumbyModel.watchRing).
+    var due: Bool { let now = Date(); return wanted?.contains { now >= $0.at && now < $0.at.addingTimeInterval(20) } ?? false }
     // What iOS refused in this pass, and why nothing was done when nothing was.
     private var failures: [String] = []
     private var lastTold = ("", Date.distantPast)

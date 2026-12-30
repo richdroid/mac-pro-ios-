@@ -421,7 +421,8 @@ final class ChumbyModel: ObservableObject {
     // While an alarm rings, or its page is up, the Chumby's own ring line (a=ring) is read at once and then every second and
     // a half, whichever way answers (RingWays): a Stop on the Chumby shows here within about two seconds. Before, the page
     // went by the status reading, every 4 s and up to ten seconds old, and by nothing at all while the Mac was out of reach.
-    // Through a snooze every 5 s; else not at all (the status reading sees a ring begin, and the first look on opening).
+    // Through a snooze every 5 s, and as a planned ring comes due (12-29: the page came up 4 to 5 s into it, by the status
+    // reading's turn); else not at all (the status reading sees any other ring begin, and the first look on opening).
     private var ringHeardAt = Date.distantPast
     private func watchRing() async {
         var kept = Date(), first = true
@@ -430,7 +431,7 @@ final class ChumbyModel: ObservableObject {
             // 12-25: while something he just set is held on screen (`hold`: up to 10 s, begun again at each notch of the time wheel)
             // the ordinary reading waits, and a ring that began then was not shown until it let go. The ring's own line is read.
             let held = Date() < sysHold
-            let every: Double? = first || ringScreen || r?.snoozed == false ? (direct ? 3 : 1.5) : r != nil ? 5 : held ? 3 : nil
+            let every: Double? = first || ringScreen || r?.snoozed == false || (r == nil && ChumbyBackupAlarm.shared.due) ? (direct ? 3 : 1.5) : r != nil ? 5 : held ? 3 : nil
             first = false
             // (a press on its way does its own reading, and its answer is the one shown; the iPhone's alarm still waits for it:
             // 12-29, it could come up over "Stopping…")

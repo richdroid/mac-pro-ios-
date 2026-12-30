@@ -771,7 +771,7 @@ http.createServer((q, s) => {
     let j = {}; try { j = JSON.parse(b); } catch {}
     if (j.kind === 'backup-report') standLog(`MAC backup: ${j.summary} | ${(j.armed || []).filter(x => x.fire * 1000 < Date.now() + 1800e3).map(x => new Date(x.fire * 1000).toTimeString().slice(0, 8) + (x.live ? '' : ' NOT LISTED')).join(' ')} | sounding ${j.sounding}`);
     else if (j.kind === 'ring-diag' && j.from !== 'plan') standLog(`MAC ${j.from} ${j.press} -> ${j.outcome} ${j.ms} ms`);
-    else if (j.kind) standLog(`MAC ${j.kind}`);
+    else if (j.kind && j.kind !== 'ring-diag') standLog(`MAC ${j.kind}`);
     if (Object.values(chumbyLive).some(l => l.down)) return;   // (out of reach with the Chumby: ctl?down)
     s.setHeader('content-type', 'application/json'); s.end('{"ok":true}');
   });

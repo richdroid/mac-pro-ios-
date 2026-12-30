@@ -676,7 +676,7 @@ struct SlideToStop: View {
                     }
                     .frame(width: Self.key, height: Self.key)
                     .padding(.leading, Self.inset)
-                    .offset(x: k * run)
+                    .modifier(KeyRun(k: k, run: run))
             }
             .animation(.spring(response: 0.22, dampingFraction: 0.8), value: busy)
             .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -705,6 +705,15 @@ struct SlideToStop: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { if !busy { done() } }
     }
+}
+
+// The key's place on its bar, never past either end. Let go at speed, the spring takes the finger's own speed on with it: the
+// key shot off the end of the bar, over the page, and came back a quarter of a second later (film a-in-front 117.5, 12-29).
+struct KeyRun: GeometryEffect {
+    var k: CGFloat
+    let run: CGFloat
+    var animatableData: CGFloat { get { k } set { k = newValue } }
+    func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: min(max(k, 0), 1) * run, y: 0)) }
 }
 
 // The ringing page's octopus: his rattle's phase carried frame to frame, its reach eased in and out.
