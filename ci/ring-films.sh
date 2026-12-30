@@ -100,19 +100,22 @@ w) NEW=build-sim/Build/Products/Release-iphonesimulator/Chumby.app; ctl new_quie
 r) OLD=$PWD/../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app
   T 400 xcrun simctl install "$DEVICE" "$OLD"
   AT=$(ctl new_far | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); say "far rings at $(date -r $AT +%H:%M:%S)"
-  open_() { T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP "$@" > /dev/null; sleep 20; }
-  push() { printf '%s' "$2" > /tmp/p.json; T 40 xcrun simctl push "$DEVICE" $APP /tmp/p.json > /dev/null 2>&1; say "push: $1 ($?)"; sleep ${3:-30}; }
+  open_() { T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP "$@" > /dev/null; sleep 16; }
+  # by the simulator's own push; `hand_over` gives the same words to the app's own handler
+  push() { printf '%s' "$2" > /tmp/p.json; local o; o=$(xcrun simctl push "$DEVICE" $APP /tmp/p.json 2>&1); say "push: $1 ($?) $(echo $o | cut -c1-200)"; sleep ${3:-30}; }
+  hand_over() { printf '%s' "$2" > "$(xcrun simctl get_app_container "$DEVICE" $APP data)/Documents/ci-push.json"; say "handed: $1"; sleep ${3:-12}; }
   DROP='{"aps":{"content-available":1},"ringPlan":{"drop":['$AT']}}'
-  plan() { local n=$(date +%s); printf '{"aps":{"content-available":1},"plan":{"at":%s,"from":%s,"until":%s,"rings":[{"at":%s,"name":"Morning","sound":"Morning Mix"}],"escalate":[60,60]}}' $n $((n+180)) $((n+79200)) $AT; }
+  plan() { local n=$(date +%s); printf '{"aps":{"content-available":1},"plan":{"at":%s,"from":%s,"until":%s,"rings":[{"at":%s,"name":"Morning","sound":"Morning Mix"}],"escalate":[60,60]}}' $n $((AT-60)) $((AT+60)) $AT; }
   handled() { say "rings marked as dealt with: $(xcrun simctl spawn "$DEVICE" defaults read $APP backupHandledRings 2>&1 | tr -d '\n ' | cut -c1-120)"; }
   pid_() { xcrun simctl spawn "$DEVICE" launchctl list | grep "UIKitApplication:$APP" | awk '{print $1}'; }
-  lose() { open_ -tab 0; say "all set"; open_ -tab 0 -cilose; say "lost behind its back"; }
-  lose; open_ -tab 0; say "364 opened again: does it notice?"
-  say "SUSPENDED"; front com.apple.Preferences; sleep 45; push "the Mac's wake alone" "$(plan)"; push "drop" "$DROP"; push "wake with the rings" "$(plan)" 45; handled
-  say "CLOSED by the system"; lose; front com.apple.Preferences; sleep 10; P=$(pid_); kill -9 $P; say "ended pid $P"; sleep 8; push "drop" "$DROP" 45; push "wake with the rings" "$(plan)" 45; handled
-  say "SUSPENDED, the Mac out of reach"; lose; front com.apple.Preferences; sleep 45; ctl down; push "drop" "$DROP" 60; push "wake with the rings" "$(plan)" 60; ctl up; push "a wake with nothing in it" '{"aps":{"content-available":1}}' 30; handled
-  say "SWIPED away"; lose; xcrun simctl terminate "$DEVICE" $APP; sleep 8; push "drop" "$DROP" 45; push "wake with the rings" "$(plan)" 45; say "running now: pid $(pid_)"; trace
-  open_ -tab 0; say "opened"; front com.apple.Preferences; push "drop" "$DROP"; push "wake with the rings" "$(plan)" 45; P=$(pid_); kill -9 $P
+  switch_() { xcrun simctl terminate "$DEVICE" $APP; xcrun simctl spawn "$DEVICE" defaults write $APP backupAlarmOn -bool $1; open_ -tab 0; say "the switch: $1"; }
+  lose() { switch_ NO; switch_ YES; open_ -tab 0 -cilose; say "lost behind its back"; }
+  lose
+  say "IN THE BACKGROUND"; front com.apple.Preferences; sleep 2; hand_over "the Mac's wake alone" "$(plan)" 6; hand_over "drop" "$DROP" 6; hand_over "wake with the ring" "$(plan)" 12; handled
+  say "IN THE BACKGROUND, the Mac out of reach"; lose; front com.apple.Preferences; ctl down; hand_over "drop" "$DROP" 25; ctl up; open_ -tab 3; say "after"; handled
+  say "AGAIN, for the ring"; lose; front com.apple.Preferences; sleep 2; hand_over "drop" "$DROP" 6; hand_over "wake with the ring" "$(plan)" 12
+  say "BY THE SIMULATOR'S PUSH, suspended"; sleep 40; push "the Mac's wake alone" "$(plan)"
+  say "BY THE SIMULATOR'S PUSH, closed"; P=$(pid_); kill -9 $P; sleep 8; push "the Mac's wake alone" "$(plan)" 40; say "running now: pid $(pid_)"; P=$(pid_); [ -n "$P" ] && kill -9 $P
   say "waiting for the ring"; until_s 100; shot r-alarm-at-90; say "a minute and a half in"; ctl stop; sleep 5; xcrun simctl terminate "$DEVICE" $APP
   T 60 xcrun simctl spawn "$DEVICE" log show --last 6m --style compact --predicate 'process == "mobiletimerd"' 2>/dev/null | grep -i "alert" | cut -c1-200 > dist/r-os.log;;
 esac; }

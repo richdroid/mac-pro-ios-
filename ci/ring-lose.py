@@ -2,10 +2,32 @@
 # ring's repeats, before the app plans anything, and the app's own lists still hold them.
 p = 'ChumbyApp/Sources/ChumbyPush.swift'; s = open(p).read()
 a = "        RingLink.start()\n        ChumbyBackupAlarm.shared.rearm()"
-assert s.count(a) == 1; open(p, 'w').write(s.replace(a, "        CILose.now()\n" + a))
+assert s.count(a) == 1; open(p, 'w').write(s.replace(a, "        CILose.now(); CILose.listen()\n" + a))
 p = 'ChumbyApp/Sources/ChumbyBackupAlarm.swift'
 open(p, 'a').write("""
-enum CILose {
+@MainActor enum CILose {
+    // A push put by the test in the app's Documents is handed to the app's own handler, as iOS would, also with the app in the
+    // background (kept running there for as long as iOS allows, as a push keeps it). For where the simulator won't deliver one.
+    static func listen() {
+        #if canImport(UIKit)
+        let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ci-push.json")
+        var held = UIBackgroundTaskIdentifier.invalid
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { held = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(held) } }
+        }
+        Task { @MainActor in
+            while true {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let d = try? Data(contentsOf: u), let j = try? JSONSerialization.jsonObject(with: d) as? [AnyHashable: Any] else { continue }
+                try? FileManager.default.removeItem(at: u)
+                let where_ = UIApplication.shared.applicationState == .background ? "in the background" : "in front"
+                await ChumbyRingCard.diag(["from": "test", "press": "push handed over", "outcome": where_, "ms": 0])
+                _ = await ChumbyPushDelegate().application(UIApplication.shared, didReceiveRemoteNotification: j)
+                await ChumbyRingCard.diag(["from": "test", "press": "push", "outcome": "done", "ms": 0])
+            }
+        }
+        #endif
+    }
     static func now() {
         #if canImport(AlarmKit) && !targetEnvironment(macCatalyst)
         guard ProcessInfo.processInfo.arguments.contains("-cilose") else { return }
