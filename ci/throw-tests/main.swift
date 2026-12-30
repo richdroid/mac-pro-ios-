@@ -331,5 +331,35 @@ do {
     var empty = read(#"{"online":true}"#); empty.keepApps(of: on)
     check(empty.apps == nil, "a TV that answers has the last word on its apps")
 }
+// What he has watched (WatchedRecord): only what was seen or said, never what a throw passed over.
+do {
+    let k = WatchedRecord.key
+    func ticks(_ r: WatchedRecord, _ season: Int = 2) -> [Int] { (1...16).filter { r.seen(season, $0) } }
+    var r = WatchedRecord()
+    r.list(k(2, 9), progress: 0.34)
+    check(ticks(r) == Array(1...8) && r.seen(1, 16) && !r.seen(0, 1), "Continue watching at S2 E9: all before it, no special")
+    r.go(to: k(2, 11), jumped: true)
+    check(ticks(r) == Array(1...8), "E11 thrown over E9 a third in: neither E9 nor E10")
+    r.list(k(2, 9), progress: 0.34); r.list(k(2, 11), progress: 0.02)
+    check(ticks(r) == Array(1...8), "Continue watching repeating the old place, then saying the throw: no news")
+    r.go(to: k(2, 9), jumped: true); r.go(to: k(2, 11), jumped: true)
+    check(ticks(r) == Array(1...8), "a late reading of the episode before the throw: nothing")
+    r.finish(k(2, 11)); r.go(to: k(2, 12), jumped: true)
+    check(ticks(r) == Array(1...8) + [11], "E11 to its end, then E12 by itself: E11")
+    r.list(k(2, 14), progress: 0.1)
+    check(ticks(r) == Array(1...8) + [11, 12, 13], "gone on at the TV to E14 with the phone away: up to there")
+    r.go(to: k(2, 9), jumped: true); r.finish(k(2, 9)); r.go(to: k(2, 10), jumped: true)
+    check(ticks(r) == Array(1...9) + [11, 12, 13], "back to E9 and through it: E9 too, and no later tick lost")
+    r.go(to: k(2, 11), jumped: false)
+    check(ticks(r) == Array(1...13), "through E10 with the phone away")
+    var n = WatchedRecord()
+    n.go(to: k(2, 11), jumped: true)
+    check(ticks(n).isEmpty && ticks(n, 1).isEmpty, "a show never seen here, thrown at S2 E11: nothing before it")
+    var e = WatchedRecord()
+    e.list(k(1, 3), progress: 0.95)
+    check(ticks(e, 1) == [1, 2, 3], "all but done counts")
+    let back = try? JSONDecoder().decode(WatchedRecord.self, from: JSONEncoder().encode(r))
+    check(back == r, "kept and read back the same")
+}
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

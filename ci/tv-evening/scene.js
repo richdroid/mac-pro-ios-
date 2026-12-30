@@ -8,10 +8,13 @@
 //   /evening/set?watched=S2E11   he watched on at the TV while the phone lay elsewhere: Continue watching says so.
 //   /evening/set?screen=asleep   the box asleep.
 //   /evening/set?refuse=1     the next key is refused.
+//   /evening/set?streams=3    an episode's or a film's streams take that many seconds to come.
+//   /evening/set?fail=1       the next throw doesn't start.
 //   /evening/set?late=1       Continue watching isn't answered until late=0.
 const fs = require('fs');
 const LOG = '/tmp/tv-evening.log';
 const SHOW = 'tt1234567', SONGS = ['First Light', 'Second Wind', 'Third Rail', 'Fourth Wall', 'Fifth Season', 'Sixth Sense of Direction', 'Seventh Wave', 'Eighth Note'];
+const STREAMS = [['1080p', 3.2, ''], ['1080p', 1.4, ''], ['4K', 18.4, 'HDR'], ['720p', 0.9, '']].map(([quality, gb, hdr], n) => ({ token: 's' + n, addon: 'Sample addon', name: quality, description: 'Sample.Film.2024.' + quality + '.WEB-DL.x264', quality, hdr, gb, instant: n < 3 }));
 const LEN = { film: 6000000, ep: 2700000, song: 200000 };
 module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
   let E;
@@ -55,6 +58,8 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       if (P.has('left') && E.video) { E.video.pos = E.video.len - P.get('left') * 1000; E.video.at = now; }
       if (P.has('screen')) { E.screen = P.get('screen'); if (E.screen === 'asleep') { keep(E.video); E.video = null; E.app = 'com.google.android.tvlauncher'; if (E.music) { settle(E.music); E.music.playing = false; } } }
       if (P.has('refuse')) E.refuse = +P.get('refuse');
+      if (P.has('fail')) E.fail = +P.get('fail');
+      if (P.has('streams')) E.streams = +P.get('streams');
       if (P.has('late')) { E.late = P.get('late') !== '0'; if (!E.late) (E.held || []).splice(0).forEach(f => f()); }
       const w = /^S(\d+)E(\d+)$/.exec(P.get('watched') || '');
       if (w) { E.cont = E.cont.filter(c => c.imdb !== SHOW); E.cont.unshift({ title: 'Harbour Lights', imdb: SHOW, video: [+w[1], +w[2]], progress: 0.12 }); }
@@ -83,6 +88,8 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       const items = all.filter(i => (!kind || i.kind === kind) && i.title.toLowerCase().includes(term)).map(i => ({ ...i, art: posterFor(i.title), about: 'A made-up film.' }));
       return json({ rows: items.length ? [{ title: 'Results', items }] : [] }, 350);
     }
+    // The answer itself is the mock's own.
+    if (path === '/api/tv/streams') { log('streams asked', P.get('video')); if (!E.streams) return false; setTimeout(() => { log('streams answered', P.get('video')); s.setHeader('content-type', 'application/json'); s.end(JSON.stringify({ streams: STREAMS })); }, E.streams * 1000); return true; }
     if (path === '/api/tv/stremio-meta') return json({ about: 'A made-up story of a harbour at night.', episodes: P.get('type') === 'series' ? eps : [] }, 700);
     if (path === '/api/tv/music-queue') return json({ ok: true, items: E.queue.slice(0, +P.get('limit') || 60).map(t => ({ id: 'i.' + SONGS.indexOf(t), title: t, artist: 'The Lanterns', album: 'Quiet Hours', art: artFor('Quiet Hours'), duration_ms: LEN.song })), total: E.queue.length, ...E.modes, asked_at: now });
     if (path === '/api/tv/music-detail') { const m = E.music || { n: 0, len: LEN.song, pos: 0, at: now, playing: false };
@@ -124,6 +131,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       const imdb = String(b.imdb || b.id || (b.video || '').split(':')[0]), ep = /:(\d+):(\d+)$/.exec(String(b.video || '')), title = (b.receipt && b.receipt.title) || b.title || (ep ? 'Harbour Lights' : 'The Night Ferry');
       const me = E.start = { imdb, token: b.token || '', phase: 'awake', at: Date.now() }, wake = E.screen === 'on' ? 0 : 4000, line = v => { try { s.write(JSON.stringify({ ...v, at: Date.now() - me.at }) + '\n'); } catch {} };
       s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); line({ phase: 'got' });
+      if (E.fail > 0) { E.fail--; setTimeout(() => { log('did not start', b.video); E.start = null; E.last = { result: 'failed', token: me.token, at: Date.now() }; line({ failed: 'start', tried: [me.token], error: 'Didn’t start' }); s.end(); }, 3000); return; }
       [[wake, () => { E.screen = 'on'; line({ phase: 'awake' }); }], [wake + 200, () => { me.phase = 'sent'; line({ phase: 'sent' }); }], [wake + 2500, () => { me.phase = 'player'; E.app = 'com.stremio.one'; line({ phase: 'player' }); }],
         [wake + 5200, () => { me.phase = 'playing'; put(title, imdb, ep ? [+ep[1], +ep[2]] : null, b.resume || 0); line({ phase: 'playing' }); }],
         [wake + 5400, () => { E.start = null; E.last = { result: 'ok', token: me.token, at: Date.now() }; line({ ok: true, token: me.token }); s.end(); }]].forEach(([ms, f]) => setTimeout(() => { if (!me.off) f(); else s.end(); }, ms));

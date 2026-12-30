@@ -704,6 +704,7 @@ extension TVModel {
                 if !file.isEmpty { PlayedStream.set(r.imdb + "/" + (r.type == "series" ? r.video ?? "" : ""), file) }
                 RecentFlicks.shared.add(RecentFlick(title: item.title, art: item.art, imdb: r.imdb, type: r.type, video: r.type == "series" ? r.video : nil,
                                                     episode: ShelfSend.episodeLine(item), at: Date()))
+                if r.type == "series" { WatchedMarks.shared.sent(r.imdb, video: r.video) }
                 NextUp.shared.forget()
                 UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "flicksDone") + 1, forKey: "flicksDone")
             }

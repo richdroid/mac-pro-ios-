@@ -9,7 +9,9 @@ APP, BASE = 'local.macpro.TV', 'http://127.0.0.1:9002/evening'
 sh = lambda *a, t=60: subprocess.run(a, capture_output=True, text=True, timeout=t)
 # The finger is told which display is live and how it stands: working both out took it 10 s of screenshots a touch.
 os.environ['DH_TURNS'] = dict(openup='2', closed='0', open='1')[POSE]
-hub = lambda *a: sh(HUB, '--display', 'outer' if POSE == 'closed' else 'inner', U, *map(str, a))
+def hub(*a):
+    try: return sh(HUB, '--display', 'outer' if POSE == 'closed' else 'inner', U, *map(str, a))
+    except subprocess.TimeoutExpired: print('the finger was stuck for 60 s:', *a, flush=True)
 def get(p):
     try: return urllib.request.urlopen(BASE + p, timeout=5).read()
     except Exception as e: return repr(e).encode()
@@ -65,7 +67,11 @@ class Film:
         if not c: s.say('NOT found: tab', name); return
         s.say('TAB', name, c[-1][2], c[-1][3]); s.touch(c[-1]); time.sleep(rest)
     def flick(s, x, y, dy=.34, hold=.32, t=.12): s.say(f'FLICK from {x} {y}'); hub('path', str(x), str(y), str(hold), str(x), str(max(.02, float(y) - dy)), str(t), '0'); s.say('  let go')
-    def drag(s, x, y, x2, y2, t=.35): hub('path', *map(str, (x, y, .03, x2, y2, t, 1)))
+    def drag(s, x, y, x2, y2, t=.35, ease=1): hub('path', *map(str, (x, y, .03, x2, y2, t, ease)))
+    # A swipe that scrolls a list of things that can be picked up: moving from its first moment, beside the rows.
+    def scroll(s, up=True):
+        x = dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; s.say('scrolls', 'up' if up else 'down')
+        a, b = (.7, .96) if POSE != 'open' else (.3, .85); hub('path', x, a if up else b, -1, x, b if up else a, .2, 0); time.sleep(2)
     def end(s):
         for f in ('hand-log.txt', 'pic-log.txt', 'hitch-log.txt'):
             if os.path.exists(s.box + f): s.log.write(f'--- {f}\n' + open(s.box + f).read())
@@ -136,11 +142,37 @@ def pick():  # an episode chosen, the page after it; the list closed by its own 
     f.tap('^Other episodes', rest=2); f.screen('the list'); f.tap('^10. Low Water, Part Two', rest=2.5, foot=.92); f.screen('S2 E10 chosen')
     f.tap('^Other episodes', rest=2); f.screen('the list again'); f.tap('^10. Low Water, Part Two', rest=2.5, foot=.92); f.screen('closed by the chosen one')
     f.tap('^Other episodes', rest=2); f.screen('the list a third time'); at = row(f, '^11. A Lamp')
-    if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('thrown from its row'); f.wait('^Pause$', 14); time.sleep(2.5); f.screen('playing')
-    for i in range(3 if POSE == 'closed' else 10):
-        if f.find('^Choose an episode', top=.12 if POSE == 'open' else .64, foot=.9): break
-        x, y = (.72, .4) if POSE == 'open' else (.5, .72); f.say('scrolls up'); f.drag(x, y, x, .97, .1); time.sleep(1.2)
-    f.tap('^Choose an episode', rest=2.5, top=.12, most=2); f.screen('closed by its own row'); f.end()
+    if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('thrown from its row'); f.wait('^Pause$', 14); time.sleep(3); f.screen('playing, the page gone over to it')
+    back(f); f.screen('closed by its own row')
+    f.tap('^Other episodes', rest=2.5); at = row(f, '^12. Fog Signal')
+    if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('the next one thrown over it'); f.wait('S2 E12 · ', 14); time.sleep(3); f.screen('and the page on that')
+    f.tab('Remote', 3); f.tap('^Episodes, S2', rest=3); f.screen("the Remote's list, the same ticks")
+    get('/set?left=8'); f.say('S2 E12 to its end, and the next by itself'); f.wait('Start over, or S2 E12', 30); time.sleep(4); f.screen('E12 watched'); f.end()
+def back(f):  # up to the list's own row, however many swipes, and closed by it
+    n = 0
+    while n < 12 and not f.find('^Choose an episode', top=.12 if POSE == 'open' else .64, foot=.9): f.scroll(); n += 1
+    f.say(n, 'swipes back to its own row'); f.tap('^Choose an episode', rest=2.5, top=.12, most=2)
+def rowfail():  # an episode thrown from its row that doesn't start; then one that does, and the card tapped back by the thrown row
+    get('/reset'); f = Film('11-rowfail'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap(NEXT, rest=2.5)
+    f.tap('^Other episodes', rest=2); get('/set?fail=9'); at = row(f, '^10. Low Water, Part Two')
+    if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.wait('Didn.t start|Try again|Choose another', 30); time.sleep(1.5); f.screen('it did not start: the page as it was')
+    get('/set?fail=0'); at = row(f, '^10. Low Water, Part Two')
+    if at: f.flick(*at, dy=.4); f.wait('^Pause$', 16); time.sleep(3); f.screen('and now it did'); f.tap('^10. Low Water, Part Two', rest=2.5, foot=.92); f.screen('closed by the row he threw')
+    f.end()
+def big(f):  # the big card's middle: under the title folded, beside it otherwise
+    c = [e for e in f.find(NEXT + '|Flick up to play|Playing on|No streams') if float(e[5]) > .12]; e = max(c, key=lambda e: float(e[4]) * float(e[5])) if c else None
+    return (e[2], e[3]) if e else dict(openup=('.23', '.3'), closed=('.41', '.4'), open=('.25', '.5'))[POSE]
+def card():  # the big card flicked right after an episode is picked: its streams there, coming after 3 s, and not there yet
+    get('/reset'); f = Film('12-card'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap(NEXT, rest=2.5); at = big(f)
+    f.tap('^Other episodes', rest=2); f.tap('^10. Low Water, Part Two', rest=0, foot=.92); f.flick(*at); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('S2 E10 picked and flicked'); f.wait('^Pause$', 16); time.sleep(3); f.screen('playing')
+    get('/set?streams=3'); f.tap('^Other episodes', rest=2); f.tap('^11. A Lamp', rest=0, foot=.92); f.screen('S2 E11 picked, its streams on their way'); f.wait('1080p', 8); time.sleep(1.5); f.screen('its streams there')
+    f.flick(*at); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('S2 E11 flicked'); f.wait('^Pause$', 16); time.sleep(3)
+    get('/set?streams=12'); f.tap('^Other episodes', rest=2); f.tap('^12. Fog Signal', rest=0, foot=.92); f.flick(*at); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('S2 E12 flicked before its streams'); f.wait('^Pause$', 16); time.sleep(8); f.screen('playing, its streams come after'); f.end()
+def dim():  # the Remote with a film on and the TV out of reach
+    get('/reset'); f = Film('13-dim'); f.launch(3); f.wait(NEXT, 25); time.sleep(3)
+    e = f.wait(NEXT, 3); f.flick(e[2], e[3]); f.wait('^Pause$', 16); f.tab('Remote', 3); f.screen('the Remote'); get('/set?outage=45'); f.say('the TV goes out of reach')
+    for i in range(9): time.sleep(5); f.screen(f'out, look {i + 1}')
+    time.sleep(8); f.screen('back in reach'); f.end()
 def held():  # a card in his hand while the answer to coming back lands, then flicked; then one episode soon after another
     get('/reset'); f = Film('9-held'); f.launch(3); f.wait('S2 E9', 25); time.sleep(3)
     leave(f, 2); get('/set?watched=S2E11'); get('/set?late=1'); time.sleep(62)
@@ -161,7 +193,7 @@ def out():  # Music with the TV out of reach
     f.tab('Music', 2.5); f.screen('the album on'); get('/set?outage=45'); f.say('the TV goes out of reach')
     for i in range(12): time.sleep(4); f.screen(f'out, look {i + 1}')
     time.sleep(6); f.screen('back in reach'); f.end()
-ALL = dict(away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out)
+ALL = dict(away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
 for p in PARTS or ALL:
     try: ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)

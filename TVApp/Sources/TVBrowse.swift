@@ -60,7 +60,7 @@ final class BrowseStore: ObservableObject {
     // A different list to ask for than the app's own, like films or shows to pick from, and a genre to narrow it.
     let base: String?
     @Published var genre = ""
-    @Published var rows: [MediaRow] = []
+    @Published var rows: [MediaRow] = [] { didSet { if source == .stremio, base == nil { WatchedMarks.shared.listed(rows) } } }
     @Published var query = ""
     @Published var loading = false
     @Published var failed = false

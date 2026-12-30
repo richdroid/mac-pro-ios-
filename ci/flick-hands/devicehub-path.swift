@@ -10,7 +10,11 @@ if args[1] == "path" {
   touches(device.udid, display: digitizerTarget(d)) { send in
     var at = touchPoint((n[0], n[1]), device.udid, on: d)
     send(.start, at)
-    usleep(useconds_t(n[2] * 1_000_000))
+    // A hold under nothing (-1): moving from the first event on, a quarter of the first segment along. The next one takes the
+    // build's machine 0.08 s and more, so a first move to where the finger already is left it standing 0.26 s, and it picked up
+    // the row it was meant to scroll.
+    let atOnce = n[2] < 0
+    if !atOnce { usleep(useconds_t(n[2] * 1_000_000)) }
     var i = 3
     while i + 3 < n.count {
       let to = touchPoint((n[i], n[i + 1]), device.udid, on: d), seconds = n[i + 2], ease = n[i + 3] > 0
@@ -18,7 +22,7 @@ if args[1] == "path" {
       // sent, about every 10 ms (or as fast as Device Hub takes them, 25–40 ms each), and the last one exactly at the
       // segment's end. A count of coarse steps made a 0.09 s flick three moves, which read as no speed at all folded.
       let from = at
-      let began = Date()
+      let began = Date() - (atOnce && i == 3 ? seconds / 4 : 0)
       while true {
         let e = Date().timeIntervalSince(began)
         var t = seconds > 0 ? min(1, e / seconds) : 1

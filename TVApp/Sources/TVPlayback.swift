@@ -343,6 +343,42 @@ final class RecentFlicks: ObservableObject {
 }
 
 
+// What he has watched of each show (WatchedRecord), kept on the phone: the one tick, for the show's page and the Remote's list.
+@MainActor @Observable
+final class WatchedMarks {
+    static let shared = WatchedMarks()
+    private var shows: [String: WatchedRecord]
+    // The episode of the last reading, to tell a change seen as it was made, and an end from a reading half changed.
+    @ObservationIgnored private var last: (imdb: String, key: Int, at: Date)?
+    init() { shows = (UserDefaults.standard.data(forKey: "watchedMarks")).flatMap { try? JSONDecoder().decode([String: WatchedRecord].self, from: $0) } ?? [:] }
+    func seen(_ e: StremioEpisode) -> Bool { shows[String(e.id.prefix { $0 != ":" })]?.seen(e.season, e.episode) ?? false }
+    private func change(_ imdb: String, _ f: (inout WatchedRecord) -> Void) {
+        var r = shows[imdb] ?? WatchedRecord()
+        f(&r)
+        guard r != shows[imdb] else { return }
+        shows[imdb] = r
+        if let d = try? JSONEncoder().encode(shows) { UserDefaults.standard.set(d, forKey: "watchedMarks") }
+    }
+    private func key(_ video: String?, of imdb: String) -> Int? { video.flatMap { NextUp.number($0, of: imdb) }.map { WatchedRecord.key($0.season, $0.episode) } }
+    func listed(_ rows: [MediaRow]) {
+        for i in rows.first(where: { $0.title == "Continue watching" })?.items ?? [] {
+            if let r = i.stremioRef, r.type == "series", let k = key(r.video, of: r.imdb) { change(r.imdb) { $0.list(k, progress: i.progress ?? 0) } }
+        }
+    }
+    // Thrown from here, and the TV plays it.
+    func sent(_ imdb: String, video: String?) { if let k = key(video, of: imdb) { change(imdb) { $0.go(to: k, jumped: true) } } }
+    // Each fresh reading. `starting`: this very show is being started from here.
+    func read(_ s: TVStatus, starting: Bool) {
+        guard let p = s.session, p.pkg == "com.stremio.one", let show = NextUp.shared.series, p.isShow(show.title),
+              let k = p.seasonEpisode.map({ WatchedRecord.key($0.season, $0.episode) }) ?? key(show.current, of: show.imdb) else { return }
+        let lately = last.map { $0.imdb == show.imdb && Date().timeIntervalSince($0.at) < 90 } ?? false
+        // Where it is now: a reading stands as it was taken for as long as the film simply runs on.
+        let run = p.playing ? p.sampledAt.map { max(0, Date().timeIntervalSince1970 * 1000 - $0) } ?? 0 : 0
+        let ended = lately && last?.key == k && (p.duration ?? 0) > 0 && ((p.position ?? 0) + run) / (p.duration ?? 1) >= WatchedRecord.end
+        last = (show.imdb, k, Date())
+        change(show.imdb) { $0.go(to: k, jumped: lately || starting); if ended { $0.finish(k) } }
+    }
+}
 
 // A cover that crossfades to the next once that has loaded, rather than swapping in a frame or flashing its placeholder.
 struct Cover<Placeholder: View>: View {
@@ -949,13 +985,7 @@ struct EpisodePicker: View {
     enum Part { case all, header, rows }
     var part = Part.all
     var seasons: [Int] { Array(Set(episodes.map(\.season))).sorted() }
-    var currentEpisode: StremioEpisode? { current.flatMap { id in episodes.first { $0.id == id } } }
-    // Before the one he's on, in order, he's seen; the one he's on once it's all but done.
-    func watched(_ e: StremioEpisode) -> Bool {
-        guard let c = currentEpisode, e.season > 0 else { return false }
-        if e == c { return currentLabel != "Playing" && (progress ?? 0) > 0.9 }
-        return (e.season, e.episode) < (c.season, c.episode)
-    }
+    func watched(_ e: StremioEpisode) -> Bool { !(e.id == current && currentLabel == "Playing") && WatchedMarks.shared.seen(e) }
     var header: some View {
         // One season has nothing to swipe to: its name stands alone, still large.
         SeasonPivot(seasons: seasons, selected: $season, size: part == .header ? 20 : 30)
