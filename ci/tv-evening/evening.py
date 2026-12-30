@@ -13,9 +13,12 @@ def get(p):
 class Film:
     def __init__(s, name):
         s.name = f'{name}-{POSE}'; s.log = open(f'{OUT}/{s.name}.txt', 'w'); s.n = 0
-        s.p = subprocess.Popen(['xcrun', 'simctl', 'io', U, 'recordVideo', '--codec=h264', f'--display={DISP}', '--force', f'{OUT}/{s.name}.mp4'], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        os.set_blocking(s.p.stderr.fileno(), False); end = time.time() + 15; got = ''
-        while time.time() < end and 'started' not in got.lower(): time.sleep(.02); got += s.p.stderr.read() or ''
+        s.p = subprocess.Popen(['xcrun', 'simctl', 'io', U, 'recordVideo', '--codec=h264', f'--display={DISP}', '--force', f'{OUT}/{s.name}.mp4'], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        os.set_blocking(s.p.stderr.fileno(), False); end = time.time() + 15; got = b''
+        while time.time() < end and b'started' not in got.lower():
+            time.sleep(.02)
+            try: got += os.read(s.p.stderr.fileno(), 4096)
+            except BlockingIOError: pass
         s.t0 = time.time(); s.say(f'film from {s.t0:.2f}')
     def say(s, *a): line = f'{time.time() - s.t0:7.2f} ' + ' '.join(map(str, a)); print(s.name, line, flush=True); s.log.write(line + '\n'); s.log.flush()
     def launch(s, tab, *more, fresh=True):
@@ -120,6 +123,6 @@ def lock():  # locked mid-film and back; the TV put to sleep and woken; the netw
 ALL = dict(away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock)
 for p in PARTS or ALL:
     try: ALL[p]()
-    except Exception as e: print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', 'simctl io .* recordVideo']); time.sleep(3)
+    except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)
     try: open(f'{OUT}/{p}-{POSE}-tv.log', 'w').write(open('/tmp/tv-evening.log').read())
     except OSError: pass
