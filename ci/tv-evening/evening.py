@@ -9,7 +9,9 @@ APP, BASE = 'local.macpro.TV', 'http://127.0.0.1:9002/evening'
 sh = lambda *a, t=60: subprocess.run(a, capture_output=True, text=True, timeout=t)
 # The finger is told which display is live and how it stands: working both out took it 10 s of screenshots a touch.
 os.environ['DH_TURNS'] = dict(openup='2', closed='0', open='1')[POSE]
-hub = lambda *a: sh(HUB, '--display', 'outer' if POSE == 'closed' else 'inner', U, *map(str, a))
+def hub(*a):
+    try: return sh(HUB, '--display', 'outer' if POSE == 'closed' else 'inner', U, *map(str, a))
+    except subprocess.TimeoutExpired: print('the finger was stuck for 60 s:', *a, flush=True)
 def get(p):
     try: return urllib.request.urlopen(BASE + p, timeout=5).read()
     except Exception as e: return repr(e).encode()
@@ -70,7 +72,8 @@ class Film:
     # first fifth of a second, which picks a row up, so it goes down beside the rows (their margin, 5 pt from the edge).
     def scroll(s, up=True):
         x = dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; s.say('scrolls', 'up' if up else 'down')
-        a, b = (.7, .96) if POSE != 'open' else (.3, .85); s.drag(x, a if up else b, x, b if up else a, .12, 0); time.sleep(2)
+        if POSE == 'closed': os.environ['DH_FIRST'] = '0.25 0.155'  # the title, where a touch does nothing
+        a, b = (.7, .96) if POSE != 'open' else (.3, .85); s.drag(x, a if up else b, x, b if up else a, .12, 0); os.environ.pop('DH_FIRST', None); time.sleep(2)
     def end(s):
         for f in ('hand-log.txt', 'pic-log.txt', 'hitch-log.txt'):
             if os.path.exists(s.box + f): s.log.write(f'--- {f}\n' + open(s.box + f).read())

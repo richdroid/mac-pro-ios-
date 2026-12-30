@@ -189,7 +189,7 @@ struct TitleRoute: Hashable { let id: UUID }
         move(to: e)
     }
     func choose(_ e: StremioEpisode) {
-        picked = true; acts += 1
+        picked = true; acts += 1; thrownRow = nil
         move(to: e)
     }
     // An episode thrown from its own row, until the TV has it; and what he has chosen or thrown on the page itself, counted, so
@@ -422,8 +422,7 @@ struct TitlePage: View {
     // card would send the one before it. All in one step and in place, the list left open where it stands, and only once nothing
     // is in his hand or in the air. A throw that fails changes nothing here.
     func goOver(_ now: TVModel.Starting?) {
-        guard let e = st.thrownRow, let n = now, n.played || model.starting == nil, !n.failed, n.title == st.item.title, n.line.map({ EpisodeRule.line($0, is: (e.season, e.episode)) }) == true else { return }
-        st.thrownRow = nil
+        guard let e = st.thrownRow, let n = now, isOf(e, n), n.played || model.starting == nil else { return }
         let acts = st.acts
         Task { @MainActor in
             while true {
@@ -431,12 +430,19 @@ struct TitlePage: View {
                 if carry.phase == .rest { break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
+            if st.thrownRow == e { st.thrownRow = nil }
             guard acts == st.acts, e.id != st.episode?.id else { return }
             HandLog.note(String(format: "the page goes over to S%d E%d, thrown from its row, at %.3f", e.season, e.episode, Date().timeIntervalSince1970))
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) { st.wentOver(to: e, token: n.token ?? "", since: n.since, listOpen: choosingEpisode) }
         }
     }
+    func isOf(_ e: StremioEpisode, _ n: TVModel.Starting) -> Bool {
+        !n.failed && n.title == st.item.title && n.line.map { EpisodeRule.line($0, is: (e.season, e.episode)) } == true
+    }
+    // The moment between the TV taking it and the page going over: the card keeps what it says, or with the episode before it on
+    // the TV, "Playing on the TV" dipped toward "Flick up to play" and came back.
+    var goingOver: Bool { st.thrownRow.map { e in model.starting.map { $0.played && isOf(e, $0) } ?? false } ?? false }
     // The page's words, under the card or beside it.
     func words<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         let page = content()
@@ -622,8 +628,9 @@ struct TitlePage: View {
     // `away`: the card is out of its place, thrown or lent to a row that is. What it wears stays as it was until it is back, already
     // changed as it fades in: its words, a clock and the light's lap were made in the flight's first turns, behind the thrown
     // card, where nobody sees them (r37's stall stacks: 30 to 187 ms at the take-off in every posture, worst sideways).
-    @ViewBuilder func chip(_ away: Bool) -> some View {
+    @ViewBuilder func chip(_ gone: Bool) -> some View {
         let _ = st.letGo
+        let away = gone || goingOver
         let onTV = away ? wore.onTV : playsHere
         // Held from the throw until the TV shows it or it fails: not dropped back to the stream's chip in the moment between
         // the player answering and the TV's own word (gate on b97a5e7).

@@ -8,6 +8,12 @@ if args[1] == "path" {
   guard n.count >= 3, (n.count - 3) % 4 == 0 else { fail("path x y hold [x y seconds ease]...") }
   let d = liveDisplay(device.udid, override: displayOverride)
   touches(device.udid, display: digitizerTarget(d)) { send in
+    // DH_FIRST "x y": a touch there first, where it does nothing, so the way to the screen is awake: a first touch's moves often
+    // came 0.2 s and more after it, and the finger meant to scroll picked up what it stood on.
+    if let f = ProcessInfo.processInfo.environment["DH_FIRST"]?.split(separator: " ").compactMap({ Double($0) }), f.count == 2 {
+      let p = touchPoint((f[0], f[1]), device.udid, on: d)
+      send(.start, p); send(.move, p); usleep(60_000); send(.end, p); usleep(150_000)
+    }
     var at = touchPoint((n[0], n[1]), device.udid, on: d)
     send(.start, at)
     usleep(useconds_t(n[2] * 1_000_000))
