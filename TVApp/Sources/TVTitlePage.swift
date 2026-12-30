@@ -405,10 +405,11 @@ struct TitlePage: View {
     func words<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         let page = content()
         return ScrollViewReader { sp in
-            ScrollView { page.id(Self.pageTop) }
+            ScrollView { page }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
                 .modifier(SoftTop())
+                .modifier(ToTop(ask: topAsked))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { listRoom.rect = $0 }
                 // Where the page's words stop being seen: the tab bar's top, open upright.
                 .onGeometryChange(for: CGRect.self) { g in var r = g.frame(in: .global); r.size.height -= g.safeAreaInsets.bottom; return r } action: { seen.rect = $0 }
@@ -433,10 +434,8 @@ struct TitlePage: View {
                     }
                 }
                 // The list opens on the episode he's on: a long season opened on its first, and he scrolled to where he is.
-                // Closed, by a pick or by its own row, the page goes back to its top in the same move: left where the list
-                // had been, it rested part-way down, the show's name cut in half through the whole start.
                 .onChange(of: choosingEpisode) { _, open in
-                    guard open else { sp.scrollTo(Self.pageTop, anchor: .top); return }
+                    guard open else { return }
                     let rows = st.seasonEpisodes
                     guard let i = rows.firstIndex(where: { $0.id == st.episode?.id }) else { return }
                     Task { @MainActor in
@@ -482,7 +481,6 @@ struct TitlePage: View {
     // The row that opens and closes the episodes, and the sizes of what comes under it.
     @State private var chooserRow = FrameBox()
     static let seasonsHeight: CGFloat = 48, episodeHeight: CGFloat = 96
-    private static var pageTop: String { "page top" }
     // What the card's pill says for a start that failed, read off the start itself: kept by the page a step later, the pill
     // showed the last failure's word first ("Didn’t start" for 0.15 s before "Can’t reach the TV": gate A on r33).
     static func failWord(_ s: TVModel.Starting?) -> String {
@@ -570,13 +568,17 @@ struct TitlePage: View {
     // The closed list, unseen, for the two frames in which the page goes to its top: taken away from under a page scrolled down
     // through it, the page was past its own end, came up empty and settled back with a bounce (folded, 0.25 s).
     @State private var listLeaving = false
-    // The list closes at once, the page at its top, and what it had pushed down fades in where it stands: slid back up
-    // through a season's rows, the row's words left their row and "Streams" crossed its own list for a quarter of a second.
+    // Counted up to send the page to its top (ToTop).
+    @State private var topAsked = 0
+    // The list closes, by a pick or by its own row, and the page goes back to its top in the same move: left where the list had
+    // been, it rested part-way down, the show's name cut in half through the whole start. All at once, and what it had pushed
+    // down fades in where it stands: slid back up through a season's rows, the row's words left their row and "Streams"
+    // crossed its own list for a quarter of a second.
     // `with`: what is chosen, in the same change, so nothing of it animates the move either. "Resumes at" goes in it too, for an
     // episode without one: closed on its own a moment later, it drew the row and the streams up once more.
     private func closeEpisodes(with choice: () -> Void = {}) {
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { choosingEpisode = false; listLeaving = true; underShows = false; choice(); if !resumeWanted { resumeHeld = false } }
+        withTransaction(t) { choosingEpisode = false; listLeaving = true; underShows = false; topAsked += 1; choice(); if !resumeWanted { resumeHeld = false } }
         Task { @MainActor in try? await Task.sleep(nanoseconds: 35_000_000); listLeaving = false; underShows = true }
     }
     @State private var wore = CardFace()
@@ -1411,6 +1413,18 @@ struct StreamRow: View {
 enum Arrives {
     static let fade = Animation.linear(duration: 0.25)
     static let transition = AnyTransition.asymmetric(insertion: .opacity.animation(fade), removal: .identity)
+}
+
+// The page put at its top, at once, each time `ask` changes. Its place is kept here, so a scroll never redraws the page.
+struct ToTop: ViewModifier {
+    let ask: Int
+    @State private var place = ScrollPosition()
+    func body(content: Content) -> some View {
+        content.scrollPosition($place).onChange(of: ask) { _, _ in
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { place.scrollTo(edge: .top) }
+        }
+    }
 }
 
 // Two full lines, and "More" to read the rest in place.
