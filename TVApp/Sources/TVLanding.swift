@@ -223,3 +223,44 @@ enum ReachRule {
     static let keptAfter: TimeInterval = 600
     static func readsAsKept(sinceHeard: TimeInterval) -> Bool { sinceHeard >= keptAfter }
 }
+
+// Which of a show's episodes he has watched, from what is known on this phone: where Stremio's Continue watching says he is
+// (everything before it), and what the TV was seen to play. An episode passed over by a throw, or by a change seen on the TV
+// as it was made, was not watched, and nor was the one left part-way for it: a throw of E11 ticked E10, which he had never
+// opened, and E9 a third in.
+struct WatchedRecord: Codable, Equatable {
+    // Where he is, and the furthest place he has been. Season and episode as one number, in order.
+    private(set) var at: Int?, top = 0
+    // Passed over or left part-way: from each first one up to, and without, its last.
+    private(set) var gaps: [[Int]] = []
+    // Seen to run to their end.
+    private(set) var done: Set<Int> = []
+    // What Continue watching last said, and the places this phone knows of by itself: its word for one of those is no news.
+    private var listed: Int?, known: [Int] = []
+    static let end = 0.9
+    static func key(_ season: Int, _ episode: Int) -> Int { season * 10_000 + episode }
+
+    func seen(_ season: Int, _ episode: Int) -> Bool {
+        let k = Self.key(season, episode)
+        return season > 0 && (done.contains(k) || (k < top && !gaps.contains { $0[0] <= k && k < $0[1] }))
+    }
+    // Continue watching's word. He goes on at the TV with the phone away, and it says so later: all up to there was watched.
+    mutating func list(_ k: Int, progress: Double) {
+        if progress >= Self.end { done.insert(k) }
+        guard k != listed else { return }
+        listed = k
+        if !known.contains(k) { go(to: k, jumped: false) }
+    }
+    // `jumped`: thrown from here, or seen to change on the TV from one reading to the next.
+    mutating func go(to k: Int, jumped: Bool) {
+        if jumped { known = [k] + known.filter { $0 != k }.prefix(11) }
+        guard k != at else { return }
+        defer { at = k; top = max(top, k) }
+        if jumped {
+            if k > top { gaps.append([top, k]) }
+        } else if let from = at, k > from {
+            gaps = gaps.flatMap { g in [[g[0], min(g[1], from)], [max(g[0], k), g[1]]].filter { $0[0] < $0[1] } }
+        }
+    }
+    mutating func finish(_ k: Int) { done.insert(k) }
+}

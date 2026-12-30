@@ -189,8 +189,24 @@ struct TitleRoute: Hashable { let id: UUID }
         move(to: e)
     }
     func choose(_ e: StremioEpisode) {
-        picked = true
+        picked = true; acts += 1
         move(to: e)
+    }
+    // An episode thrown from its own row, until the TV has it; and what he has chosen or thrown on the page itself, counted, so
+    // a choice made since is never undone.
+    @ObservationIgnored var thrownRow: StremioEpisode?
+    @ObservationIgnored private(set) var acts = 0
+    func threwCard() { acts += 1; thrownRow = nil }
+    // The card's own last start is not this one: tokens are places in a list (s0, s1), and the card said this throw's steps, or
+    // took its failure for its own.
+    func threwRow(_ e: StremioEpisode) { thrownRow = e; sentToken = nil }
+    // The TV has taken it: the page is this episode's now, its card the one that plays. The season on show in an open list stays.
+    func wentOver(to e: StremioEpisode, token: String, since: Date, listOpen: Bool) {
+        let shown = season
+        move(to: e)
+        if listOpen { season = shown }
+        sentToken = token; sentAt = since; playedAt = Date()
+        note = nil; failedAt = .distantPast
     }
     private func move(to e: StremioEpisode) {
         guard e.id != episode?.id else { return }
@@ -369,6 +385,7 @@ struct TitlePage: View {
             else { st.failedAt = .distantPast }
             st.letGo += 1
         }
+        .onChange(of: model.starting) { was, now in goOver(now ?? was.flatMap { $0.token == model.landedToken ? $0 : nil }) }
         .onChange(of: st.chosen) { _, _ in readyTick() }
         .onChange(of: model.starting?.failed) { _, f in
             // Tokens are positional (s0, s1): only this title's start (12-15, gate B).
@@ -399,6 +416,25 @@ struct TitlePage: View {
             st.say(st.stream.map { "Didn’t start. Flick again for \(StreamWords.chip($0))." } ?? "Didn’t start. Choose another stream.")
             st.failedAt = Date()
             model.clearStart()
+        }
+    }
+    // An episode thrown from its row is on: the page, its card and the row marked are that episode's, or the next flick of the
+    // card would send the one before it. All in one step and in place, the list left open where it stands, and only once nothing
+    // is in his hand or in the air. A throw that fails changes nothing here.
+    func goOver(_ now: TVModel.Starting?) {
+        guard let e = st.thrownRow, let n = now, n.played || model.starting == nil, !n.failed, n.title == st.item.title, n.line.map({ EpisodeRule.line($0, is: (e.season, e.episode)) }) == true else { return }
+        st.thrownRow = nil
+        let acts = st.acts
+        Task { @MainActor in
+            while true {
+                await Hand.shared.free()
+                if carry.phase == .rest { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard acts == st.acts, e.id != st.episode?.id else { return }
+            HandLog.note(String(format: "the page goes over to S%d E%d, thrown from its row, at %.3f", e.season, e.episode, Date().timeIntervalSince1970))
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { st.wentOver(to: e, token: n.token ?? "", since: n.since, listOpen: choosingEpisode) }
         }
     }
     // The page's words, under the card or beside it.
@@ -697,7 +733,8 @@ struct TitlePage: View {
     // pill on the card looked like Play and, tapped on the card's foot, silently switched to Start over).
     var resumeWanted: Bool {
         guard let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil) else { return false }
-        return !playsHere
+        // Never come or gone over an open list of episodes: it would move the rows under his finger.
+        return !playsHere && (resumeHeld || !choosingEpisode)
     }
     // The line going: faded where it is, its room kept until the chip has said "Playing on the TV", then closed on a
     // spring (gate A on r7, blocker D: the line vanished, the streams jumped up 20 pt, the light stopped and the chip
@@ -745,7 +782,8 @@ struct TitlePage: View {
             // as before r7 (blocker D).
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 250_000_000)
-                guard !resumeWanted else { return }
+                // (An open list of episodes closes it with itself.)
+                guard !resumeWanted, !choosingEpisode else { return }
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.92)) { resumeHeld = false }
             }
         }
@@ -820,12 +858,13 @@ struct TitlePage: View {
         // Swiped sideways below the line: the next or previous episode becomes the card.
         if st.isSeries, abs(d.width) > 90, abs(d.width) > abs(d.height) * 1.3, let e = st.episode, let all = st.meta?.episodes {
             let to = d.width < 0 ? NextUp.after(e, in: all) : NextUp.before(e, in: all)
-            if let to { Haptic.fire(.tick); st.choose(to) }
+            if let to { Haptic.fire(.tick); if choosingEpisode { closeEpisodes { st.choose(to) } } else { st.choose(to) } }
         }
         carry.springHome(vel)
     }
     func throwIt(_ v: CGSize) {
         let m = model
+        st.threwCard()
         var send: (@MainActor () -> Void)?
         if st.ref != nil {
             // On the TV already, and no other stream chosen: put back with a tick and the lip's word for it, as a shelf's card
@@ -1102,6 +1141,7 @@ struct TitlePage: View {
                             var t = Transaction(); t.disablesAnimations = true
                             withTransaction(t) { st.chosen = s.token }
                         }
+                        st.threwCard()
                         st.sentToken = s.token; st.sentAt = Date(); st.playedAt = nil
                         Thrower.sendStream(model, item: st.cardItem, stream: s, list: st.streams, velocity: v, avoid: st.failed.subtracting([s.token]), startOver: st.startOver, picked: true)
                     }
@@ -1160,8 +1200,6 @@ struct TitlePage: View {
                 .transition(.opacity)
             }
         }
-        // A pick closes the list: the card has it, and the streams for it come under.
-        .onChange(of: st.episode?.id) { _, _ in if choosingEpisode { closeEpisodes() } }
     }
     var seasonStrip: some View {
         ScrollViewReader { sp in
@@ -1204,7 +1242,7 @@ struct TitlePage: View {
         // The one the card already has, tapped: the list closes on it too.
         let pick = { Haptic.fire(.tick); closeEpisodes { if !on { st.choose(e) } } }
         let at = whereHeIs
-        let seen = at.map { e.season > 0 && ((e.season, e.episode) < ($0.episode.season, $0.episode.episode) || (e == $0.episode && !playing && $0.progress > 0.9)) } ?? false
+        let seen = WatchedMarks.shared.seen(e)
         return Button { guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; pick() } label: {
             HStack(alignment: .top, spacing: 14) {
                 // In the hand or in the air the still is gone from its row: the one picture, not a copy of it.
@@ -1238,7 +1276,7 @@ struct TitlePage: View {
             // 128 x 72 still; "its not useful when so small and FLICKING OMG", 11-14). Its still is what lifts. Held and
             // let go where it was is a tap on this row: the card becomes this episode, on this page.
             .modifier(EpisodeFlick(item: item, still: item.art, width: 128, lead: 10, top: 10,
-                                   onThrow: { Thrower.sendBest(model, item: item, velocity: FlickAttempt.lastV) }, onTap: pick))
+                                   onThrow: { st.threwRow(e); Thrower.sendBest(model, item: item, velocity: FlickAttempt.lastV) }, onTap: pick))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, -10)

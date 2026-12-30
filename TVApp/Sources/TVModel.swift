@@ -1843,6 +1843,7 @@ final class TVModel {
             #endif
         }
         NextUp.shared.follow(s)
+        WatchedMarks.shared.read(s, starting: starting.map { st in s.session?.isShow(st.title) == true } ?? false)
         rejoinIfStarting(s)
         settleFailure(s)
         landIfNamed()

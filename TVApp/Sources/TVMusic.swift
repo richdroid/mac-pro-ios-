@@ -137,6 +137,7 @@ struct MusicTab: View {
     @State private var clipLifted = false
     // The scroll view's foot on screen (under the tab bar) and how much of it the bars cover.
     @State private var pageFoot = MusicFoot.Value()
+    @State private var onTVKey = Shown()
     var music: TVStatus.Music? { model.nowMusic }
     // A film, show or video on the TV is the Remote's: Music doesn't show Mint's last song as a full player over it.
     var videoOn: Bool { model.videoIsCurrent }
@@ -151,13 +152,17 @@ struct MusicTab: View {
             if let m = music, !videoOn {
                 // Never "Last played" from the reading kept from last time: only a fresh one says a song has stopped (gate A on
                 // r7: open flat said "Last played" with ▶ over the song playing, for a second).
-                let ended = !stale && model.songEnded(m)
+                let ended = !stale && model.songEnded(m), out = TVModel.tvOut(model)
                 PlayerLayout(progress: q ? 1 : 0, sideways: sideways, avail: coverRoom, fill: queueFill) {
                     // The kept song at full strength from the first frame unless the kept reading is truly old, as the Remote's
                     // kept picture (437a495; gate A on r9, note: the cover brightened from dim over 10.65-10.96 s).
                     songCover(m, queue: q).opacity(ended ? 0.45 : stale && !model.keptFresh ? 0.6 : 1)
                     titles(m.title, [m.artist, m.album], caption: ended ? "Last played" : nil).skipDim()
+                    // Out of reach it dims with the keys under it and keeps its place, so the cover keeps its size. Open, it still
+                    // closes the list.
                     PlayModes(keys: [.upNext], size: MusicTransport.mode)
+                        .opacity(out && !q ? 0.35 : 1).allowsHitTesting(!out || q)
+                        .settledAnimation(.easeOut(duration: 0.35), value: out)
                     // One size of keys sideways in both places: smaller beside the cover and full size under the names, they
                     // were laid out afresh at the open and ⏯'s glyph was drawn twice, offset, as the two sizes crossfaded (gate
                     // A on r20, blocker 1: queue-sideways 14.537 and 14.628 s).
@@ -211,7 +216,12 @@ struct MusicTab: View {
     // Less the key under the player when it's there ("Show the song on the TV", with Mint behind another app), so the key
     // stays on the first screen with the player rather than under the tab bar.
     var coverRoom: CGFloat { visibleBottom > 0 && stackTop > 0 ? visibleBottom - stackTop - (showsOnTVKey ? 58 : 0) : seen }
-    var showsOnTVKey: Bool { !model.staleStatus && !TVModel.tvOut(model) && model.status?.app != MediaSource.mint.pkg && model.nowMusic != nil }
+    // Out of reach, as it was: come or gone then, it changed the cover's size.
+    var showsOnTVKey: Bool {
+        if !TVModel.tvOut(model) { onTVKey.shown = !model.staleStatus && model.status?.app != MediaSource.mint.pkg && model.nowMusic != nil }
+        return onTVKey.shown
+    }
+    final class Shown { var shown = false }
     // The song's cover, the one picture both as the player's and as Up next's thumbnail: its size, corner and shadow change
     // with the layout's move, never a second copy.
     func songCover(_ m: TVStatus.Music, queue q: Bool) -> some View {
@@ -257,6 +267,7 @@ struct MusicTab: View {
         if showsOnTVKey {
             Button { model.tick(); model.post("music-now") } label: { Label("Show the song on the TV", systemImage: "tv") }
                 .font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(minHeight: 44)
+                .opacity(TVModel.tvOut(model) ? 0.35 : 1).allowsHitTesting(!TVModel.tvOut(model))
         }
     }
     // Up next's one curve, opening and closing, from the key and from the list's own close alike.
