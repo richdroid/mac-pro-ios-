@@ -934,7 +934,7 @@ struct WeekPicker: View {
                         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
                             AppTitle(text: "charts", besideBack: true)
                             HubTitle(text: "any time", size: WP.pt(72)).padding(.bottom, S.head)
-                            AnyDays().padding(.horizontal, S.margin).padding(.bottom, S.section)
+                            WarmPart(0) { AnyDays().padding(.horizontal, S.margin).padding(.bottom, S.section) }
                             ForEach(years, id: \.self) { y in
                                 SectionHead(text: String(y)).padding(.horizontal, S.margin).padding(.top, y == years.first ? 0 : S.section).padding(.bottom, S.head)
                                 ForEach(byYear[y] ?? []) { w in WeekRow(w: w) { m.period = .week(w); dismiss() } .padding(.horizontal, S.margin) }

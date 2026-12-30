@@ -205,7 +205,11 @@ import ImageIO
         let t0 = CACurrentMediaTime()
         Task { @MainActor in
             var steady = 0, grew = false, found = false
-            while CACurrentMediaTime() - t0 < 1.5, steady < 3 {
+            // (And never given up while the main thread was held: on a slow machine the time ran out in one long turn of it, before
+            // the page had been made, and it was seen growing after all; run 263, pivot-now.)
+            var looks = 0
+            while CACurrentMediaTime() - t0 < 1.5 || looks < 30, steady < 3 {
+                looks += 1
                 try? await Task.sleep(nanoseconds: 16_000_000)
                 guard let nav = TopBar.navigation(), nav.viewControllers.count > 1, nav.transitionCoordinator == nil,
                       let v = nav.topViewController?.view, v.window != nil, v.bounds.width > 100 else { continue }
@@ -323,6 +327,64 @@ private struct LaunchCover: UIViewRepresentable {
 }
 #endif
 
+#if canImport(UIKit)
+// What the app first stands on has its size from its first frame. The system opens an app inside an animation of its own, and a view
+// that is given its first size meanwhile is animated to it from nothing: the whole of Start grew out of the top left corner for a
+// third of a second (run 263, launch-home-open 14.07 to 14.40). For the launch's first seconds every such growth is taken off
+// before it is drawn.
+@MainActor enum FirstSize {
+    private static var watch: CFRunLoopObserver?
+    private static var until: CFTimeInterval = 0
+    private static var took = 0
+    static func hold(for seconds: Double) {
+        until = CACurrentMediaTime() + seconds
+        lay()
+        guard watch == nil else { return }
+        // Just before what the turn has changed is sent to the screen.
+        let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.beforeWaiting, .exit]).rawValue, true, 1_999_000) { _, _ in
+            MainActor.assumeIsolated { turn() }
+        }
+        watch = o
+        CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
+    }
+    private static var window: UIWindow? { UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first { $0.isKeyWindow } ?? ($0 as? UIWindowScene)?.windows.first }.first }
+    private static func lay() { if let w = window { UIView.performWithoutAnimation { w.layoutIfNeeded() } } }
+    private static func turn() {
+        lay()
+        if let w = window { look(w, 0) }
+        if CACurrentMediaTime() > until, let o = watch {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), o, .commonModes)
+            watch = nil
+            LaunchLog.mark("first sizes: \(took) growths taken off")
+        }
+    }
+    // The window's own views down to a page's: no deeper than that.
+    private static func look(_ v: UIView, _ depth: Int) {
+        if grows(v.layer) { took += 1; still(v.layer, 0); return }
+        guard depth < 14 else { return }
+        for s in v.subviews where !s.isHidden { look(s, depth + 1) }
+    }
+    // On its way from next to nothing to a page's size.
+    private static func grows(_ l: CALayer) -> Bool {
+        guard l.bounds.width > 200, l.bounds.height > 200, let keys = l.animationKeys() else { return false }
+        for k in keys where k.hasPrefix("bounds") {
+            guard let a = l.animation(forKey: k) as? CABasicAnimation, let from = a.fromValue as? NSValue else { continue }
+            let s = a.keyPath == "bounds" ? from.cgRectValue.size : a.keyPath == "bounds.size" ? from.cgSizeValue : nil
+            guard let s else { continue }
+            let start = a.isAdditive ? CGSize(width: l.bounds.width + s.width, height: l.bounds.height + s.height) : s
+            if start.width < l.bounds.width * 0.1 || start.height < l.bounds.height * 0.1 { return true }
+        }
+        return false
+    }
+    // It and all that was laid out with it, where they are to be.
+    private static func still(_ l: CALayer, _ depth: Int) {
+        for k in l.animationKeys() ?? [] where k.hasPrefix("bounds") || k.hasPrefix("position") { l.removeAnimation(forKey: k) }
+        guard depth < 24 else { return }
+        for s in l.sublayers ?? [] { still(s, depth + 1) }
+    }
+}
+#endif
+
 // The app's content, made in the turn after the first frame has gone to the screen; the picture over it until it has drawn.
 struct LaunchGate<C: View>: View {
     let mounted: @MainActor () -> Void
@@ -382,6 +444,7 @@ struct LaunchGate<C: View>: View {
         #endif
         mounted()
         #if canImport(UIKit)
+        FirstSize.hold(for: 4)
         LaunchPicture.up = true
         if owed {
             DeepLaunch.whole { ms, grew, found in

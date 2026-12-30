@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 
 // Now playing, as its own hub (Richard, 2026-11-24: "I really want stats from, like, for example, how many listeners and
 // stuff … the song I'm listening to and everything"). Zune HD's Now Playing is the first page: the cover with
@@ -69,11 +70,13 @@ import SwiftUI
                 let t0 = await his.value
                 if let self, !same, !self.whose.isEmpty { try? await Task.sleep(nanoseconds: Arrival.named) }
                 guard let self, !Task.isCancelled, self.key == k, !self.answered else { return }
-                Self.put {
+                // On a page with nothing yet, set in one step: its parts fade in where they stand, and the places don't glide.
+                let fill = {
                     self.trackStory = t0
                     if !same { self.track = nil; self.artist = nil; self.album = nil; self.artistStory = nil; self.albumStory = nil; self.tagReach = nil }
                     self.whose = k; self.apart = true
                 }
+                if self.whose.isEmpty { fill() } else { Self.put(fill) }
             }
             let (a0, l0, t1, a1, l1) = await (ars, als, ti, ai, li)
             let t0 = await his.value
@@ -177,7 +180,14 @@ struct NowPlayingHub: View {
         }
         .environment(\.placesSaid, said)
         .task(id: store.shown?.id) { if let s = store.shown { stats.load(s) } }
-        .task { if await Arrival.stood(400_000_000), !stats.answered { Arrival.fade { said = true } } }
+        .task {
+            guard await Arrival.stood(400_000_000) else { return }
+            // Named once the phone's own story of the song is in, or the page has waited long enough: a song never played has three
+            // figures, and named before that was known the six moved into them.
+            let until = CACurrentMediaTime() + Double(Arrival.patience) / 1e9
+            while stats.trackStory == nil, CACurrentMediaTime() < until { try? await Task.sleep(nanoseconds: 30_000_000); if Task.isCancelled { return } }
+            if !stats.answered { Arrival.fade { said = true } }
+        }
     }
 
     // `whole` (the phone's pivot): the song's own figures, tags, words and the songs like it stand under it on the first page.
@@ -346,7 +356,7 @@ struct NowSong: View {
                 // Another song: its page arrives from the top as this one did.
                 .onChange(of: stats.whose) { was, _ in if !was.isEmpty { late = false; firm = false; order = PartOrder(); song += 1 } }
             // His tide with the song, as its own page draws it: on the first page, where that page's other parts now are.
-            TidePlace(story: stats.trackStory, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil, firm: firm)
+            TidePlace(story: stats.trackStory, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil, entrance: 8, firm: firm)
             ForEach(order.order(there), id: \.self) { part in
                 switch part {
                 case .average: if let average { average.waits(for: stats.trackStory != nil || said || late) }

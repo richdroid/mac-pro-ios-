@@ -614,6 +614,9 @@ private struct PanIndicator: View {
         }
         #if canImport(UIKit)
         if size == nil, !pane { await TurnWarm.run(ground: Route.artist(s.artist).ground) }
+        // "any time", the page the charts open: made for the first time at its tap it took 0.9 s to move, 0.37 after (run 260).
+        if size == nil, !done.contains("weeks|\(pane)"), await HubWarm.rest(pushed: true),
+           await OffscreenWarm.host("page weeks\(pane ? " w8" : "")", WeekPicker().environment(\.paneLayout, pane), parts: 1, pushed: true) { done.insert("weeks|\(pane)") }
         #endif
     }
 }

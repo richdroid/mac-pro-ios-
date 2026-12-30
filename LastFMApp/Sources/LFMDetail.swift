@@ -950,7 +950,9 @@ struct AlbumPage: View {
         guard !Task.isCancelled else { return }
         // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
         // set at once so the turn-in's picture already has them (run 110).
-        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { story = story0 } } else { story = story0 }
+        // Set in one step: each part of it fades in by itself (Enters, WaitsFor), and what decides where things stand never glides.
+        // In an animation the whole page slid to its new places under parts already fading in (run 263, a song never played, folded).
+        story = story0
         Self.kept[artist.lowercased() + "|" + album.lowercased()] = story0
         PushTurn.shared.pageReady()
         let i = await inf
@@ -1055,7 +1057,13 @@ struct TrackPage: View {
         }
         .environment(\.placesSaid, said)
         .task(id: s.id) { await load() }
-        .task(id: s.id) { if await Arrival.stood(), story == nil || !infoIn { Arrival.fade { said = true } } }
+        .task(id: s.id) {
+            guard await Arrival.stood() else { return }
+            // Named only once the phone's own answer is in: a song never played has three figures, not six, and no tide, and the
+            // six it had named moved into three (run 263). Never waited for longer than the page's patience.
+            while story == nil, !late { try? await Task.sleep(nanoseconds: 30_000_000); if Task.isCancelled { return } }
+            if story == nil || !infoIn { Arrival.fade { said = true } }
+        }
         .task(id: s.id) { try? await Task.sleep(nanoseconds: Arrival.patience); if !late { Arrival.fade { order.close(there); late = true } } }
         .onReceive(NotificationCenter.default.publisher(for: PullRefresh.name)) { _ in Task { await load() } }
     }
@@ -1125,7 +1133,9 @@ struct TrackPage: View {
         guard !Task.isCancelled else { return }
         // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
         // set at once so the turn-in's picture already has them (run 110).
-        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { story = story0 } } else { story = story0 }
+        // Set in one step: each part of it fades in by itself (Enters, WaitsFor), and what decides where things stand never glides.
+        // In an animation the whole page slid to its new places under parts already fading in (run 263, a song never played, folded).
+        story = story0
         if !infoIn { apart = true }
         PushTurn.shared.pageReady()
         let info0 = await inf
