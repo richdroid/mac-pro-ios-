@@ -2183,7 +2183,7 @@ struct RemoteTab: View {
                                 }
                                 .animation(.easeOut(duration: 0.15), value: reaching)
                                 // A key pressed all the same (OutPresses).
-                                .symbolEffect(.bounce, value: model.outPresses)
+                                .modifier(Nod(on: model.outPresses))
                                 // Seen once the picture under it has gone, not through it.
                                 .modifier(AfterBlack())
                             // The television on something else: which, in the words Status and the lip use ("On PlayStation 5",
@@ -3897,6 +3897,19 @@ struct MintBanner: View {
         }
         .background(Color(hex: 0x263238))
         .accessibilityHidden(true)
+    }
+}
+// The glyph's answer to a press with the TV out: a small nod, by its size alone. The system's own symbol bounce held the whole app
+// the first time it was drawn, with the key under the finger lit and stuck: over a second in two films, 52 s in one.
+struct Nod: ViewModifier {
+    let on: Int
+    @Environment(\.accessibilityReduceMotion) private var still
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: 1.0, trigger: on) { c, size in c.scaleEffect(size) } keyframes: { _ in
+            CubicKeyframe(still ? 1 : 1.18, duration: 0.14)
+            CubicKeyframe(still ? 1 : 0.95, duration: 0.13)
+            CubicKeyframe(1, duration: 0.15)
+        }
     }
 }
 private struct RingWaits: ViewModifier {
