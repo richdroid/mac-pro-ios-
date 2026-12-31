@@ -139,6 +139,8 @@ n) if [ "$PART" = gone ]; then
     ring his; film $N; until_s 75; ctl down > /dev/null; say "out of reach"; until_s 170; finger 'Button "Stop"'; say "Stop on the card, nothing answering"
     until_s 345; alarm_stop; say "Stop on the next alarm"; until_s 525; ctl up > /dev/null; cut_; return; fi
   ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop; few stopping; shots 180 230 290 304; until_s $((308+M)); alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
+# u. The page in front and nobody there, NOT filmed: whether filming it is what makes the iPhone's alarm late to be drawn.
+u) ring his; say "scene $N, no film"; until_s 180; trace; front $APP; ctl stop > /dev/null; sleep 12; say "cleared";;
 # nt. The same with Alarms behind the page: how long no Stop is on the screen.
 nt) TAB=2; ring his; film $N; until_s 75; ctl down > /dev/null; say "out of reach"; until_s 150; ctl up > /dev/null; cut_;;
 o) ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
@@ -235,10 +237,11 @@ esac; }
 NEW=$PWD/build-sim/Build/Products/Release-iphonesimulator/Chumby.app; OLD=$PWD/../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app; HOOK=$PWD/../hook/build-sim/Build/Products/Release-iphonesimulator/Chumby.app
 # In these two runs the banner is left alone for a minute at least before a press, and iOS's own log is kept whole.
 FULL=0; case $PART in oslog|old364|page|gone) FULL=1;; esac; [ $FULL = 1 ] && M=60 || M=0
-# What iOS itself writes about alarms, all of it, set and cancel too, as it happens; and whether the app's process is there, every second.
+# What iOS itself writes about alarms, all of it, set and cancel too, as it happens; and every second whether the app's process is there, the
+# machine's load, whether it films, and how much log there is (12-31: what makes an alarm late to be drawn).
 if [ $FULL = 1 ]; then
   xcrun simctl spawn "$DEVICE" log stream --level debug --style compact --predicate 'process == "mobiletimerd" OR subsystem CONTAINS[c] "AlarmKit"' > dist/os-all.log 2>&1 & STREAM=$!
-  ( while sleep 1; do echo "$(date +%H:%M:%S) $(pgrep -f 'Chumby.app/Chumby' | tr '\n' ' ')| $(pgrep -lf 'ClockAngel|WidgetRenderer|chronod' | sed 's/ .*\// /' | tr '\n' ' ')"; done > dist/pids.txt ) & PIDS=$!
+  ( while sleep 1; do echo "$(date +%H:%M:%S) $(pgrep -f 'Chumby.app/Chumby' | tr '\n' ' ')| $(pgrep -lf 'ClockAngel|WidgetRenderer|chronod' | sed 's/ .*\// /' | tr '\n' ' ')| load $(sysctl -n vm.loadavg | tr -d '{}') | film $(pgrep -f 'simctl io.*recordVideo' > /dev/null && echo on || echo off) | log lines $(wc -l < dist/os-all.log)"; done > dist/pids.txt ) & PIDS=$!
 fi
 permit duo; on || { cp /tmp/ring-stand.log dist/; echo "NO PERMISSION: nothing filmed"; exit 1; }
 up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
