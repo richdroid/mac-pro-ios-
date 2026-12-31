@@ -1,23 +1,21 @@
-name: A ring, however the phone was left (alarm-1230b)
+name: A ring, however the phone was left (alarm-1230-*)
 # Branch-only. The Chumby app as it is delivered, against a stand-in Chumby that rings by the clock and really stops, with the
 # iPhone's own backup alarms set for real, filmed; the scenes are shared out over the machines (ci/alarm-films.sh).
 on:
   push:
-    branches: [alarm-1230b]
+    branches: ['alarm-1230-*']
 permissions:
   contents: write
 concurrency:
-  group: alarm-1230b
+  group: ${{ github.ref_name }}
   cancel-in-progress: true
 jobs:
   ring:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { part: switch, scenes: "s-folded s-up" }
+    env:
+      PART: ${{ fromJSON('{"alarm-1230-lost":"lost","alarm-1230-away":"away","alarm-1230-hands":"hands","alarm-1230-switch":"switch","alarm-1230-more":"more"}')[github.ref_name] }}
+      SCENES: ${{ fromJSON('{"alarm-1230-lost":"b-up r-up e-up g-up c-up d-up","alarm-1230-away":"n-folded n-up o-up","alarm-1230-hands":"z-folded y-folded z-up y-up z-flat y-flat a-flat k-flat p-flat","alarm-1230-switch":"s-folded s-up","alarm-1230-more":""}')[github.ref_name] }}
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,11 +36,13 @@ jobs:
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
       # Build 364 as it is on the phone, and this one, each with a hook that takes iOS's alarms away without the app's lists knowing.
       - name: The two builds that lose their alarms
-        if: matrix.part == 'switch'
+        if: env.PART == 'lost' || env.PART == 'switch'
         run: |
           set -o pipefail
           git worktree add -q ../hook HEAD
-          for w in hook; do
+          git fetch -q --depth 1 https://github.com/richdroid/mac-pro-ios-.git e78d162e811c0facd430acdb80a5e47d7dd0d811
+          [ $PART = lost ] && git worktree add -q ../old FETCH_HEAD
+          for w in hook $([ $PART = lost ] && echo old); do
             cd "$GITHUB_WORKSPACE/../$w"
             python3 "$GITHUB_WORKSPACE/ci/ring-lose.py"
             swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
@@ -56,20 +56,19 @@ jobs:
         run: grep -hE "error:" dist/build*.log | sort -u | head -40 | tee dist/build-notes.txt || true
       - name: Rings
         continue-on-error: true
-        timeout-minutes: 60
+        timeout-minutes: 140
         env:
           GH_TOKEN: ${{ github.token }}
-          PART: ${{ matrix.part }}
         run: |
-          gh release view alarm-1230 >/dev/null 2>&1 || gh release create alarm-1230 --target "$GITHUB_SHA" --prerelease --title "Alarms (alarm-1230b)" --notes "Branch-only logs and films. Not a build to install." || true
-          bash ci/alarm-films.sh ${{ matrix.scenes }}
+          gh release view alarm-1230 >/dev/null 2>&1 || gh release create alarm-1230 --target "$GITHUB_SHA" --prerelease --title "Alarms (alarm-1230-*)" --notes "Branch-only logs and films. Not a build to install." || true
+          bash ci/alarm-films.sh $SCENES
       - name: Publish
         if: always()
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p dist; P=${{ matrix.part }}
+          mkdir -p dist; P=$PART
           (cd dist && zip -qr ../logs-$P.zip . -i '*.log' '*.txt' '*.png'; true)
           echo "$GITHUB_SHA ${{ job.status }}" > status-$P.txt
           for f in logs-$P.zip dist/*.mp4 status-$P.txt; do

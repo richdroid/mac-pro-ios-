@@ -43,13 +43,15 @@ permit() {
   say "permissions"; sed -i '' 's/backup armed/backup set/' /tmp/ring-stand.log
   scene aringrun; ctl new_quiet > /dev/null
   T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 2; sleep 14
-  tap "Allow"; sleep 4; tap "Allow"; sleep 4; shot $1-allowed
+  # iOS's own question ("Would Like to Send You Notifications") isn't in Device Hub's tree: left there, it lay over Settings too.
+  allow() { T 30 $D "$DEVICE" touch 0.567 0.574 0.08; sleep 3; }
+  tap "Allow" || allow; sleep 2; tap "Allow" || allow; shot $1-allowed
   local go
   for go in 1 2 3; do
     on && break
     xcrun simctl terminate "$DEVICE" com.apple.Preferences 2>/dev/null; front com.apple.Preferences; sleep 5
     hand alarms Chumby; shot $1-settings-$go
-    T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 2; sleep 15; shot $1-back-$go
+    T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 2; sleep 15; shot $1-back-$go; on || allow
   done
   xcrun simctl terminate "$DEVICE" com.apple.Preferences
   on && say "ALARMS ON" || say "ALARMS OFF"
