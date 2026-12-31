@@ -497,7 +497,13 @@ struct RingingCard: View {
                     Button { model.ringOff() } label: {
                         // (the title stays what it is, so the key says what the press is doing)
                         ZStack {
-                            if stopping { Text("Stopping…").foregroundStyle(ChumbyPalette.ink(scheme == .dark)).minimumScaleFactor(0.6).padding(.horizontal, 8).transition(.ringWord) } else { Label("Stop", systemImage: "stop.fill").transition(.ringWord) }
+                            if stopping { Text("Stopping…").foregroundStyle(ChumbyPalette.ink(scheme == .dark)).minimumScaleFactor(0.6).padding(.horizontal, 8).transition(.ringWord) } else {
+                                // (largest type, folded, on Alarms: the square and the word ran over the key's ends; there the word stands alone, 12-31)
+                                ViewThatFits(in: .horizontal) {
+                                    Label("Stop", systemImage: "stop.fill").fixedSize().padding(.horizontal, 8)
+                                    Text("Stop").minimumScaleFactor(0.7).padding(.horizontal, 8)
+                                }.transition(.ringWord)
+                            }
                         }
                             .lineLimit(1).foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: slab ? 50 : 56)

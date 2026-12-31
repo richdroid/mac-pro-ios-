@@ -17,8 +17,8 @@ def session(bundle=None):
     ask("POST", f"/session/{s}/appium/settings", {"settings": {"defaultActiveApplication": bundle or "auto", "snapshotMaxDepth": 60}})
     return f"/session/{s}"
 
-def find(s, predicate):
-    got = ask("POST", s + "/elements", {"using": "predicate string", "value": predicate}, 60)["value"]
+def find(s, predicate, wait=60):
+    got = ask("POST", s + "/elements", {"using": "predicate string", "value": predicate}, wait)["value"]
     return [next(iter(e.values())) for e in got] if isinstance(got, list) else []
 
 def press(s, label, kinds=""):
@@ -58,7 +58,9 @@ def notice(words, seconds):
     s = session(SPRINGBOARD); end = time.time() + float(seconds)
     ask("POST", s + "/appium/settings", {"settings": {"waitForIdleTimeout": 0, "animationCoolOffTimeout": 0}}); print("looking", time.strftime("%H:%M:%S"))
     while time.time() < end:
-        for e in find(s, f"label CONTAINS '{words}' AND visible == 1")[:1]:
+        try: got = find(s, f"label CONTAINS '{words}' AND visible == 1", 8)   # (12-31: one look hung for two minutes, the banner long gone)
+        except OSError: print("a look timed out", time.strftime("%H:%M:%S")); continue
+        for e in got[:1]:
             seen = time.strftime("%H:%M:%S"); r = ask("GET", f"{s}/element/{e}/rect")["value"]; time.sleep(1.5)
             got = ask("POST", s + "/wda/tap", {"x": r["x"] + r["width"] / 2, "y": r["y"] + r["height"] / 2})
             print("seen", seen, r, "touched", time.strftime("%H:%M:%S"), got.get("error", "")); return True
