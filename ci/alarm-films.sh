@@ -137,8 +137,11 @@ m) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"' 0.8; f
 k) ring his; film $N; shots 8; until_s 20; tap "Close"; sleep 4; shot $N-home; finger 'Button "Stop"'; few stopping; shots 50 100; cut_;;
 # b. Alarms lost under 364, this build put over it and opened: the alarm set again sounds; Stop, and quiet.
 b) ctl new_soon > /tmp/soon; AT=$(python3 -c 'import json;print(int(json.load(open("/tmp/soon"))["at"]))'); say "soon rings at $(date -r $AT +%H:%M:%S)"
-  T 400 xcrun simctl install "$DEVICE" "$OLD"; open_ -tab 0; open_ -tab 0 -cilose; say "lost behind its back"
-  T 400 xcrun simctl install "$DEVICE" "$NEW"; W=16 open_ -tab 0; say "the new build opened"
+  T 400 xcrun simctl install "$DEVICE" "$OLD"; W=16 open_ -tab 0
+  # (12-30: the launch that takes them away once ran into its limit, and nothing was gone: it is tried until the app itself has said so)
+  for k in 1 2 3; do : > "$(box)/Documents/ci-lose"; sleep 8; grep "MAC test alarms taken away" /tmp/ring-stand.log | awk -v t=$((AT-400)) '$1>t' | grep -q . && break; W=16 open_ -tab 0; done
+  W=16 open_ -tab 0; say "364 opened again over what iOS has left: $(grep "ALARMS iOS" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-10)"
+  T 400 xcrun simctl install "$DEVICE" "$NEW"; W=16 open_ -tab 0; say "the new build opened: $(grep "ALARMS iOS" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-10)"
   away; film $N; until_s 91; shots 95; until_s 104; alarm_stop; few stopping; shots 118 160 200; cut_;;
 # r. The Mac's quiet push with this build and its alarms lost, the app not opened: in the background, ended by the system, ended by him.
 # (the simulator refuses a push with nothing to show: here it has words, and the same rest)
