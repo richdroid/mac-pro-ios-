@@ -143,6 +143,9 @@ kr) ring his; until_s 20; tap Close; clip 74; until_s 78; card_stop; noclip 115;
 kx) ring his; until_s 20; tap Close; until_s 62; down_; clip 74; until_s 78; card_stop; until_s 170; its_stop "the last"; noclip 182; until_s 330;;
 # ks. The Chumby answers a Stop and rings on: one alarm, at the ring's own five minutes; stopped there, none is left.
 ks) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; noclip 150; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 400;;
+# sn. Out of reach, not yet known to Home (it says so after 25 s): Snooze on its card says it can't reach the Chumby, and the iPhone's alarms
+# keep their times.
+sn) ring his; until_s 20; tap Close; clip 40; until_s 42; down_; until_s 45; finger 'Button "Snooze"'; say "Snooze on the card"; noclip 72; clip 86; noclip 125;;
 # x. One touch, then out of reach. h. Stopped on the Chumby itself.
 x) ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; down_; clip 75; noclip 165;;
 h) ring his; until_s 60; touch_ 0.5 0.12 0.08; clip 96; until_s 100; ctl stop; noclip 125; clip 296; noclip 312;;
