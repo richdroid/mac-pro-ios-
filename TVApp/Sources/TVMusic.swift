@@ -186,9 +186,9 @@ struct MusicTab: View {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in if atTop, !q, abs(stackTop - y) > 1 { stackTop = y } }
                 if !q { showOnTV.opacity(wordsOut ? 0 : 1).transition(Self.underPlayer) }
-            } else if stale || model.status == nil {
+            } else if stale || model.status == nil, !TVModel.tvOut(model) {
                 // Not yet heard from the TV: nothing said rather than a guess (12-16 review: "A video is on the TV" showed
-                // for a second on opening, before the song).
+                // for a second on opening, before the song). Once it is known to be out of reach that is said: the page stood empty.
                 Color.clear.frame(height: 220)
             } else {
                 quiet
@@ -208,7 +208,7 @@ struct MusicTab: View {
             Text(away ? "What it’s playing shows here once it answers." : videoOn ? "Its controls are on the Remote." : showsRecent ? "Tap something you played lately, or find a song in Search." : "Find a song, album or artist in Search.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack(spacing: 10) {
-                if videoOn { Button { model.tick(); model.tab = 0 } label: { Label("Remote", systemImage: "av.remote") }.buttonStyle(.bordered) }
+                if videoOn, !away { Button { model.tick(); model.tab = 0 } label: { Label("Remote", systemImage: "av.remote") }.buttonStyle(.bordered) }
                 Button { model.tick(); model.tab = 6 } label: { Label("Search music", systemImage: "magnifyingglass") }.buttonStyle(.bordered)
             }
             .tint(TVLook.accent).padding(.top, 4)

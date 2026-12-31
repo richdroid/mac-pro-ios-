@@ -715,7 +715,8 @@ struct TitlePage: View {
         // What the card does, said once on it: the ticked stream row under it already names the stream, and a pill with
         // the stream on the card read as a button that did nothing (designer audit, 12-09).
         if st.stream != nil || (!st.noStreams && !(st.isSeries && st.meta == nil)) { return ("Flick up to play", "arrow.up") }
-        if st.noStreams { return ("No streams", nil) }
+        // Nor is a TV or Mac out of reach: "No streams" said the add-ons had none, over a list saying why they couldn't be asked.
+        if st.noStreams { return st.streamsUnreachable ? nil : ("No streams", nil) }
         // Episodes that didn't come are said once, by the Episodes row under the card with its Try Again: said on the
         // card as well, "Couldn't load" sat over "Couldn't get the episodes" (designer gate on polish-1127).
         if st.isSeries && st.meta == nil { return st.episodesFailed ? nil : ("Finding episodes…", nil) }
@@ -920,7 +921,7 @@ struct TitlePage: View {
             } else if st.noStreams || (st.isSeries && st.meta == nil && st.episodesFailed) {
                 FlickAttempt.released("refused", v: v)
                 carry.springHome(v)
-                st.say(st.noStreams ? "No streams to play" : "Couldn’t get the episodes")
+                st.say(st.noStreams ? (st.streamsUnreachable ? TVModel.unreachedWord : "No streams to play") : "Couldn’t get the episodes")
                 return
             } else {
                 // Thrown before the list came: it goes now and the Mac picks the stream (the last used, else the best),
