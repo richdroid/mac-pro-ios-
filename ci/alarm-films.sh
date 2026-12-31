@@ -84,17 +84,9 @@ pose() { # up | folded | flat
   esac
   POSE=$1; d=3; [ $1 = folded ] && d=1; sleep 6; say "posture $1"
 }
-# Where something on the screen is, by its words: x y w h, fractions of the picture. Folded, Device Hub's tree is lower than the picture
-# (Home's Stop read 1.27, drawn at 0.875): put right by the page's own title, which is drawn 0.045 down.
-spot() { T 40 $D "$DEVICE" spots > dist/$N-spots.txt 2>&1; grep -m${2:-1} -E "$1" dist/$N-spots.txt | tail -1 | cut -d" " -f1-4 | python3 -c "
-import sys,re
-t=sys.stdin.read().split()
-if t:
-    x,y,w,h=map(float,t)
-    if '$POSE'=='folded':
-        a=[float(l.split()[1]) for l in open('dist/$N-spots.txt') if re.search(r'(Heading|StaticText) \"(Alarms|Sounds)\"',l)]
-        y=y-0.394 if a and min(a)>0.25 else y/1.4505
-    print('%.4f %.4f %.4f %.4f'%(x,y,w,h))"; }
+# Where something on the screen is, by its words: x y w h, fractions of the picture. Device Hub's tree is larger than the picture and
+# lower (Home's Stop read 0.71 1.10 upright, drawn at 0.668 0.804): put right by what the films show.
+spot() { T 60 $D "$DEVICE" --display $(shown) spots > dist/$N-spots.txt 2>&1; grep -m${2:-1} -E "$1" dist/$N-spots.txt | tail -1 | cut -d" " -f1-4 | awk -v P=$POSE '{ o = P == "up" ? .222 : P == "folded" ? .3126 : .3155; printf "%.4f %.4f %.4f %.4f\n", $1*.9357, $2*.9357-o, $3*.9357, $4*.9357 }'; }
 # A real touch on it, held $2 s (what `tap` does is the accessibility press, which touches nothing). Stop on Home's card and the slider
 # are at places known from the films, folded and upright.
 finger() { local at=""; [ "$1" = 'Button "Stop"' ] && case $POSE in up) at="0.668 0.804";; folded) at="0.635 0.872";; esac
