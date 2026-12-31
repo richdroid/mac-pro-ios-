@@ -181,6 +181,12 @@ enum LostWords {
     }
 }
 
+// What a finger that moved on the lip meant while a start is under way: pulled down, the start is called off; a thumb that only
+// rolled pressed it; anything else, let go of, is nothing.
+enum LipPull {
+    case callOff, press, nothing
+    static func of(_ t: CGSize) -> LipPull { t.height > 36 && t.height > abs(t.width) ? .callOff : hypot(t.width, t.height) < 30 ? .press : .nothing }
+}
 // A start called off by him (the lip pulled down, Stop held). The card is not moved to be moved back: where it rests it
 // stays, and only one that is gone, with nothing bringing it back, comes back in its place. What the chip says is said in
 // the step it is called off. Once the TV has been told to play it, the stop is behind that and the film may still come

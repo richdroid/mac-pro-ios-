@@ -514,6 +514,7 @@ struct TitlePage: View {
                 .modifier(SoftTop())
                 .modifier(ToTop(ask: topAsked))
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, h in moves.tall = h; if !choosingEpisode { moves.shut = h } }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y.rounded() } action: { _, y in moves.at = y }
                 .onScrollPhaseChange { _, p in
                     if p == .tracking || p == .interacting { moves.touched = Date() }
                     guard moves.on != (p != .idle) else { return }
@@ -547,13 +548,19 @@ struct TitlePage: View {
                 .onChange(of: choosingEpisode) { _, open in
                     guard open else { return }
                     Task { @MainActor in
-                        // Once the page has the rows in its height. Sent 50 ms on by the clock, on a slow frame they were not in
-                        // yet: a page shorter than its room (no streams under them) had nowhere to go, and the season stood
-                        // at its first (r21, 2 of 25 openings). A finger on the page meanwhile has the say.
+                        // Once the page has the rows in its height; then until it has begun to go, once. The scroll under it
+                        // still ends where it did for a moment after that: a page at its end already (no streams, or scrolled a
+                        // little) had nowhere to go, the order was dropped, and the season stood at its first (r22, 3 of 32
+                        // openings). A finger on the page meanwhile has the say.
                         let from = Date(), grown = moves.shut + CGFloat(st.seasonEpisodes.count) * EpisodeFace.height * 0.9
                         repeat { try? await Task.sleep(nanoseconds: 16_000_000) } while moves.tall < grown && from.timeIntervalSinceNow > -1
-                        HandLog.note(String(format: "the list opens: its rows in after %.0f ms, the page %.0f high, %.0f before", -from.timeIntervalSinceNow * 1000, moves.tall, moves.shut))
-                        if moves.touched < from { landOnRows(sp) }
+                        let stood = moves.at; var asked = 0
+                        while choosingEpisode, moves.touched < from, moves.at == stood, asked < 15 {
+                            guard landOnRows(sp) else { break }
+                            asked += 1
+                            try? await Task.sleep(nanoseconds: 60_000_000)
+                        }
+                        HandLog.note(String(format: "the list opens: asked %d times in %.0f ms, the page %.0f high, %.0f before, from %.0f to %.0f%@", asked, -from.timeIntervalSinceNow * 1000, moves.tall, moves.shut, stood, moves.at, moves.touched < from ? "" : ", a finger on it"))
                     }
                 }
                 // Another season, from its header held at the top: from its own first row, or his episode when it is in it.
@@ -581,15 +588,17 @@ struct TitlePage: View {
     }
     // On whole rows under the held header, as the streams land: his own episode leads and the next stands under it; with room for
     // three, the one before it too. In sight already with the one after it, nothing moves.
-    private func landOnRows(_ sp: ScrollViewProxy, moving: Bool = true) {
+    // False: there is nothing to go to, or no need.
+    @discardableResult private func landOnRows(_ sp: ScrollViewProxy, moving: Bool = true) -> Bool {
         let rows = st.seasonEpisodes
-        guard choosingEpisode, !rows.isEmpty, let page = seen.rect, let head = chooserRow.rect else { return }
+        guard choosingEpisode, !rows.isEmpty, let page = seen.rect, let head = chooserRow.rect else { return false }
         let i = rows.firstIndex { $0.id == st.episode?.id } ?? 0
-        if moving, head.maxY + 8 + EpisodeFace.height * CGFloat(min(i + 2, rows.count)) <= page.maxY { return }
+        if moving, head.maxY + 8 + EpisodeFace.height * CGFloat(min(i + 2, rows.count)) <= page.maxY { return false }
         let room = max(listRoom.rect?.height ?? 0, page.height), at = Self.heldRoom
         let top = rows[max(0, page.height >= at + EpisodeFace.height * 3 ? i - 1 : i)]
         let go = { sp.scrollTo(top.id, anchor: UnitPoint(x: 0.5, y: min(0.9, at / max(1, room - EpisodeFace.height)))) }
         if moving { withAnimation(.snappy(duration: 0.35)) { go() } } else { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { go() } }
+        return true
     }
     // Where the ticked stream's row is, and what of the page is in sight; kept without drawing anything.
     @State private var tickedRow = FrameBox()
@@ -685,9 +694,9 @@ struct TitlePage: View {
     // The closed list, unseen, for the two frames in which the page goes to its top: taken away from under a page scrolled down
     // through it, the page was past its own end, came up empty and settled back with a bounce (folded, 0.25 s).
     @State private var listLeaving = false
-    // Whether the page is moving, when a finger was last on it, and how high it is, now and without its episodes; kept without
-    // drawing anything.
-    private final class PageMoves { var on = false, touched = Date.distantPast, tall: CGFloat = 0, shut: CGFloat = 0 }
+    // Whether the page is moving, when a finger was last on it, how high it is, now and without its episodes, and how far down
+    // it stands; kept without drawing anything.
+    private final class PageMoves { var on = false, touched = Date.distantPast, tall: CGFloat = 0, shut: CGFloat = 0, at: CGFloat = 0 }
     // Counted up to send the page to its top (ToTop).
     @State private var topAsked = 0
     // The list closes, by a pick or by its own row, and the page goes back to its top in the same move: left where the list had
@@ -828,16 +837,17 @@ struct TitlePage: View {
         return HStack(spacing: 8) {
             if wanted {
                 if !beside { Spacer(minLength: 0) }
-                // Two lines where one is too short for it (folded on its side, "Plays from the start" beside "Resume instead").
-                WordsInTurn(text: st.startOver ? "Plays from the start" : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off"), alignment: beside ? .leading : .trailing) {
-                    Text($0).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(beside ? .leading : .trailing)
+                // On the "Streams" line both say it shorter: folded, the long words broke in two and "Resume instead" lost its end.
+                WordsInTurn(text: st.startOver ? (beside ? "Plays from the start" : "From the start") : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off"), alignment: beside ? .leading : .trailing) { w in
+                    if beside { Text(w).lineLimit(2).minimumScaleFactor(0.85) }
+                    else { ViewThatFits(in: .horizontal) { Text(w).lineLimit(1); Text(w).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8) } }
                 }
                 if beside { Spacer(minLength: 8) }
                 Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
-                    WordsInTurn(text: st.startOver ? "Resume instead" : "Start over", alignment: .trailing) {
-                        Text($0).font(.body.weight(.semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
+                    WordsInTurn(text: st.startOver ? (beside ? "Resume instead" : "Resume") : "Start over", alignment: .trailing) {
+                        Text($0).font(.body.weight(.semibold)).foregroundStyle(.white).lineLimit(1).fixedSize()
                     }
-                        .padding(.horizontal, 18).frame(minHeight: 44).contentShape(Capsule())
+                        .padding(.horizontal, beside ? 18 : 14).frame(minHeight: 44).contentShape(Capsule())
                 }
                 // A key that looks like one, in the app's glass: it was a bare word in the page's smallest type.
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())

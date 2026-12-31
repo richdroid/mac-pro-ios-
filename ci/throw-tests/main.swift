@@ -466,5 +466,8 @@ do {
 for open in [false, true] { for held in [false, true] { for moving in [false, true] {
     check(FollowRule.may(listOpen: open, held: held, moving: moving) == !(open || held || moving), "follow: list \(open), card \(held), moving \(moving)")
 } } }
+for (x, y, want) in [(0.0, 80.0, LipPull.callOff), (10, 40, .callOff), (0, 37, .callOff), (0, 36, .nothing), (6, 14, .press), (17, 17, .press), (-12, -8, .press), (0, -80, .nothing), (90, 40, .nothing), (60, 0, .nothing)] {
+    check(LipPull.of(CGSize(width: x, height: y)) == want, "a finger on the lip, \(x) across and \(y) down: \(want)")
+}
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

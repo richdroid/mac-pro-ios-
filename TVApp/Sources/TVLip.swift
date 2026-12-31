@@ -137,7 +137,7 @@ struct Lip: View {
         let _ = behind
         HStack(spacing: 12) {
             // Music on goes to Music's player, anything else to the Remote (12-16: the Music tab is back).
-            Button { let to = now.kind == .music ? 2 : 0; if model.tab != to { model.tick(); model.tab = to } else if page { model.tick(); pagePush.pop() } } label: {
+            Button { open(now) } label: {
                 HStack(spacing: 12) {
                     picture(landed?.art ?? now.art, kind: now.kind)
                     // One set of words at a time, changed in place: crossfaded, "Heat" was drawn over "Home" and
@@ -202,18 +202,24 @@ struct Lip: View {
             .buttonStyle(.plain)
             .accessibilityLabel("TV: \(now.title)" + (now.line.map { ", \($0)" } ?? "") + (model.toast.map { ". \($0)" } ?? ""))
             .accessibilityHint("Opens the remote")
-            // While it says Starting…, pulling down on it calls the start off (brief 3.4).
-            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { v in
-                guard now.kind == .starting else { return }
+            // While it says Starting…, pulling down on it calls the start off (brief 3.4). The pull is the whole of that touch: the
+            // key under it was pressed by the same finger, the Remote opened over the start called off, and open flat it opened
+            // first, the pull was lost and the film played (r22, three postures). A thumb that only rolled is still a press.
+            .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged { v in
                 pull = max(0, min(28, v.translation.height * 0.5))
             }.onEnded { v in
-                if now.kind == .starting, v.translation.height > 36 {
+                switch LipPull.of(v.translation) {
+                case .callOff:
                     Haptic.fire(.tick); HandLog.note("lip pulled: start called off")
                     // As holding the play key does it: the TV told to stop what it was bringing up, then the start dropped.
                     model.stopStart()
+                case .press: open(now)
+                case .nothing: break
                 }
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { pull = 0 }
-            })
+                letGo()
+            }, including: now.kind == .starting ? .all : .subviews)
+            // The start over with the finger still on it: nothing to pull at any more.
+            .onChange(of: now.kind) { _, k in if k != .starting, pull > 0 { letGo() } }
             trailing(now)
         }
         // A failure's words, picture and key come and go in one step: as it cleared, the lip said "Home" beside the film's
@@ -237,6 +243,11 @@ struct Lip: View {
             if t == tab, let r = place.rect, r.width > 40 { Hand.shared.lipFrame = r }
         }
     }
+    private func open(_ now: TVNow) {
+        let to = now.kind == .music ? 2 : 0
+        if model.tab != to { model.tick(); model.tab = to } else if page { model.tick(); pagePush.pop() }
+    }
+    private func letGo() { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { pull = 0 } }
     @ViewBuilder func picture(_ art: String?, kind: TVNow.Kind) -> some View {
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         Group {
