@@ -19,7 +19,7 @@ installfilms() {
   # Away from home: a download that stops (then goes), and one that never starts.
   PORT=9145 PRE=9 GAP=11 film installs-away$x $d 14 "!seekspot 0.3 key.Lantern;!seekspot 0.3 key.Lantern;!seekspot 0.3 key.Kite" $P
   # The app's own page, and the Mac before this round.
-  PORT=9144 PRE=9 GAP=4 film installs-page$x $d 16 "!seek 0.3 install.Lantern;!tapspot key.Lantern" $P
+  PORT=9144 PRE=9 GAP=4 film installs-page$x $d 16 "!seek 0.3 install.Lantern;!again install.Lantern" $P
   PORT=9146 PRE=9 film installs-oldmac$x $d 8 "!seekspot 0.3 key.Lantern" $P
   PORT=9001
 }
