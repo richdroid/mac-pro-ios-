@@ -477,14 +477,16 @@ struct RingingCard: View {
                     Button { model.ringOff() } label: {
                         // (out of reach the title stays what it is, so the key says what the press is doing)
                         ZStack {
-                            if stopping { Text("Stopping…").minimumScaleFactor(0.6).padding(.horizontal, 12).transition(.ringWord) } else { Label("Stop", systemImage: "stop.fill").transition(.ringWord) }
+                            if stopping { Text("Stopping…").foregroundStyle(ChumbyPalette.ink(scheme == .dark)).minimumScaleFactor(0.6).padding(.horizontal, 12).transition(.ringWord) } else { Label("Stop", systemImage: "stop.fill").transition(.ringWord) }
                         }
                             .lineLimit(1).foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: slab ? 50 : 56)
                             .contentShape(Capsule())
-                            .glassEffect(.regular.tint(ChumbyPalette.orange).interactive(), in: Capsule())
+                            // (pressed, the key's ground goes pale and its word is the card's ink: the whole key dimmed, the word he
+                            // reads right after pressing was 1.4 to 1 on the light card; 12-31)
+                            .glassEffect(.regular.tint(ChumbyPalette.orange.opacity(stopping ? 0.45 : 1)).interactive(), in: Capsule())
                     }
-                    .buttonStyle(.plain).opacity(deaf && working != nil ? 0.45 : 1).animation(.easeOut(duration: 0.2), value: stopping)
+                    .buttonStyle(.plain).opacity(deaf && working != nil && !stopping ? 0.45 : 1).animation(.easeOut(duration: 0.2), value: stopping)
                 }
                 .font(.custom("Trebuchet MS", size: 20).weight(.bold))
                 // Pressed and not yet confirmed: both keys dim and rest, so the press is seen to have landed (as on the card).
