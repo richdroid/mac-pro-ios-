@@ -4055,8 +4055,12 @@ struct SkipCard: View {
                                 }
                             }
                         }
-                        if moved != nil { backCapsule(next.0) }
-                        else if let d = ownDay { backToUsual(d) }
+                        // (gone before the card has closed over it: it was cut across as the card shrank; film, 12-25)
+                        Group {
+                            if moved != nil { backCapsule(next.0) }
+                            else if let d = ownDay { backToUsual(d) }
+                        }
+                        .transition(.asymmetric(insertion: .opacity.animation(.easeIn(duration: 0.18).delay(0.12)), removal: .opacity.animation(.easeOut(duration: 0.08))))
                     }
                     .padding(.horizontal, 18).padding(.vertical, 16)
                 }
