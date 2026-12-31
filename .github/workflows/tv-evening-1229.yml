@@ -84,9 +84,11 @@ jobs:
           case "$SAID" in *'[freeze]'*)
             ( while :; do echo "== $(date +%s)"; ps -Aro pid,pcpu,stat,time,comm | head -16; sleep 2; done > dist/machine.log ) & M=$!
             $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; sleep 5
-            Z() { mkdir -p dist/$1; echo "== $1: $2, first press $3 s after, quiet $4"; FZ_ARGS="$2" FZ_LATE=$3 FZ_QUIET=$4 T 600 python3 ci/tv-evening/evening.py "$DEVICE" "$D" openup 3 dist/$1 freeze; }
-            Z a1 "" 7.5 0; Z b1 "-noBounce YES" 7.5 0; Z a2 "" 20 1; Z b2 "-noBounce YES" 20 1
-            T 400 xcrun simctl install "$DEVICE" ../before/build-sim/Build/Products/Release-iphonesimulator/TV.app && { Z c1 "" 7.5 0; Z c2 "" 20 1; }
+            # The first look at an app's threads took minutes, for its symbols: got over with before a film needs one.
+            Q=$(xcrun simctl launch --terminate-running-process "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/evening -tab 0 | sed 's/.* //'); sleep 10; date; T 400 sample "$Q" 1 -mayDie -file /tmp/first.txt; date
+            Z() { mkdir -p dist/$1; echo "== $1: $2, asked $3"; FZ_ARGS="$2" FZ_ASK=$3 FZ_N=20 T 900 python3 ci/tv-evening/evening.py "$DEVICE" "$D" openup 3 dist/$1 hammer; }
+            Z a "" 1; Z b "-noBounce YES" 1; Z n "" 0
+            T 400 xcrun simctl install "$DEVICE" ../before/build-sim/Build/Products/Release-iphonesimulator/TV.app && Z c "" 1
             kill $M 2>/dev/null; POSES=none ;;
           esac
           for P in openup closed open; do

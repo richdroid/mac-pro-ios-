@@ -265,7 +265,7 @@ def gone():  # the TV goes with an episode on: pause and next in the half minute
 def threads(f, name, secs=2):  # what the app's threads are doing, on this machine
     to = f'{OUT}/{name}.txt'
     for how in (['sample', f.pid, str(secs), '-mayDie', '-file', to], ['sudo', '-n', 'sample', f.pid, str(secs), '-mayDie', '-file', to], ['sudo', '-n', 'spindump', f.pid, str(secs), '-file', to]):
-        try: r = sh(*how, t=90)
+        try: r = sh(*how, t=240)
         except subprocess.TimeoutExpired: continue
         if os.path.exists(to) and 'Thread' in open(to, errors='replace').read(): return f.say('its threads are in', to)
         f.say('no threads from', how[:3], (r.stdout + r.stderr).strip()[-200:])
@@ -306,6 +306,39 @@ def freeze():  # the TV out and known to be: three dimmed keys, and what the app
         f.say(f'after {k}: the longest without a turn {worst[1]:.2f} s, over at {worst[0] - known:.2f} s after it was declared out' if worst else 'NO LINE from the app')
     f.screen('after the three'); time.sleep(3); threads(f, 'at-rest-with-the-TV-out'); stop.set(); w.join(5); f.say('SPELLS without a turn', [(round(a, 2), round(b, 2)) for a, b in spells])
     get('/set?tv=on'); f.say('the TV is back'); time.sleep(8); f.screen('back')
+    try: open(f'{OUT}/beat.log', 'w').write(f'film from {f.t0:.2f}, declared out at {known:.2f}\n' + open(f.box + 'beat.txt').read())
+    except OSError: f.say('no lines from the app')
+    f.end()
+def hammer():  # the TV out, dimmed keys pressed FZ_N times; with FZ_ASK=1 the screen is read all through each press, as the film that froze did just after one
+    n, asks = int(os.environ.get('FZ_N', '20')), os.environ.get('FZ_ASK') == '1'
+    get('/reset'); get('/set?play=S2E9'); f = Film('31-hammer'); f.launch(0, '-beat', 'YES', *os.environ.get('FZ_ARGS', '').split()); f.wait('^Pause$', 25); time.sleep(5)
+    at = [(k, (f.find(rx) or [None])[0]) for k, rx in (('Home', '^Home$'), ('Up', '^Up$'), ('Next', '^(Next episode|Next$)'), ('Menu', '^Menu$'))]; at = [x for x in at if x[1]]
+    get('/set?tv=going'); f.say('the TV is gone'); f.tap('^Pause$', rest=0); known, end = None, time.time() + 45
+    while not known and time.time() < end: known = (f.find('Can.t reach the TV') and time.time()) or None; time.sleep(.2)
+    f.say('DECLARED OUT' if known else 'NOT declared out in 45 s'); known = known or time.time(); stalls = 0; looks = [0, 0.0]
+    for i in range(n):
+        k, e = at[i % len(at)]; stop = threading.Event()
+        def look():
+            while not stop.is_set():
+                t = time.time(); f.n += 1; key = f'h{f.n}'; to = f'{f.box}eyes-{key}.txt'
+                with open(f.box + 'eyes-ask.tmp', 'w') as h: h.write(key + ' \n')
+                os.replace(f.box + 'eyes-ask.tmp', f.box + 'eyes-ask.txt')
+                while not stop.is_set() and not os.path.exists(to): time.sleep(.005)
+                if os.path.exists(to): os.remove(to); looks[0] += 1; looks[1] = max(looks[1], time.time() - t)
+        w = threading.Thread(target=look, daemon=True)
+        if asks: w.start()
+        t = time.time(); f.say(f'press {i + 1}, the dimmed {k}, {t - known:.1f} s after it was declared out'); f.touch(e); f.say('  up'); time.sleep(1.8)
+        b = beats(f)[-1:]
+        if not b or b[0][1] > 1 or time.time() - b[0][0] > 1.5:
+            stalls += 1; f.say(f'IT STANDS STILL: {b}'); threads(f, f'stall-{stalls}-1', 3); end = time.time() + 150
+            while time.time() < end and (beats(f)[-1:] or [(0, 9)])[0][1] > 1:
+                time.sleep(1)
+                if stalls == 1 and not os.path.exists(f'{OUT}/stall-1-2.txt') and time.time() - t > 30: threads(f, 'stall-1-2', 3)
+            f.say(f'over {time.time() - t:.1f} s after the press, {time.time() - known:.1f} s after it was declared out')
+        stop.set()
+        if asks: w.join(3)
+        if stalls >= 2: break
+    x = [y for y in beats(f) if y[0] > known]; f.say(f'{stalls} stalls in {i + 1} presses; the longest without a turn {max([y[1] for y in x] or [-1]):.2f} s; the screen was read {looks[0]} times, the slowest {looks[1]:.2f} s')
     try: open(f'{OUT}/beat.log', 'w').write(f'film from {f.t0:.2f}, declared out at {known:.2f}\n' + open(f.box + 'beat.txt').read())
     except OSError: f.say('no lines from the app')
     f.end()
@@ -406,8 +439,8 @@ def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open a
         f.scroll(up=False); f.scroll(up=False); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
     f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.scroll(up=False); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
-ALL = dict(freeze=freeze, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
-for p in PARTS or [k for k in ALL if k != 'freeze']:
+ALL = dict(freeze=freeze, hammer=hammer, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
+for p in PARTS or [k for k in ALL if k not in ('freeze', 'hammer')]:
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)
     try: open(f'{OUT}/{p}-{POSE}-tv.log', 'w').write(open('/tmp/tv-evening.log').read())
