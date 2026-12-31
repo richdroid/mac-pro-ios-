@@ -86,7 +86,7 @@ keys() {
     [ $t = snooze ] && { tap Snooze; sleep 8; }; if [ $t = ended ]; then curl -s "$H/aringrun/ctl?stop" > /dev/null; say "ended on the Chumby"; sleep 5; else tap Stop; fi; sleep 7; end_; over; gh release upload alarm-1230 dist/$N.mp4 --clobber
   done
   [ "$PART" = move ] && return
-  cp /tmp/ring-stand.log dist/; (cd dist && zip -q ../keys$b-$POSE.zip card-*$POSE*.png ring-stand.log && rm -f card-*$POSE*.png); gh release upload alarm-1230 keys$b-$POSE.zip --clobber
+  cp /tmp/ring-stand.log dist/; (cd dist && zip -q ../keys2$b-$POSE.zip card-*$POSE*.png ring-stand.log && rm -f card-*$POSE*.png); gh release upload alarm-1230 keys2$b-$POSE.zip --clobber
 }
 if [ "$PART" = move ]; then for P in "$@"; do pose $P; keys; done; rm -f dist/*.mp4; ls -l dist; grep -q "end move-ended" dist/ring-stand.log; exit; fi
 if [ "$PART" = keys ]; then for P in "$@"; do pose $P; STILLS=1; keys; keys big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-k0-stopping" dist/ring-stand.log; exit; fi
