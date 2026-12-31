@@ -1246,6 +1246,7 @@ struct HomeTab: View {
     @State private var ringFit: CGFloat?
     // The next alarm's card as it stands, for the card that takes its place.
     @State private var gelHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var calm
     @State private var captionWidth: CGFloat = 0
     @State private var room: CGFloat = 0
     @State private var under: CGFloat = 0
@@ -1271,7 +1272,7 @@ struct HomeTab: View {
         if !wide, slotRing != slotHeld { return }
         if !wide, slotHeld {
             let t = min(maxWidth, max(Self.minStage, slotWidth - (slotFoot + Self.footMargin - room) / Self.footPerWidth)).rounded(.down)
-            if t < w - 0.6 { withAnimation(ChumbyModel.ringChange(to: model.sys.ringing)) { ringFit = t } }
+            if t < w - 0.6 { withAnimation(ChumbyModel.homeChange(to: model.sys.ringing)) { ringFit = t } }
             return
         }
         // Sized for Home at rest: the feet are read less the snooze ring's room (taken off as each is measured), so a
@@ -1388,10 +1389,10 @@ struct HomeTab: View {
             // The picture goes to static, then black, only when the Chumby itself has gone quiet; a route this phone
             // can't use keeps the last picture (2026-11-11 gate: a black screen read as "so it's off?").
             .onChange(of: model.dead) { _, gone in goneAt = gone ? Date() : nil }
-            // Stopped: back to the width at rest, in the ring change's spring, as the ringing card goes.
-            .onChange(of: slotHeld) { _, holds in if !holds, ringFit != nil { withAnimation(ChumbyModel.ringChange(to: nil)) { ringFit = nil } } }
+            // Stopped: back to the width at rest, in the same move as the ringing card goes.
+            .onChange(of: slotHeld) { _, holds in if !holds, ringFit != nil { withAnimation(ChumbyModel.homeChange(to: nil)) { ringFit = nil } } }
             // Going quiet mid-snooze moves him too, in the same spring a ring change would.
-            .animation(ChumbyModel.ringChange(to: model.sys.ringing), value: snoozing)
+            .animation(ChumbyModel.homeChange(to: model.sys.ringing), value: snoozing)
             .onAppear {
                 if model.dead && goneAt == nil { goneAt = Date().addingTimeInterval(-5) }
                 if let p = model.homePoke, Date().timeIntervalSince(p) < 1.5 { poke() }
@@ -1681,11 +1682,11 @@ struct HomeTab: View {
         // the remote slid down across the card's keys, and the rows under the gel jumped up over it and back.
         ZStack(alignment: .top) {
             // (Under the ringing page they change hands with no fade: see RootView.)
-            if model.sys.ringing != nil { RingingCard(slab: true, minHeight: gelHeight).card().padding(.top, Self.sectionGap).transition(model.ringCover ? .identity : .ringCard) }
+            if model.sys.ringing != nil { RingingCard(slab: true, minHeight: gelHeight).card().padding(.top, Self.sectionGap).transition(model.ringCover ? .identity : calm ? .ringCard : .slotCard) }
             // The backup beep's card is the next alarm's size, laid over its place: the name under the controls is
             // where it was and whole, and the device keeps its size (12-23, upright: the taller card pushed "Chumby
             // Classic" half under the tab bar, and its note narrowed the device and let it grow back).
-            else if model.birdsong != nil { BirdsongCard(slab: true, minHeight: gelHeight).card().padding(.top, Self.sectionGap).transition(model.ringCover ? .identity : .ringCard) }
+            else if model.birdsong != nil { BirdsongCard(slab: true, minHeight: gelHeight).card().padding(.top, Self.sectionGap).transition(model.ringCover ? .identity : calm ? .ringCard : .slotCard) }
             // The gel stays in the page through a ring, unseen, and only its opacity moves, over the same fifth of a
             // second as the ringing card's: the two fades overlap, so the slot is never bare (gate, 11-20). Put back by
             // a transition instead, it could come back while the ringing page covered Home and stay unseen for good
@@ -1693,7 +1694,9 @@ struct HomeTab: View {
             SkipCard().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { gelHeight = $0 }
                 .padding(.top, Self.sectionGap)
                 .opacity(slotFree ? 1 : 0)
-                .animation(.easeOut(duration: ChumbyModel.slotFade), value: slotFree)
+                // (12-31: in after the old card's words and keys are out, over its ground, which stays till then; the two were read
+                // through each other. With Reduce Motion, a plain cross-fade.)
+                .animation(slotFree && !model.ringCover && !calm ? .easeOut(duration: ChumbyModel.slotFade).delay(ChumbyModel.slotMove - ChumbyModel.slotFade) : .easeOut(duration: ChumbyModel.slotFade), value: slotFree)
                 .allowsHitTesting(slotFree).accessibilityHidden(!slotFree)
         }
         // room for the cards' shadows inside the clip
@@ -1757,7 +1760,7 @@ struct HomeTab: View {
                 }
             }
         }
-        .animation(ChumbyModel.ringChange(to: model.sys.ringing), value: model.sys.ringing)
+        .animation(ChumbyModel.homeChange(to: model.sys.ringing), value: model.sys.ringing)
     }
 }
 

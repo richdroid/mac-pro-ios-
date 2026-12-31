@@ -168,6 +168,7 @@ struct BirdsongCard: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .modifier(SlotWords())
         .onAppear { frozen = model.birdsong }
         .onChange(of: model.birdsong) { _, b in if let b { frozen = b } }
         // The word stays once the backup is gone with it (the Stop landed); it goes when the backup is still here (it didn't).

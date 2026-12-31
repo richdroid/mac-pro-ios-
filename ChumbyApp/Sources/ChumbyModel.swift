@@ -1093,6 +1093,10 @@ final class ChumbyModel: ObservableObject {
     static let slotFade = 0.2
     static let stopSpring = ringSpring.delay(stopFade + 1.0 / 60)
     static func ringChange(to r: Sys.Ringing?) -> Animation { r == nil ? stopSpring : ringSpring }
+    // Home's own end of a ring (12-31): one move. The room kept over the octopus is given back from the frame the cards start to change
+    // in, on one curve. After the fade it was a second move, 21 pt, a moment after the first.
+    static let slotMove = 0.3
+    static func homeChange(to r: Sys.Ringing?) -> Animation { r == nil ? .easeInOut(duration: slotMove) : ringSpring }
     // A Stop or Snooze the Chumby has just confirmed, pressed somewhere other than this app's own keys (the Lock
     // Screen's card, the notification, Siri) while the app is open: shown at once, in the same springs as its own. Its
     // own presses (ringWorking set) show themselves.
