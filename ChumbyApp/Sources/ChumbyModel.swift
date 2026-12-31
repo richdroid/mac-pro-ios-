@@ -1147,10 +1147,15 @@ final class ChumbyModel: ObservableObject {
                 birdsongQuietUntil = Date().addingTimeInterval(10)
                 withAnimation(Self.stopSpring) { birdsong = nil }
             }
-            withAnimation(.easeOut(duration: 0.2)) { ringWorking = nil }
+            // Landed, the key's word goes in the one change the card goes in: a step before it, the leaving card read "Stop" and "Snooze"
+            // again (film, 12-31).
+            switch out {
+            case .confirmed, .nothingRinging: break
+            default: withAnimation(.easeOut(duration: 0.2)) { ringWorking = nil }
+            }
             switch out {
             case .confirmed, .nothingRinging:
-                withAnimation(Self.stopSpring) { sys.ring = ""; snoozedAt = nil }
+                withAnimation(Self.stopSpring) { ringWorking = nil; sys.ring = ""; snoozedAt = nil }
                 RingSeen.stopped(at: tapped)
                 // the phone's backup alarm for this ring goes with it (ChumbyBackupAlarm)
                 ChumbyBackupAlarm.shared.handled(name: was.components(separatedBy: "\t").dropFirst().first)
