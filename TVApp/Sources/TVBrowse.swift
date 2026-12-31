@@ -414,6 +414,20 @@ struct CoverFallback: View {
 
 // A cover on its way: the app's own purple, with a soft light passing over it, so the row reads as loading rather than
 // as flat tiles. The title is already in the band under it.
+// An episode's still on its way: the show's own cover, cropped to the still's shape, so a row is never an empty box; the still
+// fades in over it. The plain wait only while there is no cover either.
+struct StillWait: View {
+    let show: String
+    @State private var had: TVImage?
+    var body: some View {
+        let u = URL(string: show)
+        ZStack {
+            CoverWait()
+            if let i = ImageStore.shared.cached(u) ?? had { Color.clear.overlay { Image(tv: i).resizable().scaledToFill() }.clipped() }
+        }
+        .task(id: show) { if had == nil, let u, ImageStore.shared.cached(u) == nil { had = await ImageStore.shared.load(u) } }
+    }
+}
 struct CoverWait: View {
     static let band = Color(hex: 0x3A3152)
     @Environment(\.accessibilityReduceMotion) private var still

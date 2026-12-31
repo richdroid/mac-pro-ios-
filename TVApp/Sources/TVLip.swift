@@ -23,7 +23,9 @@ struct TVNow: Equatable {
         // The Mac has said that this throw plays, and the TV's reading hasn't the name yet: it plays, by its own name, from
         // the moment the landing is felt (LandRule), and never by what the reading still says was on before.
         if let st = model.starting, st.landed, !st.failed {
-            return TVNow(kind: .video, title: st.title, line: "Playing", art: st.art, playing: true)
+            // Its own line from here on, the one the reading will have: "Playing" stood for 0.4 s, too short to be read. A film
+            // has none, and keeps its last step until its time is there.
+            return TVNow(kind: .video, title: st.title, line: st.line ?? "Loading…", art: st.art, playing: true)
         }
         // The player has answered and the TV hasn't said so yet: still starting, never "Home" for a moment in between
         // (gate on b97a5e7).
@@ -75,6 +77,8 @@ struct TVNow: Equatable {
     // (Richard: "Should be cover of movie"; r37: Stremio's logo beside "Sample Series · S1 E2" while the Remote under it
     // showed the episode).
     @MainActor static func cover(_ s: TVStatus.Session, _ model: TVModel) -> String? {
+        // Thrown from here: the picture it was sent under, for as long as that very episode is on. It changed as the TV named it.
+        if let t = model.thrownArt, TVStatus.Session.sameName(t.title, s.showName), t.line == s.seasonEpisode.map({ "S\($0.season) E\($0.episode)" }) { return t.art }
         if let p = model.poster(for: s) { return p }
         if s.pkg == "com.stremio.one", let u = MirrorView.showPicture(s, NextUp.shared.series) { return u }
         return model.picture(for: s)

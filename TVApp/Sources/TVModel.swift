@@ -457,6 +457,7 @@ final class TVModel {
         // This start has had its film on the TV, by the Mac's word on its own line or by a reading that names it: whatever its
         // line does from here, nothing more is sent for it (hasPlayed).
         playedLineage = startingTarget?.lineage
+        thrownArt = st.art.isEmpty ? nil : (st.title, st.line, st.art)
         if st.failed { starting?.failed = false; starting?.note = nil; starting?.againWhy = nil; HandLog.note("the TV plays it after all: the failure's words go") }
         unheardEnd = nil
         // ⏯ said pause all through the start; it goes on saying so until a reading taken after this agrees, so the first
@@ -617,6 +618,8 @@ final class TVModel {
     // the title page then sees it go from running to nothing, which must not read as called off.
     @ObservationIgnored var landedToken: String?
     @ObservationIgnored private var landedAt = Date.distantPast
+    // What the last throw that came on was sent under, for the lip (TVNow.cover).
+    @ObservationIgnored private(set) var thrownArt: (title: String, line: String?, art: String)?
     // Never inside the landing's own animation: "Playing" is there to be read first, and what changed under that animation was
     // lost on the lip in 14 of r35's films (LipLine).
     private func landStart(_ why: String) {

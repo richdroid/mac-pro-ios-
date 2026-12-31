@@ -360,7 +360,8 @@ final class ImageStore {
             for wait in [0.0, 0.6, 1.8] {
                 if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
                 do {
-                    let (d, resp) = try await Self.session.data(from: url)
+                    // A cover's address is that cover for good; what the Mac itself draws may change under one address.
+                    let (d, resp) = try await Self.session.data(for: URLRequest(url: url, cachePolicy: url.path.contains("/api/") ? .useProtocolCachePolicy : .returnCacheDataElseLoad))
                     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                     if code == 200 { got = d; break }
                     if !icon { ImageStore.log?("picture fetch \(url.lastPathComponent) answered \(code)") }
@@ -414,6 +415,8 @@ final class ImageStore {
         let c = URLSessionConfiguration.default
         c.httpMaximumConnectionsPerHost = 8
         c.timeoutIntervalForRequest = 15
+        // Covers and stills seen before are kept on the phone: a page opened again draws them with no network at all.
+        c.urlCache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 200 << 20, directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("tv-pictures", isDirectory: true))
         return URLSession(configuration: c)
     }()
     // Its average (averageRGB), off the main thread.

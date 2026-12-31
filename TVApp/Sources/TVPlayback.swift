@@ -976,6 +976,8 @@ struct EpisodePicker: View {
     // The one he's on, what to call it ("Resume", "Up next", "Playing"), and how far into it.
     let current: String?
     let currentLabel: String
+    // The show's cover, where a still is yet to come or there is none.
+    var showArt = ""
     var progress: Double?
     // The one after it, marked "Up next", while one is playing.
     var after: String? = nil
@@ -1008,7 +1010,7 @@ struct EpisodePicker: View {
             HStack(spacing: 12) {
                 // In the hand or in the air, the still is gone from its row: it's the one picture, not a copy of it.
                 HiddenInHand(id: flickItem?(e).id ?? "") {
-                    Art(url: URL(string: e.thumb)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
+                    Art(url: URL(string: e.thumb)) { $0.resizable().scaledToFill() } placeholder: { StillWait(show: showArt) }
                 }
                     .frame(width: thumb, height: thumb * 9 / 16)
                     .overlay(alignment: .bottomLeading) {
@@ -1311,7 +1313,7 @@ struct ShowEpisodes: View {
         hadMeta = m != nil
     }
     func picker(_ meta: StremioMeta, _ s: NextUp.Series, _ part: EpisodePicker.Part) -> some View {
-        EpisodePicker(episodes: meta.episodes, season: $season, current: s.current, currentLabel: "Playing",
+        EpisodePicker(episodes: meta.episodes, season: $season, current: s.current, currentLabel: "Playing", showArt: s.art,
                       after: nextUp.next?.stremioRef?.video, info: info, busy: busy, choose: { e in
             guard e.id != s.current else { picked(); return }
             // A tap opens the episode as its card, with its streams; only a flick plays (R-TV-05, 11-07: "when in remite

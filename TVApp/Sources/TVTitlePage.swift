@@ -1254,7 +1254,7 @@ struct TitlePage: View {
             HStack(alignment: .top, spacing: 14) {
                 // In the hand or in the air the still is gone from its row: the one picture, not a copy of it.
                 HiddenInHand(id: item.id) {
-                    Art(url: URL(string: item.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() }
+                    Art(url: URL(string: item.art)) { $0.resizable().scaledToFill() } placeholder: { StillWait(show: st.item.art) }
                 }
                     .frame(width: 128, height: 72)
                     // How far into it he is, as the Remote's episodes show it.
