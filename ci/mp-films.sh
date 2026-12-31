@@ -388,7 +388,9 @@ dh_ready closed || true; sleep 5
 awake() {
   local i
   for i in 1 2 3; do
-    LIMIT=240 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null && xcrun simctl io "$DEVICE" screenshot /tmp/awake.png > /dev/null 2>&1 && { echo "the phone is awake (go $i)"; return 0; }
+    # Started, and still there 10 s later: only an app that is running can be ended. (A picture was asked for here at first, of
+    # no display in particular: a phone with two gives none, so on 12-31 a phone that had started the app was emptied three times.)
+    LIMIT=240 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 && { sleep 10; xcrun simctl io "$DEVICE" screenshot --display=1 dist/awake-$i.png; xcrun simctl terminate "$DEVICE" $MAC; } && { echo "the phone is awake (go $i)"; return 0; }
     # Its own start had gone wrong (12-31: "Data Migration Failed", and nothing could be opened): emptied, and begun again.
     echo "the phone doesn't start the app (go $i): emptied and started again"
     xcrun simctl shutdown "$DEVICE"; sleep 5; xcrun simctl erase "$DEVICE"; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b | tail -2
