@@ -33,11 +33,19 @@ struct TVNow: Equatable {
             // "Loading…", the start's last word, held until the TV names it (12-15: "Starting…" here was a step back).
             return TVNow(kind: .starting, title: st.title, line: "Loading…", art: st.art, playing: nil)
         }
+        return standing(model)
+    }
+    // What the TV has on, a throw on its way apart.
+    @MainActor static func standing(_ model: TVModel) -> TVNow {
+        // Out of reach: what was on as it went, and that it can't be reached, whichever way that was found out. No key: none would land.
+        if TVModel.tvOut(model) {
+            guard var was = model.outNow else { return TVNow(kind: .away, title: TVModel.unreachedWord, line: nil, art: nil, playing: nil) }
+            was.line = TVModel.unreachedWord; was.playing = nil
+            return was
+        }
         guard let s = model.status else { return TVNow(kind: .unknown, title: "TV", line: nil, art: nil, playing: nil) }
         // What the phone last knew stands until a reading says otherwise: never "Connecting…" over a known state (9.7).
         // Its play key waits for a fresh reading, as the Remote's does, so the two never disagree (gate 3, folded rfilm).
-        // The Mac answers and the TV doesn't: said here as the Remote's picture says it, not the app last in front.
-        if !model.staleStatus, !s.online { return TVNow(kind: .away, title: TVModel.unreachedWord, line: nil, art: nil, playing: nil) }
         // Power pressed by the Remote's name: what was asked for, until the TV agrees (TVModel.powerAsk).
         if let p = model.powerAsk, let w = p.words { return TVNow(kind: p.want == .here ? .away : .home, title: w, line: nil, art: nil, playing: nil) }
         // One black TV, one name and one glyph, whichever way it went black (the box asleep, or the television off over
@@ -142,7 +150,7 @@ struct Lip: View {
                     if let note = model.toast {
                         Text(note).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
                             .fixedSize(horizontal: false, vertical: true).id(note).transition(.wordsTurn)
-                    } else if now.kind == .music, landed == nil, model.reachable {
+                    } else if now.kind == .music, landed == nil, !TVModel.tvOut(model) {
                         // A song's name and artist, turned as one with its cover, the Music page's and the wall: the cover changed two frames
                         // before the names, and the two names printed over each other (gate A on r31, 3).
                         TurnInPlace(id: now.title + "\u{1}" + (now.line ?? ""), alignment: .leading) {
@@ -163,7 +171,7 @@ struct Lip: View {
                             Text("Already on the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.accent).lineLimit(1)
                                 .transition(.barTurn)
                         }
-                        else if !model.reachable, landed == nil, !starting {
+                        else if now.line == TVModel.unreachedWord, landed == nil, !starting {
                             Text(TVModel.unreachedWord).font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
                                 .transition(.barTurn)
                         }
@@ -182,7 +190,7 @@ struct Lip: View {
                     // And for a moment after the start is let go, so the clock replaces "Loading…" as a cut, never drawn
                     // over its fading words (gates on 7893778).
                     .transaction { if starting || landed != nil || model.starting != nil || Date().timeIntervalSince(model.startEndedAt) < 1 { $0.animation = nil } }
-                    .animation(.easeOut(duration: 0.3), value: model.reachable)
+                    .animation(.easeOut(duration: 0.3), value: TVModel.tvOut(model))
                     .transition(.wordsTurn)
                     }
                     }
@@ -263,9 +271,9 @@ struct Lip: View {
                 .shotSpot("again", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")
             }
         } else if now.kind == .asleep {
-            if tab != 0 || page, model.reachable { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(.on, felt: true) } }
+            if tab != 0 || page, !TVModel.tvOut(model) { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(.on, felt: true) } }
         // On Music with a song, the player under it has the one pause (gate B on r2: two pause keys 300 pt apart).
-        } else if now.playing != nil, model.reachable, !(tab == 2 && now.kind == .music) {
+        } else if now.playing != nil, !(tab == 2 && now.kind == .music) {
             let shown = model.shownPlaying(now.playing)
             LipKey(icon: shown == true ? "pause.fill" : "play.fill", label: shown == true ? "Pause" : "Play") { model.togglePlay(shown: shown) }
                 .overlay { ZStack { if model.playAsked != nil { LoadingRing(radius: 18).frame(width: 36, height: 36).transition(.opacity) } }.animation(.easeOut(duration: 0.15), value: model.playAsked != nil).allowsHitTesting(false) }

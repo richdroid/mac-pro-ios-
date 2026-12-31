@@ -51,7 +51,7 @@ final class QueueStore: ObservableObject {
             // The TV not answering at all: what Mint last said stays, as every kept reading does, and Music's keys dim together
             // once that has gone on (TVModel.tvOut). Forgotten here after three misses, shuffle, repeat and Up next went some 15 s
             // before previous, pause and next. Only Mint silent on a TV that answers is forgotten.
-            if let m = TVModel.current, m.retrying || TVModel.tvOut(m) { misses = 0; return }
+            if let m = TVModel.current, m.reachDoubted { misses = 0; return }
             misses += 1
             if misses >= 3, loaded { items = []; total = 0; loaded = false }
             return

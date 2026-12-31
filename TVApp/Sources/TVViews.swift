@@ -2116,7 +2116,7 @@ struct RemoteTab: View {
     // The Mac answers but the TV doesn't, or the Mac itself has been out of reach past its grace (~25 s, then the lip says
     // "Reconnecting…"): the keys can't reach it, so they show it, dimmed in their places, the picture dark (11-25 debug:
     // live keys under "Reconnecting…" each answered "The TV didn't get that").
-    var unreachable: Bool { !model.reachable || (model.status.map { !$0.online } ?? false) }
+    var unreachable: Bool { TVModel.tvOut(model) }
     // While something plays, where it is and a bar to move it, right under the picture, as on the Playing tab.
     // Hidden, not removed, while a flick's screen moves onto the picture: it carries its own bar, and two showed at once.
     // Its place is kept from the landing on (a start, or a film whose length isn't known yet shows the time it's at), so
@@ -3755,7 +3755,7 @@ struct Transport: View {
     // A kept song's keys the same (gate A on r22, A): the old kept face is dimmed whole, picture and keys alike.
     var connecting: Bool { model.keptOld }
     // The Mac or the TV out of reach: nothing this row sends would land.
-    var unreachable: Bool { playing == nil && (!model.reachable || (!model.staleStatus && model.status?.online == false)) }
+    var unreachable: Bool { playing == nil && TVModel.tvOut(model) }
 }
 
 // Stremio's ⏭: the next episode's own key when it's known; for an episode whose next isn't worked out yet, the light runs
@@ -5228,7 +5228,7 @@ enum TypingLog {
 struct RemoteHeaderKeys: View {
     @Environment(TVModel.self) private var model
     var body: some View {
-        let away = !model.reachable || (!model.staleStatus && model.status?.online == false)
+        let away = TVModel.tvOut(model)
         HStack(spacing: 10) {
             EpisodesKey()
             Group { SpeakerKey(); RemoteAppsKey(); RemotePowerKey() }.sleepDim(away)

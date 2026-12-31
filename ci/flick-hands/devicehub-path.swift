@@ -39,3 +39,18 @@ if args[1] == "path" {
   }
   exit(0)
 }
+// twice x y gap: two taps in one place, the second beginning that many seconds after the first has let go (two runs of the
+// touch command are 2 to 4 s apart on the build's machine).
+if args[1] == "twice" {
+  let device = simDevice(udid), n = numbers(args[2...])
+  guard device.state == "Booted", n.count == 3 else { fail("twice x y gap, on a booted device") }
+  let d = liveDisplay(device.udid, override: displayOverride)
+  touches(device.udid, display: digitizerTarget(d)) { send in
+    let at = touchPoint((n[0], n[1]), device.udid, on: d)
+    for i in 0..<2 {
+      if i > 0 { usleep(useconds_t(n[2] * 1_000_000)) }
+      send(.start, at); usleep(80_000); send(.end, at)
+    }
+  }
+  exit(0)
+}

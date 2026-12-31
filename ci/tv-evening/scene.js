@@ -98,6 +98,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor, screen }) => {
       if (path === '/api/tv/status') return json({ online: false, got: true }, until + 80);
       if (path === '/api/tv/key') return read(() => { if (!E.took) { E.took = true; json({ ok: true }); } else no(60, 'tv-no-answer'); });
       if (path === '/api/tv/play-stream') return read(b => {
+        if (joins(b, s)) return; s = inFlight(b, s);
         s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n');
         setTimeout(() => { if (!E.gone) { log('the TV is back in time for', b.video); return launch(b, s); } log('the TV was not there for', b.video); s.end(JSON.stringify({ error: 'The TV isn’t answering on the network', reason: 'tv-offline' }) + '\n'); }, now - E.gone < 20000 ? 15000 : 2500);
       });
@@ -167,8 +168,16 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor, screen }) => {
     if (path === '/api/tv/prepare') return read(b => json({ ok: true, awake: E.screen === 'on', fresh: !!b.token }));
     if (/\/(mint-open|music)$/.test(path)) return read(() => { setTimeout(() => song(0), 1500); json({ ok: true }, 1800); });
     if (path === '/api/tv/stop-playing') return read(() => { if (E.start) { E.start.off = true; E.start = null; } json({ ok: true }); });
-    if (path === '/api/tv/play-stream') return read(b => launch(b, s));
+    if (path === '/api/tv/play-stream') return read(b => { if (!joins(b, s)) launch(b, inFlight(b, s)); });
     return false;
+  };
+  // One start in flight, as the Mac has it: the same one asked about `again` joins it and hears its steps from there on.
+  const inFlight = (b, s) => E.flight = { key: b.video || b.imdb, to: [s], headersSent: false, writeHead(...a) { this.headersSent = true; s.writeHead(...a); },
+    write(v) { for (const t of this.to) try { t.write(v); } catch {} }, end(v) { for (const t of this.to) try { t.end(v); } catch {} if (E.flight === this) E.flight = null; } };
+  const joins = (b, s) => {
+    if (!b.again || !E.flight || E.flight.key !== (b.video || b.imdb)) return false;
+    log('asked again: joined the start on its way', b.video || b.imdb); s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n');
+    E.flight.to.push(s); return true;
   };
   // A start, as the Mac tells it line by line.
   const launch = (b, s) => {

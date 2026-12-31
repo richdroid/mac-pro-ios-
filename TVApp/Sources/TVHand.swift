@@ -718,12 +718,32 @@ import CoreHaptics
         // Kept for "Try again" after a send that got nowhere: the same thing, with no flight.
         model.resend = { [weak model] _ in if let model { Thrower.sendPlain(model, target: target, receipt: .some(nil)) } }
         HandLog.note("send \(order.0)" + (doubted ? " (the Mac's readings have been failing: tried all the same)" : ""))
-        FlickClock.begin()
         let video = item.isYouTube || target.lands != nil || order.0 == "send"
-        // What the TV was playing as this left: its landing is the TV's own word that something new plays (startSent).
-        let was = model.status?.session.map(TVModel.mark) ?? ""
+        let start = { model.beginStart(.init(title: item.title, art: item.art, line: nil, lands: target.lands ?? "", was: model.status?.session.map(TVModel.mark) ?? ""), target: target, flick: receipt?["id"] as? String) }
+        // The very same still on its way: it is followed, under the same card, and nothing more is sent (PlainRule).
+        if video, let out = model.plainOut {
+            if PlainRule.joins(same: out.lineage == target.lineage || !item.id.isEmpty && out.id == item.id, age: Date().timeIntervalSince(out.at)) {
+                HandLog.note("the send is still out: nothing more is sent, its answer is waited for")
+                start(); model.startPhase("reaching")
+                out.lineage = target.lineage; model.sendOut = target.lineage
+                return
+            }
+            model.plainOut = nil; out.line?.cancel()
+        }
+        FlickClock.begin()
         let song = model.status?.music.map { $0.title + "|" + $0.artist } ?? ""
-        if video { model.beginStart(.init(title: item.title, art: item.art, line: nil, lands: target.lands ?? "", was: was), target: target, flick: receipt?["id"] as? String) }
+        // What the TV was playing as this left goes with it: its landing is the TV's own word that something new plays (startSent).
+        if video { start() }
+        let out = PlainOut(target.lineage, id: item.id)
+        if video { model.plainOut = out; model.sendOut = target.lineage }
+        // What becomes of this send is said of this throw only, never of one he has made since.
+        let owns = { model.plainOut === out && model.startingTarget?.lineage == out.lineage }
+        // Its answer is here, or none will come: whether it is still his last throw, and it is out no longer.
+        let back = { () -> Bool in
+            let mine = owns()
+            if model.plainOut === out { model.plainOut = nil; if model.sendOut == out.lineage { model.sendOut = nil } }
+            return mine
+        }
         if video, doubted { model.startPhase("reaching") }
         let clock = FlickClock.current
         let order0 = order, sentOn = Date()
@@ -752,11 +772,12 @@ import CoreHaptics
                 while true {
                     tries += 1
                     let line = Task.detached(priority: .userInitiated) { try await TVBridge.post(order0.0, order0.1, timeout: 60) }
+                    out.line = line
                     let lost = HeardBox()
                     let probe = Task { @MainActor in
                         try? await Task.sleep(nanoseconds: doubted ? 1_500_000_000 : 4_000_000_000)
                         guard !Task.isCancelled else { return }
-                        if video { model.startPhase("reaching") }
+                        if video, owns() { model.startPhase("reaching") }
                         let there = await TVBridge.reach(id: nil, imdb: nil) != .none
                         guard !Task.isCancelled, !there else { return }
                         lost.unheard = true
@@ -769,7 +790,7 @@ import CoreHaptics
                         // Failed within a second, so very likely never sent: once more if the Mac is there.
                         if error is URLError, tries == 1, Date().timeIntervalSince(sentAt) < 1 {
                             probe.cancel()
-                            if video { model.startPhase("reaching") }
+                            if video, owns() { model.startPhase("reaching") }
                             if await TVBridge.reach(id: nil, imdb: nil) != .none { HandLog.note("send \(order0.0): the line failed at once and the Mac is there: sent once more"); continue }
                         }
                         throw error
@@ -779,12 +800,13 @@ import CoreHaptics
                 // The Mac has passed it on. "Landed" is the TV's own word, never this answer and never a timer; and only
                 // for what was thrown, by its name: a song or album in Mint, a video in its app. A title's page opened
                 // in Stremio or Letterboxd plays nothing, so nothing is felt for it (gate B on r32, M3).
-                if video { model.startSent() } else if target.source == .mint { model.songSent(item.title, was: song, what: order0.0) }
+                if video { if back() { model.startSent() } } else if target.source == .mint { model.songSent(item.title, was: song, what: order0.0) }
                 else { HandLog.note("\(order0.0) opened on the TV: nothing plays, no landing to feel") }
                 clock.mark("answer"); clock.finished()
             } catch {
                 // The line itself failed (no answer of any kind from the Mac), or the Mac could not get it to the TV:
                 // each said as what it is.
+                if video, !back() { clock.finished(); return }
                 let unreached = error is URLError
                 let reason = (error as? TVBridge.TVDown)?.reason ?? "tv-refused"
                 let why = unreached ? TVModel.unreachedWord : TVModel.downWord(reason)

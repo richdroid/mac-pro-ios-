@@ -94,6 +94,15 @@ enum AgainRule {
     }
 }
 
+// A video or a link goes with one answer at its end, and the Mac holds it while it looks for the TV. Thrown or asked for again
+// in that time it is not sent a second time: both would be opened, the second over the first, from its start.
+enum PlainRule {
+    // The Mac gives a send up after some 25 s; one older than this is a line that will never answer.
+    static let limit = 30.0
+    // `same`: the one still out is this very video.
+    static func joins(same: Bool, age: Double) -> Bool { same && age >= 0 && age <= limit }
+}
+
 // Which episode the TV has on. The reading's own season and episode, when it has them, and nothing else: the show's list is
 // looked up a moment after each reading, so it still names the episode before (gate B on r34, H2: the page said "S1 E2 ·
 // Playing on the TV" over S1 E3, and a flick there threw the first over the second).
@@ -240,6 +249,9 @@ enum OutRule {
         if elapsed >= (known ? sayKnown : giveUp) { return .out }
         return elapsed >= reaching ? .reaching : .wait
     }
+    // A step of a start that needs the TV itself: the Mac's own ("got", "start") and the phone's ("reaching") say nothing of it,
+    // and waking is a TV that has been asked and hasn't come on yet.
+    static func tookIt(_ phase: String) -> Bool { ["awake", "opening", "sent", "player", "playing"].contains(phase) }
     // A press nothing has been heard after. Told at `press` only on word against it since: a reading asked for after the press
     // that failed, or one that says the TV isn't there. A reading merely still out is a slow one far more often than a TV that
     // has gone: nothing is said and nothing taken back until `silence`, counted
@@ -270,7 +282,8 @@ enum ScreenRule {
     enum Seen: Equatable { case wait, present, kept }
     static func seen(live: Bool, spent: Double, most: Double) -> Seen { live ? .present : spent >= most ? .kept : .wait }
     // How soon the Remote in front looks again: with the TV out, soon, so what he sees come back is the TV and not the next look at it.
-    static func look(out: Bool) -> Double { out ? 0.2 : 1 }
+    // On the other pages it is their words and keys that wait for it.
+    static func look(out: Bool, remote: Bool = true) -> Double { !out || !remote ? 1 : 0.2 }
 }
 
 // The source an episode played from, found again in the next one's list: the same release from the same add-on, else the

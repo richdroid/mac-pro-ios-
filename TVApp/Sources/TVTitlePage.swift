@@ -190,9 +190,24 @@ struct TitleRoute: Hashable { let id: UUID }
     func sawOnTV(_ model: TVModel) {
         if let m = meta, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id == episode?.id { hadOn = true }
     }
-    func followTV(_ model: TVModel) {
+    // The episode the TV has gone on to, when the page is to go with it.
+    func nextOnTV(_ model: TVModel) -> StremioEpisode? {
         guard let m = meta, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id != episode?.id,
-              FollowRule.follows(picked: picked, played: hasPlayed, throwing: thrownRow != nil, ticked: chosen != nil && chosen != ownTick && !(hasPlayed && chosen == sentToken)) else { return }
+              FollowRule.follows(picked: picked, played: hasPlayed, throwing: thrownRow != nil, ticked: chosen != nil && chosen != ownTick && !(hasPlayed && chosen == sentToken)) else { return nil }
+        return e
+    }
+    // Its streams are had first, two seconds at most, and the page goes over whole (`listIn` has it look again then).
+    @ObservationIgnored private var listFor: String?
+    private(set) var listIn: String?
+    func followTV(_ model: TVModel) {
+        guard let e = nextOnTV(model) else { return }
+        if let r = ref, listIn != e.id, StreamCache.shared.inHand(type: r.type, imdb: r.imdb, video: e.id) == nil {
+            guard listFor != e.id else { return }
+            listFor = e.id
+            Task { _ = await StreamCache.shared.streams(type: r.type, imdb: r.imdb, video: e.id, again: false); self.listIn = e.id }
+            Task { try? await Task.sleep(nanoseconds: 2_000_000_000); if self.listFor == e.id { self.listIn = e.id } }
+            return
+        }
         // Back to following: his choice has had its turn, and what the card said of its throw goes with it.
         sentToken = nil; playedAt = nil; picked = false; hadOn = false
         move(to: e)
@@ -220,7 +235,10 @@ struct TitleRoute: Hashable { let id: UUID }
     private func move(to e: StremioEpisode) {
         guard e.id != episode?.id else { return }
         episode = e; season = e.season; startOver = false
-        streams = []; chosen = nil; failed = []
+        chosen = nil; failed = []; listFor = nil
+        // In hand, its streams are this step's too: found a turn later, "Finding streams…" was drawn over the first of them.
+        if let r = ref, let v = video, let l = StreamCache.shared.inHand(type: r.type, imdb: r.imdb, video: v) { finding = false; noStreams = false; streamsUnreachable = false; set(l); return }
+        streams = []
         Task { await findStreams() }
     }
     func findStreams(again: Bool = false) async {
@@ -370,6 +388,7 @@ struct TitlePage: View {
         // Put off while he has the card or the episodes open (follow), and done once he has let go of both.
         // (The card back at rest asks too: CardTouch.)
         .onChange(of: choosingEpisode) { _, open in if !open { follow() } }
+        .onChange(of: st.listIn) { _, _ in follow() }
         // What his hand can hold here, built once ahead of the first touch, the page long settled (Hand.warm).
         .task(id: st.streams.isEmpty) {
             try? await Task.sleep(nanoseconds: 900_000_000)
@@ -467,7 +486,9 @@ struct TitlePage: View {
     }
     // The moment between the TV taking it and the page going over: the card keeps what it says, or with the episode before it on
     // the TV, "Playing on the TV" dipped toward "Flick up to play" and came back.
-    var goingOver: Bool { st.thrownRow.map { e in model.starting.map { $0.played && isOf(e, $0) } ?? false } ?? false }
+    // The same as the TV goes on by itself: the page hears of it a turn after the reading that says so.
+    var goingOver: Bool { (following && wore.onTV && st.nextOnTV(model) != nil) || rowGoing }
+    var rowGoing: Bool { st.thrownRow.map { e in model.starting.map { $0.played && isOf(e, $0) } ?? false } ?? false }
     // The page's words, under the card or beside it.
     func words<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         let page = content()
@@ -770,7 +791,7 @@ struct TitlePage: View {
     var resumeWanted: Bool {
         guard let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil) else { return false }
         // Never come or gone over an open list of episodes: it would move the rows under his finger.
-        return !playsHere && (resumeHeld || !choosingEpisode)
+        return !playsHere && !goingOver && (resumeHeld || !choosingEpisode)
     }
     // The line going: faded where it is, its room kept until the chip has said "Playing on the TV", then closed on a
     // spring (gate A on r7, blocker D: the line vanished, the streams jumped up 20 pt, the light stopped and the chip

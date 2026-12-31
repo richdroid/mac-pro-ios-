@@ -270,6 +270,12 @@ enum FlickReceipt {
 // `stepped`: a step of the start has come on this send's line, so a "playing" after it is that start's (LandRule).
 @MainActor final class HeardBox { var yes = false; var stepped = false; var unheard = false; var noMac = false; var asked = 0; var ever = false }
 
+// A video or link on its way, its answer not here yet: whose it is, when it went, and its line.
+@MainActor final class PlainOut {
+    var lineage: UUID; let id: String, at = Date(); var line: Task<Data, Error>?
+    init(_ lineage: UUID, id: String) { self.lineage = lineage; self.id = id }
+}
+
 // The finger by the screen's own clock: every touch's timestamp and place (each coalesced sample too), from its
 // touch-down, read off the window's own event delivery before any gesture sees it. Nothing is added to the gesture
 // system: a recognizer on the window (ef52168) may have kept the lists from scrolling under a swipe in the films. The

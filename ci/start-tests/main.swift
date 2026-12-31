@@ -250,6 +250,12 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         }
         do { let (m, p) = page(9); on(9, m, p); p.picked = true; p.chosen = "s1"; p.ownTick = "s0"; on(10, m, p); check(p.episode?.episode == 9, "another stream ticked for E9: the page stays") }
         do { let (m, p) = page(9); on(9, m, p); p.thrownRow = eps[2]; on(11, m, p); check(p.episode?.episode == 9, "a row's throw on its way: the page waits for its landing (goOver)") }
+        do {
+            let (m, p) = page(9); on(9, m, p); StreamCache.shared.none = [eps[1].id]; on(10, m, p)
+            check(p.episode?.episode == 9 && p.nextOnTV(m)?.episode == 10, "E10's streams not in hand: the page stands whole on E9 until they are")
+            for _ in 0..<20 where p.listIn == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+            p.followTV(m); check(p.episode?.episode == 10, "and goes over once they have been asked for"); StreamCache.shared.none = []
+        }
         RecentFlicks.shared.list = []
     }
     #endif
@@ -442,7 +448,8 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
             var st = TVModel.Starting(title: "Heat", token: "s0"); st.failed = true; st.againWhy = TVModel.unreachedWord; st.note = st.againWhy
             m.status = TVBridge.tv; m.startingTarget = t; m.sendOut = out ? t.lineage : nil; m.starting = st; m.failure = (UUID(), Date()); m.tvReadAt = Date().addingTimeInterval(1)
             m.settleFailure(m.status!)
-            check(m.starting?.note == (out ? TVModel.unreachedWord : TVModel.lostWord), "H6: its line \(out ? "still out: nothing is said to have become of it" : "back: it didn't reach the TV")")
+            check(m.starting?.note == (out ? nil : TVModel.lostWord) && m.starting?.failed == !out, "H6: its line \(out ? "still out: the words and their key go, the throw is on its way" : "back: it didn't reach the TV")")
+            if out { m.starting = st; m.status?.online = false; m.settleFailure(m.status!); check(m.starting?.failed == true, "H6: not while the TV is still silent") }
             check(!m.endedLost, "H6: and what the Mac had is still asked about by \"Try again\"")
         }
         do {
@@ -462,5 +469,73 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
     check(false, "H6: the failure's words don't change when the TV answers")
     #endif
 }
-Task { @MainActor in await tests(); print("\(passed) checks passed, \(failed) failed"); exit(failed == 0 ? 0 : 1) }
+#if !OLD
+// "Can’t reach the TV · Try again" stands, and the throw it speaks of is still out: its line may land it yet, and the key may be
+// pressed at any moment of that.
+let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
+@MainActor func clipOn() -> TVStatus.Session { .init(pkg: "com.google.android.youtube.tv", playing: true, description: ["Harbour at Dawn"], position: 100, duration: 60_000) }
+@MainActor func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+@MainActor func stillOut() async {
+    // A film. Pressed before the Mac's start, in the middle of it, and just as it plays.
+    for (when, at) in [("before the TV is back", 0.5), ("as the TV starts it", 1.3), ("as it comes to play", 1.75)] {
+        let m = world(); var began = 0
+        // The Mac: one start in flight, which a send that asks `again` joins (the bridge's playFlight).
+        let t0 = Date(); func left(_ s: Double) async { await pause(max(0, s - Date().timeIntervalSince(t0))) }
+        TVBridge.answer = { s, say in
+            say("got"); if !s.again || began == 0 { began += 1 }
+            await left(1); say("awake"); await left(1.2); say("sent"); await left(1.7); say("player"); await left(2)
+            TVBridge.tv.session = film(playing: true); say("playing"); return ["ok": true, "token": "s0", "joined": s.again]
+        }
+        m.startStream(item: heat, stream: s0, list: [s0, s1], receipt: ["id": "flick-1"], velocity: .zero, thrownAt: Date(), byHand: true)
+        m.resend = { [weak m] _ in m?.startStream(item: heat, stream: s0, list: [s0, s1], receipt: ["id": "flick-1"], velocity: .zero, again: true, thrownAt: t0, byHand: true) }
+        await pause(0.3); m.startTVDown("tv-offline"); check(m.starting?.note == TVModel.unreachedWord, "still out: said to be out of reach")
+        await left(at)
+        if at > 1 { check(m.starting?.failed == false && m.starting?.note == nil, "still out: the TV's first step takes the words away (\(out(m)))") }
+        m.tryAgain(); await pause(0.05); check(m.starting?.failed == false, "still out: pressed \(when), the words go")
+        for _ in 0..<40 where HandFeel.felt.last != "landed" { await pause(0.05); await m.load() }
+        check(began == 1 && starts == 1, "still out: \"Try again\" \(when) starts nothing a second time (\(began) starts)")
+        check(out(m) == "landed", "still out: pressed \(when), it lands once (\(out(m)))")
+    }
+    // A video: one answer, no steps, and no way to ask after it.
+    func threw(_ answers: @escaping (Int) async throws -> Void) -> TVModel {
+        let m = world(); TVBridge.plain = []; TVBridge.plainAnswer = answers
+        var t = FlickTarget(item: clip, source: .stremio); t.send = ("send", ["text": "x"]); t.lands = "com.google.android.youtube.tv"
+        Thrower.sendPlain(m, target: t); return m
+    }
+    do {
+        let m = threw { _ in await pause(1.2); TVBridge.tv.session = clipOn() }
+        await pause(0.3); m.startTVDown("tv-offline"); await pause(0.1); await m.load()
+        check(m.starting?.failed == false && m.starting?.note == nil, "a video still out, the TV back: the words go, it is on its way (\(out(m)))")
+        TVBridge.tv.online = false; m.startTVDown("tv-offline"); m.tryAgain(); await pause(0.1); TVBridge.tv.online = true
+        check(m.starting?.failed == false && TVBridge.plain.count == 1, "a video still out: \"Try again\" sends nothing more (\(TVBridge.plain.count) sends)")
+        for _ in 0..<60 where HandFeel.felt.last != "landed" { await pause(0.05) }
+        check(TVBridge.plain.count == 1 && out(m) == "landed", "a video still out: and it lands, once (\(TVBridge.plain.count), \(out(m)))")
+    }
+    do {
+        let m = threw { _ in await pause(0.8); TVBridge.tv.session = clipOn() }
+        await pause(0.3); m.startTVDown("tv-offline"); for _ in 0..<60 where HandFeel.felt.last != "landed" { await pause(0.05) }
+        check(out(m) == "landed" && TVBridge.plain.count == 1, "a video taken after all, nothing pressed: the words go (\(out(m)))")
+    }
+    do {
+        let m = threw { n in await pause(0.2); if n == 1 { throw TVBridge.TVDown(reason: "tv-offline") }; TVBridge.tv.session = clipOn() }
+        await pause(0.4); check(m.starting?.failed == true, "a video refused: said")
+        m.tryAgain(); for _ in 0..<60 where HandFeel.felt.last != "landed" { await pause(0.05) }
+        check(TVBridge.plain.count == 2 && out(m) == "landed", "a video refused, its answer in: \"Try again\" sends it (\(TVBridge.plain.count), \(out(m)))")
+    }
+    do {
+        let m = threw { _ in await pause(0.5); throw TVBridge.TVDown(reason: "tv-offline") }
+        await pause(0.1)
+        TVBridge.answer = { _, say in say("got"); await pause(1); say("playing"); TVBridge.tv.session = film(playing: true); return ["ok": true, "token": "s0"] }
+        m.startStream(item: heat, stream: s0, list: [s0], receipt: ["id": "flick-2"], velocity: .zero, thrownAt: Date(), byHand: true)
+        await pause(0.7); check(m.starting?.failed == false, "a film thrown after a video that then fails: nothing of it is said of the film (\(out(m)))")
+        await m.shelfStart?.value; check(!HandFeel.felt.contains("failed"), "and nothing felt")
+    }
+    check(PlainRule.joins(same: true, age: 29) && !PlainRule.joins(same: true, age: 31) && !PlainRule.joins(same: false, age: 1), "a line older than the Mac's own wait is dead: sent anew")
+}
+#endif
+Task { @MainActor in
+    #if !OLD
+    await stillOut()
+    #endif
+    await tests(); print("\(passed) checks passed, \(failed) failed"); exit(failed == 0 ? 0 : 1) }
 RunLoop.main.run()
