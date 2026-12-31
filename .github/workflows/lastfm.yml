@@ -89,7 +89,8 @@ jobs:
           release
           upload dist/prof-env.txt dist/prof-records.txt dist/prof-probe.log prof-probe.txt
   build:
-    if: ${{ !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') && !contains(github.event.head_commit.message, '[ab ') }}
+    # (A commit tagged [withdraw] runs nothing at all: it only ends the run before it, so its queued jobs leave the queue.)
+    if: ${{ !contains(github.event.head_commit.message, '[withdraw]') && !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') && !contains(github.event.head_commit.message, '[ab ') }}
     runs-on: ${{ contains(github.event.head_commit.message, '[reuse ') && 'ubuntu-latest' || 'xcode-27' }}
     timeout-minutes: 45
     outputs:
