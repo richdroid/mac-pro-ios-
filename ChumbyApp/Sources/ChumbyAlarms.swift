@@ -422,7 +422,7 @@ struct RingingCard: View {
         return model.ringStopping || (w == RingFollow.waitingWords && RingDesk.pressing?.kind == .stop) ? .stop : .snooze
     }
     var body: some View {
-        content.modifier(SlotWords())
+        content.modifier(SlotWords(leaving: slab && live == nil))
             .onAppear { frozen = live; leavingAs = pressed }
             .onChange(of: live) { _, s in if let s { frozen = s } }
             .onChange(of: pressed) { _, p in if p != nil || live != nil { leavingAs = p } }
@@ -567,17 +567,16 @@ extension AnyTransition {
 
 // Home's slot at the end of a ring: the old card's words and keys are out in the first tenth of a second, its ground stays under the next
 // alarm's card as that comes in, and goes in the last tenth.
-private struct SlotLeavingKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues { var slotLeaving: Bool { get { self[SlotLeavingKey.self] } set { self[SlotLeavingKey.self] = newValue } } }
-private struct SlotLeaving: ViewModifier { let on: Bool; func body(content: Content) -> some View { content.environment(\.slotLeaving, on) } }
+// (told by the card itself, from the model: handed down through the transition it never reached the words; film, 12-31)
 struct SlotWords: ViewModifier {
-    @Environment(\.slotLeaving) private var leaving
-    func body(content: Content) -> some View { content.opacity(leaving ? 0 : 1).animation(.easeOut(duration: ChumbyModel.slotMove / 3), value: leaving) }
+    let leaving: Bool
+    @Environment(\.accessibilityReduceMotion) private var calm
+    func body(content: Content) -> some View { content.opacity(leaving && !calm ? 0 : 1).animation(.easeOut(duration: ChumbyModel.slotMove / 3), value: leaving) }
 }
 extension AnyTransition {
     static var slotCard: AnyTransition {
         .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),
-                    removal: .opacity.animation(.easeIn(duration: ChumbyModel.slotMove / 3).delay(ChumbyModel.slotMove * 2 / 3)).combined(with: .modifier(active: SlotLeaving(on: true), identity: SlotLeaving(on: false))))
+                    removal: .opacity.animation(.easeIn(duration: ChumbyModel.slotMove / 3).delay(ChumbyModel.slotMove * 2 / 3)))
     }
 }
 
