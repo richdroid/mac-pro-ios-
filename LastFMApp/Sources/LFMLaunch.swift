@@ -471,6 +471,7 @@ struct LaunchGate<C: View>: View {
                 }
                 LaunchLog.mark(String(format: "home drawn, picture fades (%@ after %.0f ms)", lacks.map { "still " + $0 } ?? "whole", (CACurrentMediaTime() - t0) * 1000))
                 going = true
+                FilmReady.mark("start-drawn")
                 // (The picture may have left with its window's size, turned as it opened: nothing of it then says that it has gone.)
                 try? await Task.sleep(nanoseconds: 9_000_000_000)
                 if over { over = false; LaunchPicture.shared.letGo() }

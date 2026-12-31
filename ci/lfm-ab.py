@@ -13,7 +13,7 @@ def read(p):
     r["answers"] = int(a[1]) if a else None
     r["moves"], r["cpu"] = int(mv[2]), int(mv[3])
     # At rest: the page's own growing or turn (350 ms) after it came in.
-    i = re.search(r"turn page page in at (\d+) ms", t)
+    i = re.search(r"turn page (?:page in|cover in at \d+ ms, with its title; the rest of the page) at (\d+) ms", t)
     r["rest"] = (int(i[1]) if i else int(mv[2])) + 350
     g = re.search(r"^t\s+([\d.]+) turn title lands", t, re.M)
     r["title"] = round((float(g[1]) - tap) * 1000) if g else None

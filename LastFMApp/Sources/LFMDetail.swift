@@ -184,6 +184,17 @@ struct BigCover: View {
     var body: some View {
         ArtView(ref, px: 1000, corner: round ? 400 : 14)
             .modifier(SourceIf(id: zoom))
+            .background { CoverPlace() }
+    }
+}
+// Its place in the page's own views, for the cover that comes before the page is built (CoverAhead).
+private struct CoverPlace: View {
+    var body: some View {
+        #if canImport(UIKit)
+        CoverMark().allowsHitTesting(false).accessibilityHidden(true)
+        #else
+        EmptyView()
+        #endif
     }
 }
 struct SourceIf: ViewModifier {
@@ -282,6 +293,10 @@ struct PageHead<Byline: View>: View {
     @Environment(\.pageWidth) private var width
     // Inside a W8.1 hub, whose header already names the page.
     @Environment(\.inW8Hub) private var inHub
+    // The cover's side, folded and upright: beside his figures, or for a song beside its names (CoverAhead asks before the page is).
+    static func coverSide(song: Bool, wide: Bool, width: CGFloat) -> CGFloat {
+        wide ? (song ? 280 : 248) : min(168, max(120, (width - S.margin * 2) * 0.4))
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
             // WP7's application title over the page's name: what kind of page it is.
@@ -307,7 +322,7 @@ struct PageHead<Byline: View>: View {
                     // its heart, artist, album and time there already, so its grid goes across the page under both.
                     if noun != "songs" {
                         HStack(alignment: .top, spacing: S.figures) {
-                            BigCover(ref: ref, zoom: nil).frame(width: 248, height: 248)
+                            BigCover(ref: ref, zoom: nil).frame(width: Self.coverSide(song: false, wide: true, width: width), height: Self.coverSide(song: false, wide: true, width: width))
                             VStack(alignment: .leading, spacing: S.inner) {
                                 byline()
                                 StoryFigures(story: story, noun: noun, extra: extra)
@@ -317,7 +332,7 @@ struct PageHead<Byline: View>: View {
                     } else {
                     VStack(alignment: .leading, spacing: S.section) {
                         HStack(alignment: .top, spacing: S.figures) {
-                            BigCover(ref: ref, zoom: nil).frame(width: 280).enters(0)
+                            BigCover(ref: ref, zoom: nil).frame(width: Self.coverSide(song: true, wide: true, width: width)).enters(0)
                             VStack(alignment: .leading, spacing: S.inner) {
                                 byline().enters(0)
                                 StoryFigures(story: story, noun: noun, extra: extra, part: .hero).clearOfStrip()
@@ -336,7 +351,7 @@ struct PageHead<Byline: View>: View {
                     // Folded and upright: WP7's album and song pages, the cover at the left (about a third of the width)
                     // with what it is and his plays beside it, the rest under both. A 300 pt cover put "your plays" under
                     // the fold (Richard's song page, 11-27): what he came for shows without a scroll.
-                    let coverW = min(168, max(120, (width - S.margin * 2) * 0.4))
+                    let coverW = Self.coverSide(song: noun == "songs", wide: false, width: width)
                     VStack(alignment: .leading, spacing: S.inner) {
                         HStack(alignment: .top, spacing: S.gap + 4) {
                             BigCover(ref: ref, zoom: nil).frame(width: coverW, height: coverW).enters(0)
@@ -380,9 +395,7 @@ struct YourTide: View {
     @State private var locked: Color?
     var body: some View {
         let few = story.plays < 50 || story.months.values.filter { $0 > 0 }.count < 6
-        // A tide needs more than one month to be a shape: one dot in an empty card is bare (run 27). The figures above
-        // already say when he first heard it.
-        if story.months.values.filter({ $0 > 0 }).count >= 2 {
+        if TideRule.shows(months: story.months.values.filter { $0 > 0 }.count) {
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "your tide")
                 ZStack {
@@ -425,7 +438,7 @@ struct TidePlace: View {
     @State private var held = false
     var body: some View {
         let waits = held || (said && story == nil)
-        let there = story.map { $0.plays > 0 && $0.months.values.filter { $0 > 0 }.count >= 2 } ?? false
+        let there = story.map { $0.plays > 0 && TideRule.shows(months: $0.months.values.filter { $0 > 0 }.count) } ?? false
         let keep = waits && (firm || there || story == nil)
         if keep || there {
             ZStack(alignment: .topLeading) {

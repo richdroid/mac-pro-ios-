@@ -206,6 +206,7 @@ struct TagEditPage: View {
             // On the title line every pushed page shares (capsRow alone): the extra 12 pt stood REPORT and GLOW ~8 pt
             // below LIBRARY, HISTORY and CHARTS upright (run 165 review, #52, u4.jpg).
         }
+        .keyboardGround()
         .background { Backdrop(ref: ref.ref) }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)

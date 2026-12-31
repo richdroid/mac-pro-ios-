@@ -243,6 +243,19 @@ enum RestHoldRule {
 // order: the picture it has (the one before stays until the next is here); else the record's cover, when that is in hand; else
 // the tile's own colour with its sign, as a tile with no picture stands. A record with no address for a picture has its name on
 // its own colour, as before. The picture fades in (250 ms, linear) over whichever of these stood there.
+// What stands in a cover's place while it isn't there: the plain ground, and the name on the colour made from it only once it is
+// known that no picture will come (asked for and not come, or no address and none known for it). That colour is not the cover's:
+// drawn while the cover was on its way, a list opened in blues and greens that turned into other pictures.
+enum CoverStandRule {
+    static func named(address: Bool, none: Bool, failed: Bool) -> Bool { failed || (!address && none) }
+}
+
+// The tide a page draws of someone's plays: only where they reach over three months or more. Two months are two marks at the
+// ends of a bare line, which reads as something broken; the figures over it have said since when already.
+enum TideRule {
+    static func shows(months: Int) -> Bool { months >= 3 }
+}
+
 enum TileStandRule {
     enum Ground: Equatable { case picture, cover, sign, name }
     static func ground(pictured: Bool, cover: Bool, address: Bool) -> Ground {

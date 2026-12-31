@@ -195,6 +195,9 @@ enum TitleFit {
         return (from, s.rect.minY + (short ? max(0, (s.rect.height - rf.lineHeight) / 2) : 0))
     }
 
+    // The height of the title's line, for what stands under it.
+    var line: CGFloat { to.bounds.height }
+
     // Where the title's letters begin, from the page's title mark (its whole row, in window points).
     static func letters(_ mark: CGRect) -> CGPoint { CGPoint(x: mark.minX + TitleFit.lead, y: mark.minY) }
 
@@ -333,6 +336,52 @@ enum TitleFit {
         }
     }
     func drop() { leaver.removeFromSuperview(); comer.removeFromSuperview(); TitleHold.shared.release() }
+}
+
+// The cover of the page that is being opened, in the place that page has it, on the glass before the page is built: it is the
+// picture of the row he pressed, in hand at the tap. It comes with the title, grown as the page grows (from half its size about
+// the screen's middle, 350 ms), so what the leaving page uncovers is never a ground with a name alone on it (run 267,
+// tap-artist-portrait 34.70 to 35.30, type-search-portrait 68.05 to 68.90). It lies over the ground laid at the tap and under
+// the page, which draws the same cover in the same place over it.
+@MainActor enum CoverAhead {
+    // Where PageHead puts it (its three layouts for a page that is not Windows 8's), for a title whose line ends at `foot`.
+    static func place(song: Bool, width: CGFloat, left: CGFloat, foot: CGFloat) -> CGRect {
+        let side = PageHead<EmptyView>.coverSide(song: song, wide: width - left > 640, width: width - left)
+        return CGRect(x: left + S.margin, y: foot + S.head, width: side, height: side)
+    }
+    static func view(_ ref: ArtRef, at r: CGRect, in size: CGSize) -> UIView? {
+        guard let i = ArtStore.shared.cached(ref, px: 1000) ?? ArtStore.shared.cachedNear(ref, px: 1000) else { return nil }
+        let box = UIView(frame: CGRect(origin: .zero, size: size))
+        box.isUserInteractionEnabled = false
+        box.accessibilityElementsHidden = true
+        let pic = UIImageView(image: UIImage(cgImage: i))
+        pic.contentMode = .scaleAspectFill
+        pic.clipsToBounds = true
+        pic.frame = r
+        box.addSubview(pic)
+        return box
+    }
+    // The page's own growing (PushTurn.turn), and nothing seen of it before `t`.
+    static func grow(_ v: UIView, at t: CFTimeInterval) {
+        let now = CACurrentMediaTime()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if t > now {
+            let o = CABasicAnimation(keyPath: "opacity")
+            o.fromValue = 0; o.toValue = 0
+            o.beginTime = now; o.duration = t - now; o.fillMode = .backwards
+            v.layer.add(o, forKey: "wait")
+        }
+        if t + Continuum.inTime > now {
+            let g = CABasicAnimation(keyPath: "transform.scale")
+            g.fromValue = Continuum.pageFrom; g.toValue = 1
+            g.beginTime = t; g.duration = Continuum.inTime
+            g.timingFunction = CAMediaTimingFunction(controlPoints: Float(Continuum.pageCurve.x1), Float(Continuum.pageCurve.y1), Float(Continuum.pageCurve.x2), Float(Continuum.pageCurve.y2))
+            g.fillMode = .backwards
+            g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            v.layer.add(g, forKey: "grow")
+        }
+        CATransaction.commit()
+    }
 }
 
 // The way back (WinJS continuumBackwardIn's item; Continuum.backName, tested): on the page he comes back to, the name of the

@@ -346,6 +346,8 @@ struct NowSong: View {
             let length = stats.track?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) }
             BigFigures(items: WhenFigures.six(SongStats.mine, stats.trackStory, noun: "songs", (length, "length"), listeners: stats.track?.listeners, firm: firm), below: true, typical: Slot.typical("songs"))
                 .padding(.horizontal, S.margin)
+                // Windows Phone's dots while the phone is still asked for its figures (half a second on: the dots' own wait).
+                .overlay(alignment: .top) { if stats.trackStory == nil, !late { WPDots() } }
                 .task(id: song) {
                     try? await Task.sleep(nanoseconds: Arrival.patience)
                     await TurnState.settled()

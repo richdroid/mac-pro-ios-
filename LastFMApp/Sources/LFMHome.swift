@@ -513,11 +513,10 @@ private struct PanIndicator: View {
         }
         return false
     }
-    // Now playing, his most opened (and open flat Start's hero), then his pages, then the home a fold to landscape will show:
-    // built for real, off screen, a part at a time (OffscreenWarm). The other hubs are not drawn any more: an ImageRenderer
-    // makes nothing of a page that lives in a scroll view, so all it did was resolve their types, on the main thread (run 179:
-    // 241 samples of the stalls). (A walk of the types on a thread of its own, LFMTypeWarm, ran in no launch of run 185 and
-    // was taken out on the warden's ruling: a hub's types are resolved at its first opening.)
+    // Now playing, his most opened (and open flat Start's hero), then the other hubs a tile opens, then his pages, then the home a
+    // fold to landscape will show: built for real, off screen, a part at a time (OffscreenWarm). What a tap on Start opens
+    // comes before the pages a row in it opens: the first hub made at its tap moved at 798 ms forty seconds in, 326 to 517 ms
+    // after (run 267, walk-start-portrait 40.9). (An ImageRenderer makes nothing of a page that lives in a scroll view.)
     static func run(pane: Bool) async {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         #if canImport(UIKit)
@@ -532,6 +531,7 @@ private struct PanIndicator: View {
             let hub = HubView(hub: .nowPlaying, panel: nil).environment(\.paneLayout, pane)
             if await OffscreenWarm.host("hub nowPlaying\(pane ? " w8" : "")", hub, parts: 4) { done.insert(key) }
         }
+        for h in made where h != .nowPlaying && HomeLeave.shared.chosen == nil { await make(h, pane: pane, pushed: false) }
         await DetailWarm.run(pane: pane)
         if !Task.isCancelled { await Totals.warm() }
         // Last, folded or upright: the home a fold to landscape will show (Windows 8's hub), so the first fold doesn't
@@ -552,6 +552,33 @@ private struct PanIndicator: View {
         guard !Task.isCancelled, await HomeFormWarm.idle() else { return }
         await DetailWarm.run(pane: !pane, size: other)
         #endif
+    }
+}
+
+extension HubWarm {
+    // The hubs that can be made unseen: all they do as they appear is read the phone's own history.
+    static let made: [Hub] = [.nowPlaying, .charts, .history, .library]
+    // One of them in a layout, once a launch, while nothing is touched. `size`: the window's in the other posture.
+    static func make(_ h: Hub, pane: Bool, size: CGSize? = nil, pushed: Bool) async {
+        #if canImport(UIKit)
+        let key = "\(h.rawValue)|\(pane)"
+        guard made.contains(h), !done.contains(key) else { return }
+        // (Up to three times: a finger cuts it short.)
+        for _ in 0..<3 where !done.contains(key) {
+            guard !Task.isCancelled, await rest(pushed: pushed) else { return }
+            let hub = HubView(hub: h, panel: nil).environment(\.paneLayout, pane)
+            if await OffscreenWarm.host("hub \(h)\(pane ? " w8" : "")\(size == nil ? "" : ", the other layout")", hub, size: size, parts: 4, pushed: pushed) { done.insert(key) }
+        }
+        #endif
+    }
+    // What a fold or a turn will show of the hub that is open: its other layout, and that of the pages its rows open. Made for the
+    // first time inside the turn it took 5.4 s, 1.4 of empty ground and 3.9 of the old page, and 1.9 the next time (run 267,
+    // posture-inner 30.4 and 89.0). Home sees to its own.
+    static func other(_ h: Hub, pane: Bool) async {
+        let b = Win.bounds.size, long = max(b.width, b.height), short = min(b.width, b.height)
+        let size = pane ? CGSize(width: short, height: long) : CGSize(width: long, height: short)
+        await make(h, pane: !pane, size: size, pushed: true)
+        if !Task.isCancelled { await DetailWarm.run(pane: !pane, size: size) }
     }
 }
 
@@ -1128,10 +1155,11 @@ struct TileWords: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let small { Text(small.lowercased()).font(.zune(size: 15 * k)).foregroundStyle(Z.subtle).lineLimit(1) }
                 Text(big).font(.zune(size: 40 * k, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
-                Text(line).font(.zune(size: max(11, 16 * k), .regular)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
+                if !line.isEmpty { Text(line).font(.zune(size: max(11, 16 * k), .regular)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8) }
             }
-            .padding(.horizontal, 10 * k).padding(.top, 8 * k)
-            .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+            // At the tile's foot, where its picture is darkest (LiveTile); the picture is seen above them.
+            .padding(.horizontal, 10 * k).padding(.bottom, 8 * k)
+            .frame(width: g.size.width, height: g.size.height, alignment: .bottomLeading)
         }
     }
 }
@@ -1522,7 +1550,9 @@ struct ScrobbleLiveTile: View {
                 }
             } else { TileIcon(name: icon) }
         } back: {
-            TileWords(big: big, line: line)
+            // Not connected: its sign and that, no more; the page it opens says the rest.
+            if !connected { TileIcon(name: icon, onCover: true) }
+            TileWords(big: big, line: connected ? line : "")
         }
     }
 }

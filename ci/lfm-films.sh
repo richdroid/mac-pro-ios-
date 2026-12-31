@@ -5,6 +5,18 @@
 # repeats, and films that showed what another shows (home-swipe, home-now, home-pan beside home-wrap, home-peek-drag, tap-track,
 # pan-name, home-open-pan-nobg). What each film is for: /tmp/rot183-claims.md and warden-checklist.md.
 
+# A tile tapped 1, 2 and 5 s after Start is drawn at a launch, the first thing touched (a tap at a place, not at a name: the wait for
+# a name to stand still would be a second and a half of the time being measured). First with no kept picture of Start, as after
+# an update, then on the kept one. $1: the posture's end of the name, $2 the display, $3 the tile's place.
+films_first_tap() {
+  local w c
+  for w in 1 2 5; do
+    c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) && rm -rf "$c/Library/Caches/launch"
+    STEPS="ready=start-drawn:0 tap=$3:$w shot:3 shot:2" film first-tap-cold$w$1 $2 14 -hub home
+    STEPS="ready=start-drawn:0 tap=$3:$w shot:3 shot:2" film first-tap-kept$w$1 $2 14 -hub home
+  done
+}
+
 films_run() {
   sim_setup sim-app/LastFM.app
   ZIP=film-shots-$1.zip
@@ -132,6 +144,9 @@ films_upright() {
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film now-tile-medium-portrait 3 38 -hub home -nowSize medium
   STEPS="shot:6 aim=tile-now,0.45,0.5:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-friends,0.5,0.7:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-week,0.8,0.7:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
+  # The same with the page underneath left in the window, unseen, while another stands over it (UnderPage), beside the one above.
+  STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-keep-portrait 3 16 -hub charts -keepUnder YES
+  films_first_tap -portrait 3 0.13,0.645
   STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
   # Dates he chooses (run 198: after the chart the script pressed Back, which left Charts for Home, and tapped a tile there):
   # "from" opened, a day chosen, done; the chart of those days; "any time" again from Charts, and their report.
@@ -292,6 +307,7 @@ films_folded() {
   STEPS="slow:7 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll 1 26 -tab 0 -pose artist
   STEPS="slow:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 shot:1 push:2 shot:2" film scroll-foot 1 24 -tab 1
   STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10 shot:10" film launch-home 1 44 -hub home
+  films_first_tap "" 1 0.7575,0.7425
   STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" film launch-warm 1 30 -tab 0
   STEPS="shot:3 shot:2 shot:4" film collage-pick 1 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
   # The library's order by the phone's own ListPicker (it was iOS's menu): opened, the second (by name) chosen, the list in it.
@@ -348,6 +364,7 @@ films_open() {
   # first with whatever is kept, then again after it has been in the back, on the picture of the Windows 8 home as last
   # seen ("first frame: home as last seen" and "picture kept 951x669" in launch-launch-home-open.txt).
   STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10" film launch-home-open 3 36 -hub home
+  films_first_tap -open 3 0.5647,0.573
   # The now playing tile rising to each new song (12-24).
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film now-tile-open 3 44 -hub home -mockAdvance 9 -nowSize wide
   # The same with every picture four seconds late: the first section changes once a song, picture, ground and words together.

@@ -676,7 +676,7 @@ struct TopArtistLiveTile: View {
             let pic = ArtistPhotos.shared.tile(a.name)
                 ?? store.recent.first { Names.now($0.artist) == a.name && !$0.album.isEmpty && $0.art.key != store.shown?.art.key && $0.art.key != cover.key }?.art ?? cover
             LiveTile(id: "topArtist", name: "top artist", motion: .peek, fill: tileColor(cover),
-                     w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true, backdrop: pic)) {
+                     w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true, backdrop: pic), whole: "top artist, \(a.name)") {
                 // Another record's picture on its way: their cover meanwhile, if it is in hand.
                 TileCover(ref: pic, px: 600, then: cover)
             } back: {

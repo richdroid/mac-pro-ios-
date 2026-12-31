@@ -350,6 +350,7 @@ struct ChartsTab: View {
     let top: Int
     @Environment(\.paneLayout) private var pane
     @Environment(\.openRoute) private var open
+    @Environment(\.offscreen) private var offscreen
     @State private var all = false
     // The kinds and "any time" on two rows (folded, no room beside Back for both): the pivot gives the accessory both rows.
     @State private var kindStacked = false
@@ -472,7 +473,7 @@ struct ChartsTab: View {
         }
         .onAppear { m.appear(); if let i = pages.firstIndex(of: m.period), i != page { page = i } }
         // His pages warmed while Charts rests (#33: the films, and he, tap a row here first).
-        .task(id: pane) { try? await Task.sleep(nanoseconds: 2_000_000_000); await DetailWarm.run(pane: pane) }
+        .task(id: pane) { guard !offscreen else { return }; try? await Task.sleep(nanoseconds: 2_000_000_000); await DetailWarm.run(pane: pane) }
         .onChange(of: page) { _, i in if i < pages.count, pages[i] != m.period { m.period = pages[i] } }
         .onChange(of: m.period) { _, p in all = false; if let i = pages.firstIndex(of: p), i != page { page = i } }
         .onChange(of: m.kind) { _, _ in all = false }
@@ -481,7 +482,7 @@ struct ChartsTab: View {
         .task {
             // The build's poses for a custom from-to (#61, run 164 review: no still showed a chart or collage for one): dec 1
             // to dec 12 of this year, named as the any-time page names it, on its own pivot page.
-            if Pose.name == "range" || Pose.name == "range-collage" {
+            if !offscreen, Pose.name == "range" || Pose.name == "range-collage" {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 let t = LocalDay.today, y = LocalDay.parts(t).year
                 let lo = LocalDay.key(year: y, month: 12, day: 1), hi = min(LocalDay.key(year: y, month: 12, day: 12), t)
@@ -492,7 +493,7 @@ struct ChartsTab: View {
             }
             // Once a launch: this task begins again each time Charts comes back in front, so the pose opened "any time" again
             // 2 s after every choice made on it, and no film ever showed the chosen stretch's chart at rest (run 185, second review).
-            guard Pose.name == "weeks", !Self.posedWeeks else { return }
+            guard !offscreen, Pose.name == "weeks", !Self.posedWeeks else { return }
             Self.posedWeeks = true
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             for _ in 0..<20 where PushTurn.shared.busy { try? await Task.sleep(nanoseconds: 300_000_000) }

@@ -211,6 +211,7 @@ struct PanoramaStrip: UIViewControllerRepresentable {
         apply(p, span: (p, p))
         if view.window != nil { for v in made { v.setNeedsLayout(); v.layoutIfNeeded() } }
         LaunchLog.mark("home made over its ground")
+        FilmReady.mark("start-drawn")
     }
     // Made after launch: the first staged section waits until the new home is on screen and the posture's still has gone.
     private var stageLate = false

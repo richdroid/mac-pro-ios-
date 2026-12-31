@@ -1570,6 +1570,14 @@ do {
     check(TileStandRule.picture(nil) == nil && TileStandRule.picture("") == nil, "tile: no address is no picture (a profile with none has its sign and name)")
 }
 do {
+    // A cover on its way has the plain ground in its place, never the colour made from its name (it is not the cover's).
+    typealias C = CoverStandRule
+    check(!C.named(address: true, none: false, failed: false), "cover: on its way, its place is plain ground")
+    check(!C.named(address: false, none: false, failed: false), "cover: no address yet, but one may be found: plain ground")
+    check(C.named(address: true, none: false, failed: true) && C.named(address: false, none: true, failed: false), "cover: known not to come, the name stands there")
+    check(!TideRule.shows(months: 0) && !TideRule.shows(months: 2) && TideRule.shows(months: 3), "tide: two months are no tide, three are")
+}
+do {
     // Scroll places: a pushed page's sections go with the page; two pages of one name keep their own.
     check(ScrollRule.gone("push2|artist x|wp|390", now: 2, left: 3) && !ScrollRule.gone("push1|artist x|wp|390", now: 2, left: 3), "scroll: Back takes the places of the page it leaves, and no other")
     check(!ScrollRule.gone("push10|a", now: 1, left: 2) && ScrollRule.gone("push10|a", now: 9, left: 11), "scroll: push1 is never push10")

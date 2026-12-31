@@ -466,6 +466,9 @@ struct W8TiltBody<L: View>: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                 MainActor.assumeIsolated {
                     if let self, self.serial == id, self.quiet, !self.calm { self.calm = true }
+                    #if canImport(UIKit)
+                    UnderPage.settle()
+                    #endif
                 }
             }
         }
@@ -774,7 +777,14 @@ extension EnvironmentValues {
     // `ground`: the ground of the page that opens, when it is known at the tap (a detail page's: PageGround from the row's own
     // cover). It lies under the leaving page from the tap on, so what the turn-out uncovers is the new page's ground and never
     // black (run 185 review, finding 2: the name alone on black for 0.30-0.40 s; his 12-02 ruling allows 0.15 s).
-    func forward(_ what: String, waitsForPage: Bool = false, ground: (() -> AnyView)? = nil, _ move: @escaping () -> Void) { run(what, out: 50, in: -80, waits: waitsForPage, ground: ground, move) }
+    // `front`: the cover in front on that page, and whether the page is a song's (CoverAhead).
+    func forward(_ what: String, waitsForPage: Bool = false, ground: (() -> AnyView)? = nil, front: (ref: ArtRef, song: Bool)? = nil, _ move: @escaping () -> Void) {
+        self.front = front
+        run(what, out: 50, in: -80, waits: waitsForPage, ground: ground, move)
+    }
+    private var front: (ref: ArtRef, song: Bool)?
+    // The cover that came with the title, while it is on the glass.
+    private var ahead: UIView?
     // `ground` on Back: the ground of the page he goes back to. Upright, what the leaving page uncovered was pure black for 0.3 to 0.4 s
     // while that page was laid out (run 207, tap-twice-portrait 59.8-60.1).
     func back(ground: (() -> AnyView)? = nil, _ move: @escaping () -> Void) { run("back", out: -80, in: 50, waits: false, ground: ground, move) }
@@ -788,6 +798,8 @@ extension EnvironmentValues {
     private func run(_ what: String, out: CGFloat, in angle: CGFloat, waits: Bool, ground given: (() -> AnyView)?, _ move: @escaping () -> Void) {
         // Open flat a hub comes over black, as Windows 8's own did (run 179 review #38); its ground is for the phone's turn.
         let ground = what == "hub" && W8.on ? nil : given
+        let front = self.front
+        self.front = nil; ahead = nil
         let enteredAt = CACurrentMediaTime(), enteredAtCPU = ThreadCPU.ms()
         // The lift that made this tap, if it is the one just seen (else the tap came from code: measured from here).
         liftedAt = TouchClock.shared.liftedAt.flatMap { enteredAt - $0 < 0.5 && enteredAt >= $0 ? $0 : nil } ?? enteredAt
@@ -925,7 +937,14 @@ extension EnvironmentValues {
                     outAt = at
                     continuumOut(box, at: at)
                     f.leave(at: at)
-                    f.rise(to: NameFlight.letters(mark), at: at + Continuum.nameOut)
+                    let p = NameFlight.letters(mark)
+                    f.rise(to: p, at: at + Continuum.nameOut)
+                    // And the cover with it (CoverAhead), where the ground it stands on is laid too.
+                    if let front, ground != nil, let c = CoverAhead.view(front.ref, at: CoverAhead.place(song: front.song, width: win.bounds.width, left: win.safeAreaInsets.left, foot: p.y + f.line), in: win.bounds.size) {
+                        sh.addSubview(c)
+                        CoverAhead.grow(c, at: at + Continuum.nameOut)
+                        ahead = c
+                    }
                     firstMotion = 0.01
                 } else {
                     // Where this window's titles stand is not known yet (the first page ever opened at this size, before the
@@ -972,6 +991,14 @@ extension EnvironmentValues {
         let committed = CACurrentMediaTime()
         HitchLog.shared.note(String(format: "turn %@ first motion with the render server %.0f ms after the lift (the tap reached us at %.0f, pictures %.0f, set up %.0f, of it the name's letters %.0f)", what,
                                     (committed - liftedAt) * 1000, (enteredAt - liftedAt) * 1000, (started - enteredAt) * 1000, (committed - started) * 1000, max(0, lettered - started) * 1000))
+        // The keyboard goes as the page he chose from goes, by its own motion. It was let go when the page under it had left the
+        // screen, half a second later: it stood over the page that opened and was cut away in one frame (run 267,
+        // type-search-portrait 67.95 to 68.40).
+        if KeyboardPlace.shared.frame != nil {
+            win.endEditing(true)
+            CATransaction.flush()
+            HitchLog.shared.note(String(format: "turn %@ keyboard let go %.0f ms after the lift", what, (CACurrentMediaTime() - liftedAt) * 1000))
+        }
         // Told only now that a turn is on: the pages that listen (every figure's entrance) are drawn again for it, and that
         // is after the first motion has gone to the render server, not before it.
         TurnState.shared.busy()
@@ -989,7 +1016,7 @@ extension EnvironmentValues {
             host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             host.view.backgroundColor = .black
             host.view.isUserInteractionEnabled = false
-            sh.addSubview(host.view)
+            sh.insertSubview(host.view, at: 0)
             host.view.layoutIfNeeded()
             groundHost = host
             // Continuum's page grows over this ground and draws none of its own until it has landed (PageGround).
@@ -1171,7 +1198,11 @@ extension EnvironmentValues {
             if outAt == nil { continuumOut(box, at: t0); f.leave(at: t0) }
             let outStart = outAt ?? t0
             outAt = nil
-            let plan = Continuum.plan(pageReady: t0 - outStart)
+            // With its cover there already, grown from the moment the title came (CoverAhead), the page is that same page: it grows with
+            // the cover from wherever the cover has got to, and when it is built after that has come to rest it fades in over it.
+            let cover = ahead
+            ahead = nil
+            let plan = Continuum.plan(pageReady: cover == nil ? t0 - outStart : 0)
             let begin = outStart + plan.pageAt
             // The title where the page really has it, found in the page's own views.
             if let mark = TitleMarkView.find(in: v) {
@@ -1196,9 +1227,30 @@ extension EnvironmentValues {
                 let host = groundHost
                 groundHost = nil
                 if TurnState.shared.grows { clear = .some(v.backgroundColor); v.backgroundColor = .clear }
-                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + Continuum.inTime + 0.1) { sh.removeFromSuperview(); _ = host }
+                // (Taken off one view and put on another, its motion may have been left behind.)
+                if let cover {
+                    CoverAhead.grow(cover, at: begin)
+                    // Where the page really has it.
+                    if let pic = cover.subviews.first, let mark = CoverMarkView.find(in: v) {
+                        let r = mark.convert(mark.bounds, to: v), was = pic.frame
+                        HitchLog.shared.note(String(format: "turn cover sent %.1f, %.1f from its place, %.1f wider", was.minX - r.minX, was.minY - r.minY, was.width - r.width))
+                        if r.width > 20 { pic.frame = r }
+                    }
+                }
+                let stays = max(begin + Continuum.inTime, cover == nil ? 0 : CACurrentMediaTime() + W8.fadeIn + 0.1)
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, stays - CACurrentMediaTime()) + 0.1) { sh.removeFromSuperview(); _ = host }
             } else { sh?.removeFromSuperview(); groundHost = nil; TurnState.shared.grown() }
             let from = CACurrentMediaTime()
+            // Built after its cover came: the rest of it fades in over that, where it stands.
+            let late = cover != nil && begin < from
+            if late {
+                let o = CABasicAnimation(keyPath: "opacity")
+                o.fromValue = 0; o.toValue = 1
+                o.beginTime = from; o.duration = W8.fadeIn; o.fillMode = .backwards
+                v.layer.add(o, forKey: "cIn")
+            }
+            // When the page is at rest and whole.
+            let rests = max(begin + Continuum.inTime, late ? from + W8.fadeIn + 0.05 : 0)
             if begin > from {
                 let o = CABasicAnimation(keyPath: "opacity")
                 o.fromValue = 0; o.toValue = 0
@@ -1214,12 +1266,12 @@ extension EnvironmentValues {
             g.fillMode = .backwards
             g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             v.layer.add(g, forKey: "cGrow")
-            TurnState.shared.arrive(at: begin)
+            TurnState.shared.arrive(at: max(begin, late ? from : 0))
             CATransaction.commit()
             CATransaction.flush()
             // The page's own title takes over once the title that came and the page are both at rest.
-            if f.goal == nil { f.drop() } else { f.land(at: outStart + plan.landsAt + 0.02, page: v) }
-            let land = (begin - CACurrentMediaTime()) + Continuum.inTime
+            if f.goal == nil { f.drop() } else { f.land(at: max(outStart + plan.landsAt, rests) + 0.02, page: v) }
+            let land = rests - CACurrentMediaTime()
             let cleared = clear
             // (The landing speaks for this turn alone: asked for at its own time, it called the turn after it landed,
             // quiet, and what that one held back was built into its moving frames.)
@@ -1234,7 +1286,8 @@ extension EnvironmentValues {
             TurnState.shared.quiet(after: max(0, land) + 0.6)
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
-            HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms, %@", label, (begin - started) * 1000, plan.together ? "with its title" : String(format: "%.0f ms after its title began", (plan.pageAt - plan.titleAt) * 1000)))
+            if cover != nil { HitchLog.shared.note(String(format: "turn %@ cover in at %.0f ms, with its title; the rest of the page at %.0f ms, %.0f ms after it", label, (begin - started) * 1000, (max(begin, from) - started) * 1000, max(0, from - begin) * 1000)) }
+            else { HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms, %@", label, (begin - started) * 1000, plan.together ? "with its title" : String(format: "%.0f ms after its title began", (plan.pageAt - plan.titleAt) * 1000))) }
             // What the main thread was at from the tap to here, written out while it is still known (films only).
             let tapped = started
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { StallSampler.shared.flush(since: tapped - 0.4) }
@@ -1515,7 +1568,7 @@ extension EnvironmentValues {
         return CATransform3DConcat(r, p)
     }
     #else
-    func forward(_ what: String, waitsForPage: Bool = false, ground: (() -> AnyView)? = nil, _ move: @escaping () -> Void) { move() }
+    func forward(_ what: String, waitsForPage: Bool = false, ground: (() -> AnyView)? = nil, front: (ref: ArtRef, song: Bool)? = nil, _ move: @escaping () -> Void) { move() }
     func back(_ move: @escaping () -> Void) { move() }
     func pageReady() {}
     #endif
@@ -1916,6 +1969,37 @@ struct W8PairPicker: View {
 }
 
 #if canImport(UIKit)
+// A trial, for the films alone (-keepUnder YES; off everywhere else): the first frame of a swipe back is long because the system
+// takes the page underneath out of the window while another is open, and puts it back, laid out and drawn again whole, in the frame
+// the swipe begins (_UINavigationParallaxTransition _animateOrCreatePropertyAnimatorForTransition: in
+// nearly every sample of the stall, edge-back-portrait). Here that page waits hidden in the window instead, so the swipe only moves it.
+@MainActor enum UnderPage {
+    static let on = UserDefaults.standard.bool(forKey: "keepUnder")
+    private static var box: UIView?
+    private static var listens = false
+    static func settle() {
+        guard on else { return }
+        if !listens {
+            listens = true
+            NotificationCenter.default.addObserver(forName: NavTransit.ended, object: nil, queue: .main) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { settle() } }
+            }
+        }
+        guard let nav = TopBar.navigation(), nav.transitionCoordinator == nil, !PushTurn.shared.busy, !PostureStill.shared.isUp else { return }
+        let all = nav.viewControllers
+        let under = all.count > 1 ? all[all.count - 2].viewIfLoaded : nil
+        if let b = box, b.subviews.first !== under { b.subviews.forEach { $0.removeFromSuperview() }; b.removeFromSuperview(); box = nil }
+        guard box == nil, let under, under.window == nil, under.superview == nil else { return }
+        let b = UIView(frame: nav.view.bounds)
+        b.isHidden = true
+        b.isUserInteractionEnabled = false
+        b.accessibilityElementsHidden = true
+        nav.view.insertSubview(b, at: 0)
+        b.addSubview(under)
+        box = b
+        HitchLog.shared.note("page underneath kept in the window")
+    }
+}
 // A page title's place, marked in the page's own views (continuum's flight, F25): found by walking the page pushed, so no
 // other page's title can stand in for it.
 final class TitleMarkView: UIView {
@@ -1933,6 +2017,24 @@ final class TitleMarkView: UIView {
         }
         return best?.0
     }
+}
+// Where a page's cover in front lies, marked the same way (CoverAhead).
+final class CoverMarkView: UIView {
+    static func find(in root: UIView) -> UIView? {
+        var stack: [UIView] = [root]
+        while let v = stack.popLast() {
+            if v is CoverMarkView { return v.bounds.width > 20 ? v : nil }
+            stack.append(contentsOf: v.subviews)
+        }
+        return nil
+    }
+}
+struct CoverMark: UIViewRepresentable {
+    func makeUIView(context: Context) -> CoverMarkView {
+        let v = CoverMarkView(); v.isUserInteractionEnabled = false; v.backgroundColor = .clear
+        return v
+    }
+    func updateUIView(_ v: CoverMarkView, context: Context) {}
 }
 struct TitleMark: UIViewRepresentable {
     func makeUIView(context: Context) -> TitleMarkView {

@@ -706,7 +706,15 @@ struct WPPaging: ScrollTargetBehavior {
             // WP7's HubTileService (Silverlight Toolkit, WindowsPhone71, HubTileService.cs:22-79, 248-305): the first tick after
             // 2500 ms; each picks one tile at random from those free to move and moves it; that tile then sits out the next three
             // ticks (WaitingPipelineSteps); the next tick comes 100 ms to 3 s later, in tenths of a second (Next(1, 31) * 100 ms).
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            // Those 2500 ms count from when Start has come to rest: still, and its frames no longer late. Counted from when it
+            // was made they ran out while it was still coming in, and a tile was mid-turn as the page first stood there.
+            var calm = Date(), began = Date()
+            while !Task.isCancelled, Date().timeIntervalSince(calm) < 2.5 {
+                let t = Date()
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if Self.still { calm = Date(); began = Date() }
+                else if Date().timeIntervalSince(t) > 0.2, Date().timeIntervalSince(began) < 10 { calm = Date() }
+            }
             var stalled: [String: Int] = [:]
             while !Task.isCancelled, let self {
                 for (k, v) in stalled { if v <= 0 { stalled[k] = nil } else { stalled[k] = v - 1 } }
@@ -810,9 +818,12 @@ struct LiveTile<Front: View, Back: View>: View {
     // Its Windows 8.1 face (W8 mode): the official templates instead of WP7's words (Richard, 12-04 on the open-flat Start:
     // "these tiles look nothing like windows 8 … the colored text only tiles r literally knockoff territory").
     var w8Face: W8Face? = nil
-    // The back's words stand on the picture's own dark colour, flat, with the tile's name at their foot, as Windows Phone's flip
-    // tile had them (jj206971); else on the picture, darkened evenly.
+    // The back's words with the tile's name at their foot, as Windows Phone's flip tile had them (jj206971), on the picture darkened
+    // evenly; else the words alone at the foot, the picture darkened under them and clearer above. (They stood on the
+    // picture's dark colour, flat, from 12-24: a tile's face is never words on a colour.)
     var flat = false
+    // The name with what it names ("top artist, ..."), on the picture's face where that fits whole.
+    var whole: String? = nil
     // Hears each side as it comes up, so the hidden one can be made ready.
     var turned: ((Int) -> Void)? = nil
     @ViewBuilder let front: () -> Front
@@ -870,7 +881,9 @@ struct LiveTile<Front: View, Back: View>: View {
                     ZStack {
                         base
                         if let b = w8Face?.backdrop { BackCover(ref: b) } else { front().frame(width: g.size.width, height: h).clipped() }
-                        Color.black.opacity(w8Face?.backdrop != nil ? 0.66 : 0.8)
+                        // (0.8 with a backdrop too: at 0.66 the words had the contrast and still couldn't be read over a cover of
+                        // dots, run 267, home-pan-portrait 40 to 70. The picture itself stands whole right under them.)
+                        Color.black.opacity(0.8)
                         back()
                     }
                         .frame(width: g.size.width, height: h)
@@ -888,6 +901,7 @@ struct LiveTile<Front: View, Back: View>: View {
     }
     // One face: the picture (and, for the back, its words over it darkened) with the tile's name at its foot.
     @ViewBuilder private func side(front isFront: Bool, _ g: GeometryProxy, named: Bool = true) -> some View {
+        let name = isFront ? whole.flatMap { TileNames.width($0, WP.pt(17)) + 20 <= g.size.width ? $0 : nil } ?? self.name : self.name
         ZStack(alignment: .bottomLeading) {
             let ground = (w8 && fill != .clear ? W8Theme.tile(id) : fill)
             ground
@@ -906,12 +920,14 @@ struct LiveTile<Front: View, Back: View>: View {
                 // The back's words on a picture darkened (WP8's flip tile and its BackBackgroundImage), never words on a flat
                 // colour (Richard, 12-08: "the text only tiles look stupid"): the tile's own backdrop (one cover, never its bars or
                 // its mosaic: run 135 gate, the bars and a ghost "769" read through the words). No picture yet: the solid ground.
-                if flat, let b = w8Face?.backdrop {
-                    NowFace.ground(b, playing: true)
-                } else if let b = w8Face?.backdrop {
+                if let b = w8Face?.backdrop {
                     BackCover(ref: b)
-                    // Light enough that it is still seen to be a picture.
-                    Color.black.opacity(0.62)
+                    // Light enough that it is still seen to be a picture; under the words never less than 0.6 (white on a white
+                    // cover is 4.5:1 at 0.56).
+                    if flat { Color.black.opacity(0.6) } else {
+                        LinearGradient(stops: [.init(color: .black.opacity(0.2), location: 0), .init(color: .black.opacity(0.6), location: 0.24), .init(color: .black.opacity(0.68), location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
                 } else {
                     (ground == .clear ? Z.magenta : ground).mix(with: .black, by: 0.45)
                 }

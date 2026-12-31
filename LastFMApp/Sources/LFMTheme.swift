@@ -805,8 +805,27 @@ enum Diag {
         guard link != nil else { return }
         lines.append(String(format: "t %5.1f ", last - began) + s)
     }
+    // The app behind others: no frames are asked for, so none were late. Counted as one, the three seconds the dots-return film is
+    // away were its "2973 ms frame", and the close of the hold-tag film its 2900 (run 267, folded).
+    private var watches = false
+    private func watchAway() {
+        guard !watches else { return }
+        watches = true
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.away = true }
+        }
+    }
+    private var away = false
     @objc private func tick(_ l: CADisplayLink) {
         let now = l.timestamp
+        watchAway()
+        // (The first frame after it: whatever is slow in coming back is in the frames that follow.)
+        if away, last > 0, UIApplication.shared.applicationState != .background {
+            away = false
+            lines.append(String(format: "t %5.1f back after %.0f ms behind other apps", now - began, (now - last) * 1000))
+            last = now; mark = now; second = (0, 0, 0, 0)
+            return
+        }
         let interval = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
         StallSampler.beat = now
         guard last > 0 else { last = now; began = now; mark = now; StallSampler.origin = now; return }

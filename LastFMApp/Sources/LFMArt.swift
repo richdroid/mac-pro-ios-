@@ -81,12 +81,11 @@ final class ArtStore: @unchecked Sendable {
     // How much of it to keep decoded (MemoryBudget): lowered, what is over goes at once.
     func keep(megabytes: Int) { images.totalCostLimit = megabytes * 1024 * 1024 }
 
-    // Only what's in memory: for a view's first frame, so a cover seen before is there at once, never faded in again.
     // Whether it is known that no picture will come for it: no address of its own, and the store asked before and without one.
     func none(_ ref: ArtRef) -> Bool {
-        guard ref.url == nil else { return false }
-        return ref.isPhoto || LastFM.shared.mock || lock.withLock { itunes[ref.key]?.isEmpty ?? false }
+        ref.isPhoto || LastFM.shared.mock || lock.withLock { itunes[ref.key]?.isEmpty ?? false }
     }
+    // Only what's in memory: for a view's first frame, so a cover seen before is there at once, never faded in again.
     func cached(_ ref: ArtRef, px: Int) -> CGImage? { images.object(forKey: "\(ref.key)@\(px)" as NSString)?.image }
     // The largest other size of it already decoded (the sizes the app draws covers at), for a first frame.
     func cachedNear(_ ref: ArtRef, px: Int) -> CGImage? {
@@ -552,7 +551,7 @@ struct ArtView: View {
     }
     var body: some View {
         ZStack {
-            if under == nil, stand { Stand(ref: ref, none: lost == ref || ArtStore.shared.none(ref)) }
+            if under == nil, stand { Stand(ref: ref, none: CoverStandRule.named(address: ref.url != nil, none: ref.url == nil && ArtStore.shared.none(ref), failed: lost == ref)) }
             if let under { Image(decorative: under, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill) }
             if let image {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill)

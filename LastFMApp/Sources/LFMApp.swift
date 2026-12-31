@@ -187,7 +187,7 @@ struct RootView: View {
             if case .artist(let a) = g.route { ArtistPage.prefetch(a) }
             // The page's own ground, known from the row he pressed: under the leaving page from the tap (LFMTap.swift).
             let ground = g.route.ground
-            PushTurn.shared.forward("page", waitsForPage: true, ground: { AnyView(PageGround(ref: ground, laid: true)) }) {
+            PushTurn.shared.forward("page", waitsForPage: true, ground: { AnyView(PageGround(ref: ground, laid: true)) }, front: g.route.front.map { ($0, g.route.isSong) }) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { stack.wrappedValue.append(.page(g)) }
             }
@@ -501,10 +501,12 @@ struct HubView: View {
         .onAppear { if !offscreen { FilmReady.mark("hub-\(hub.rawValue)") } }
         // The pages its rows open, made while it rests, when it is the first thing opened (Home and Charts see to it themselves).
         .task(id: pane) {
-            guard !offscreen, hub != .charts else { return }
+            guard !offscreen else { return }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             #if canImport(UIKit)
-            if !Task.isCancelled { await DetailWarm.run(pane: pane) }
+            if !Task.isCancelled, hub != .charts { await DetailWarm.run(pane: pane) }
+            // Then what a fold or a turn will show of it.
+            if !Task.isCancelled { await HubWarm.other(hub, pane: pane) }
             #endif
         }
         .background { if hub == .nowPlaying { NowBackdrop(song: Store.shared.shown) } else { Backdrop(ref: Ground.hubs.pick?.ref) } }

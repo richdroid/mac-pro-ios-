@@ -350,6 +350,26 @@ private struct AboveKeyboard: ViewModifier {
         return [w.convert(frame, from: w.screen.coordinateSpace).minY, frame.minY].first { $0 > 40 && $0 < w.bounds.height - 40 }
     }
 }
+// The ground behind the keyboard on a page of rows. Windows Phone's keyboard was a solid dark board; the system's is glass, and
+// the rows under it showed through its keys. Pinned to the window's own keyboard guide, so it comes, goes and follows a drag with it.
+struct KeyboardGround: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(), plate = UIView()
+        v.isUserInteractionEnabled = false
+        plate.backgroundColor = .black
+        plate.translatesAutoresizingMaskIntoConstraints = false
+        v.addSubview(plate)
+        // Down, it has no height: its top is the page's own foot, not the safe area's.
+        v.keyboardLayoutGuide.usesBottomSafeArea = false
+        NSLayoutConstraint.activate([
+            plate.leadingAnchor.constraint(equalTo: v.leadingAnchor), plate.trailingAnchor.constraint(equalTo: v.trailingAnchor),
+            plate.topAnchor.constraint(equalTo: v.keyboardLayoutGuide.topAnchor), plate.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+        ])
+        return v
+    }
+    func updateUIView(_ v: UIView, context: Context) {}
+}
+extension View { func keyboardGround() -> some View { overlay { KeyboardGround().ignoresSafeArea() } } }
 private struct AboveKeyboardProbe: UIViewRepresentable {
     let typing: Bool
     let text: String
@@ -471,6 +491,8 @@ private struct AboveKeyboardProbe: UIViewRepresentable {
         if news, typing { v.watch() }
     }
 }
+#else
+extension View { func keyboardGround() -> some View { self } }
 #endif
 
 struct TasteAsk: View {

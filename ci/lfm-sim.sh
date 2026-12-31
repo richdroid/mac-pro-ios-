@@ -403,8 +403,8 @@ film_once() {
       # After its wait, waits (up to 45 s more) for the app to say a page is up with its content (Caches/ready.txt,
       # FilmReady.mark), so a slow host's gestures never come before the page (run 140: Charts' pans hit the launch).
       ready) c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null); n=0
-        while ! grep -qx "${arg}" "$c/Library/Caches/ready.txt" 2>/dev/null && [ $n -lt 90 ]; do sleep 0.5; n=$((n + 1)); done
-        echo "ready $name $arg after $((n / 2)) s"; [ $n -ge 90 ] && echo "::warning::READY TIMEOUT $name $arg";;
+        while ! grep -qx "${arg}" "$c/Library/Caches/ready.txt" 2>/dev/null && [ $n -lt 225 ]; do sleep 0.2; n=$((n + 1)); done
+        echo "ready $name $arg after $((n / 5)) s"; [ $n -ge 225 ] && echo "::warning::READY TIMEOUT $name $arg";;
       # (SX1, SX2: a wider swipe for a film that is not about the swipe itself and must be on the next page whatever the
       # runner does to it. 0.8 to 0.2 moves a pivot 0.56 of a page, let go at rest, with half a page the line: run 217's
       # edge-back-pivot got the drag's first quarter second late, followed 0.44 and sprang back, "land 0 drag 0.44 v 0.00".)
@@ -451,7 +451,7 @@ film_once() {
   hitches $name
   # How long each tap waited, in the app's own words, for the run's summary: when the first thing moved ("answers at") and
   # when the page that comes began to ("moves at"), for hubs, pages and Back.
-  grep -hoE "turn (hub|page|back) (answers at|moves at|w8 moves at|continuum moves at|continuum back moves at|page in at) [0-9]+ ms" dist/hitches-$name.txt 2>/dev/null | sed "s/^/MOVES $name: /" >> dist/lands.txt || true
+  grep -hoE "turn (hub|page|back) (answers at|moves at|w8 moves at|continuum moves at|continuum back moves at|page in at|cover in at) [0-9]+ ms(, with its title; the rest of the page at [0-9]+ ms)?" dist/hitches-$name.txt 2>/dev/null | sed "s/^/MOVES $name: /" >> dist/lands.txt || true
   # A long drag (a page dragged back from the edge), in numbers: for every press of a second or more that travelled 100 pt, the
   # frames drawn in each whole second under the finger (least and mean, of the 60 a second the simulator draws), the longest
   # frame, and how many times a second a page was laid out again ("laid": near none when the pages rest as they move). The

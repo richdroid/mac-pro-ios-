@@ -327,8 +327,7 @@ struct CycleTile: View {
         if cards.isEmpty {
             LiveTile(id: id, name: name, fill: bare ?? Z.magenta, w8Face: W8Face(icon: icon)) { TileIcon(name: icon, tile: id) } back: { TileIcon(name: icon) }
         } else {
-            // The picture and the tile's name; turned over, who and what, on a flat ground of the picture's own dark colour. (Up to
-            // four lines and a face lay on the picture itself until 12-24.)
+            // The picture and the tile's name; turned over, who and what, on the same picture darkened (LiveTile).
             let front = cards[a % cards.count], words = cards[said % cards.count]
             LiveTile(id: id, name: name, fill: tileColor(front.ref),
                      w8Face: W8Face(icon: icon, header: words.title, body: words.line + (words.more.isEmpty ? "" : "\n" + words.more) + (words.note.isEmpty ? "" : "\n" + words.note), picture: true, backdrop: words.ref),
@@ -350,7 +349,7 @@ struct CycleTile: View {
         Task { _ = await ArtStore.shared.image(to, px: 400); _ = await ArtStore.shared.palette(loading: to) }
     }
 }
-// The back of such a tile on the phone: words top left, the first line larger, all full white; a friend's own picture at the foot.
+// The back of such a tile on the phone: words over the tile's name at its foot, the first line larger, all full white; a friend's own picture at the foot.
 struct CardWords: View {
     let card: TileCard
     var body: some View {
@@ -363,7 +362,7 @@ struct CardWords: View {
                 said(a, b, 1, 1, more: false)
             }
             .padding(.horizontal, 10).padding(.top, h * 0.045)
-            .frame(width: g.size.width, height: max(1, g.size.height - 27), alignment: .topLeading)
+            .frame(width: g.size.width, height: max(1, g.size.height - 27), alignment: .bottomLeading)
             .clipped()
             if let f = card.face {
                 ArtView(f, px: 120, corner: 0).frame(width: 28, height: 28).padding(7)

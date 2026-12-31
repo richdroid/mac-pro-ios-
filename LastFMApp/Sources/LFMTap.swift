@@ -17,6 +17,15 @@ extension Route {
         case .track(let s): GroundKept.track(s.artist, s.title)
         }
     }
+    // The cover in front on the page a route opens, as the page itself will have it in its first frame.
+    @MainActor var front: ArtRef? {
+        switch self {
+        case .artist(let a): return ArtistPage.kept[a]?.cover ?? Seed.art[a]
+        case .album(let a, let l): return ArtRef(artist: a, album: l, url: Seed.art[a + "|" + l]?.url)
+        case .track(let s): return s.art
+        }
+    }
+    var isSong: Bool { if case .track = self { true } else { false } }
     @MainActor var ground: ArtRef? {
         if let k = GroundKept.shared[groundKey] { return k }
         switch self {
