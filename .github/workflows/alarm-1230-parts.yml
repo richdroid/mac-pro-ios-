@@ -12,8 +12,8 @@ concurrency:
 jobs:
   ring:
     env:
-      PART: ${{ fromJSON('{"alarm-1230-lost":"lost","alarm-1230-away":"away","alarm-1230-hands":"hands","alarm-1230-switch":"switch","alarm-1230-more":"more","alarm-1230-fingers":"fingers"}')[github.ref_name] }}
-      SCENES: ${{ fromJSON('{"alarm-1230-lost":"b-up w-folded w-up","alarm-1230-away":"n-folded n-up o-up","alarm-1230-hands":"z-folded y-folded z-up y-up z-flat y-flat a-flat k-flat p-flat","alarm-1230-switch":"s-folded s-up","alarm-1230-more":"p-up a-up p-folded","alarm-1230-fingers":"c-up o-up"}')[github.ref_name] }}
+      PART: ${{ fromJSON('{"alarm-1230-lost":"lost","alarm-1230-emptied":"emptied","alarm-1230-away":"away","alarm-1230-hands":"hands","alarm-1230-switch":"switch","alarm-1230-more":"more","alarm-1230-fingers":"fingers"}')[github.ref_name] }}
+      SCENES: ${{ fromJSON('{"alarm-1230-lost":"w-up w-folded","alarm-1230-emptied":"b-up w-folded w-up","alarm-1230-away":"n-folded n-up o-up","alarm-1230-hands":"z-folded y-folded z-up y-up z-flat y-flat a-flat k-flat p-flat","alarm-1230-switch":"s-folded s-up","alarm-1230-more":"p-up a-up p-folded","alarm-1230-fingers":"c-up o-up"}')[github.ref_name] }}
     runs-on: xcode-27
     timeout-minutes: 200
     steps:
@@ -36,13 +36,13 @@ jobs:
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
       # Build 364 as it is on the phone, and this one, each with a hook that takes iOS's alarms away without the app's lists knowing.
       - name: The two builds that lose their alarms
-        if: env.PART == 'lost' || env.PART == 'switch'
+        if: env.PART == 'lost' || env.PART == 'emptied' || env.PART == 'switch'
         run: |
           set -o pipefail
           git worktree add -q ../hook HEAD
           git fetch -q --depth 1 https://github.com/richdroid/mac-pro-ios-.git e78d162e811c0facd430acdb80a5e47d7dd0d811
-          [ $PART = lost ] && git worktree add -q ../old FETCH_HEAD
-          for w in hook $([ $PART = lost ] && echo old); do
+          [ $PART != switch ] && git worktree add -q ../old FETCH_HEAD
+          for w in hook $([ $PART != switch ] && echo old); do
             cd "$GITHUB_WORKSPACE/../$w"
             python3 "$GITHUB_WORKSPACE/ci/ring-lose.py"
             swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
