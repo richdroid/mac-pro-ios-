@@ -1,13 +1,13 @@
-name: A ring, however the phone was left (alarm-1230)
+name: A ring, however the phone was left (alarm-1230b)
 # Branch-only. The Chumby app as it is delivered, against a stand-in Chumby that rings by the clock and really stops, with the
 # iPhone's own backup alarms set for real, filmed; the scenes are shared out over the machines (ci/alarm-films.sh).
 on:
   push:
-    branches: [alarm-1230]
+    branches: [alarm-1230b]
 permissions:
   contents: write
 concurrency:
-  group: alarm-1230
+  group: alarm-1230b
   cancel-in-progress: true
 jobs:
   ring:
@@ -15,13 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: lost, scenes: "b-up r-up e-up g-up c-up d-up" }
-          - { part: left, scenes: "t-folded x-folded t-up x-up q-up m-up" }
-          - { part: away, scenes: "n-folded n-up o-up" }
-          - { part: stop, scenes: "h-folded a-folded k-folded p-folded k-up p-up a-up h-up" }
-          - { part: hands, scenes: "z-folded y-folded z-up y-up z-flat y-flat a-flat k-flat p-flat" }
+          - { part: switch, scenes: "s-folded s-up" }
     runs-on: xcode-27
-    timeout-minutes: 200
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,13 +38,11 @@ jobs:
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
       # Build 364 as it is on the phone, and this one, each with a hook that takes iOS's alarms away without the app's lists knowing.
       - name: The two builds that lose their alarms
-        if: matrix.part == 'lost'
+        if: matrix.part == 'switch'
         run: |
           set -o pipefail
           git worktree add -q ../hook HEAD
-          git fetch -q --depth 1 https://github.com/richdroid/mac-pro-ios-.git e78d162e811c0facd430acdb80a5e47d7dd0d811
-          git worktree add -q ../old FETCH_HEAD
-          for w in old hook; do
+          for w in hook; do
             cd "$GITHUB_WORKSPACE/../$w"
             python3 "$GITHUB_WORKSPACE/ci/ring-lose.py"
             swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
@@ -62,12 +56,12 @@ jobs:
         run: grep -hE "error:" dist/build*.log | sort -u | head -40 | tee dist/build-notes.txt || true
       - name: Rings
         continue-on-error: true
-        timeout-minutes: 140
+        timeout-minutes: 60
         env:
           GH_TOKEN: ${{ github.token }}
           PART: ${{ matrix.part }}
         run: |
-          gh release view alarm-1230 >/dev/null 2>&1 || gh release create alarm-1230 --target "$GITHUB_SHA" --prerelease --title "Alarms (alarm-1230)" --notes "Branch-only logs and films. Not a build to install." || true
+          gh release view alarm-1230 >/dev/null 2>&1 || gh release create alarm-1230 --target "$GITHUB_SHA" --prerelease --title "Alarms (alarm-1230b)" --notes "Branch-only logs and films. Not a build to install." || true
           bash ci/alarm-films.sh ${{ matrix.scenes }}
       - name: Publish
         if: always()

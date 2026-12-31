@@ -147,6 +147,17 @@ r) T 400 xcrun simctl install "$DEVICE" "$HOOK"
   W=8 open_ -tab 0; away; sleep 2; lost; kill -9 $(pid_); sleep 5; push "with words, ended by the system" "$SHOW"
   W=8 open_ -tab 0; away; sleep 2; lost; xcrun simctl terminate "$DEVICE" $APP; sleep 5; push "with words, app ended" "$SHOW"
   W=16 open_ -tab 0; say "opened"; T 400 xcrun simctl install "$DEVICE" "$NEW"; W=12 open_ -tab 0; trace;;
+# s. The Backup alarm's own line in Alarms. 1: iOS's alarms taken away, the app left and come back to (they are set again): the line
+# while that runs. 2: iOS refuses new ones too: the line says which isn't set. 3: iOS takes them again, come back to: it goes by itself.
+s) xcrun simctl install "$DEVICE" "$HOOK"; ctl new_far > /dev/null; DOC=$(box)/Documents; rm -f $DOC/ci-refuse; X=0.5; [ $P = folded ] && X=0.4
+  open_ -tab 2; for k in 1 2 3 4 5 6 7; do T 20 $D "$DEVICE" drag $X 0.75 $X 0.25 0.15; sleep 0.7; done; sleep 2
+  words() { spot x > /dev/null; say "$1: $(grep -o -E '(Next: |Not set for |Rings full)[^"]*' dist/$N-spots.txt | head -1)"; shot $N-$2; }
+  xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!
+  sleep 2; words "as it is" 0; : > $DOC/ci-lose; sleep 3; words "taken away, app in front" 1
+  away; sleep 4; front $APP; sleep 6; words "come back to" 2
+  : > $DOC/ci-refuse; : > $DOC/ci-lose; sleep 3; away; sleep 4; front $APP; sleep 6; words "iOS refuses" 3
+  rm -f $DOC/ci-refuse; away; sleep 4; front $APP; sleep 8; words "iOS takes them again" 5
+  kill -INT $REC; wait $REC; say "end $N"; trace;;
 # y. Real fingers on everything else (the window's own watcher takes nothing): a switch, the time wheel, a tab, with no ring and with one
 # on; then the swipe back.
 y) rm -f "$(box)/Library/Caches/tab-log.txt"; AT=$(ctl new_acts | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); say "acts rings at $(date -r $AT +%H:%M:%S)"
@@ -180,7 +191,7 @@ print(x,y,0.03,x-k/w,y-k/h,s,0)"); sleep 2.6; done
 esac; }
 NEW=$PWD/build-sim/Build/Products/Release-iphonesimulator/Chumby.app; OLD=$PWD/../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app; HOOK=$PWD/../hook/build-sim/Build/Products/Release-iphonesimulator/Chumby.app
 permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }
-up_() { gh release upload alarm-1230 "$@" --clobber; }
+up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
 for x in "$@"; do
   scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-$PART.log; up_ dist/ring-stand-$PART.log
   for f in dist/*.mp4; do [ -f $f ] && up_ $f && rm $f; done

@@ -1,10 +1,15 @@
 # An app with a hook for the repair's test (test runs only, never the build delivered): -cilose takes away iOS's alarms, all but
 # the second ring's repeats, before the app plans anything, and the app's own lists still hold them; a file ci-lose in its
-# Documents does the same while it runs.
+# Documents does the same while it runs. With a file ci-refuse there, iOS's own refusal of a new alarm is acted.
 p = 'ChumbyApp/Sources/ChumbyPush.swift'; s = open(p).read()
 a = "        RingLink.start()\n        ChumbyBackupAlarm.shared.rearm()"
 assert s.count(a) == 1; open(p, 'w').write(s.replace(a, "        CILose.now(); CILose.listen()\n" + a))
 p = 'ChumbyApp/Sources/ChumbyBackupAlarm.swift'
+s = open(p).read(); b = "    static func schedule(_ e: BackupPlan.Entry) async throws {\n        let title"
+assert s.count(b) == 1
+open(p, 'w').write(s.replace(b, """    static func schedule(_ e: BackupPlan.Entry) async throws {
+        if FileManager.default.fileExists(atPath: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ci-refuse").path) { throw CocoaError(.featureUnsupported) }
+        let title"""))
 open(p, 'a').write("""
 @MainActor enum CILose {
     // A push put by the test in the app's Documents is handed to the app's own handler, as iOS would, also with the app in the
