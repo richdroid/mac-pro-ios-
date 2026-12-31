@@ -95,6 +95,11 @@ final class ChumbyModel: ObservableObject {
     // A Stop or Snooze on its way and not yet confirmed by the Chumby: Home's ringing card and the ringing page say
     // "Stopping…" or "Snoozing…" with their keys dimmed, as the Lock Screen card does. Nil when nothing is pending.
     @Published private(set) var ringWorking: String?
+    // When this ring began: the Chumby's own note of its newest ring, when that is this alarm's (the page's and the card's time).
+    var ringBegan: Date? {
+        guard let r = sys.ringing else { return nil }
+        return state.rang.flatMap { $0.name == r.name && Date().timeIntervalSince1970 - $0.t < 7200 ? Date(timeIntervalSince1970: $0.t) : nil } ?? ringHint?.rang
+    }
     var ringStopping: Bool { ringWorking == "Stopping…" || stopInFlight }
     // A Stop from this page is on its way, whatever the words are by now ("Stopping…", or "Waiting for the Chumby…" once
     // the Chumby says it holds the press for its panel).

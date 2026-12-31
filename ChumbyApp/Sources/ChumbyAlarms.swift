@@ -392,11 +392,11 @@ struct RingingCard: View {
     var minHeight: CGFloat = 0
     // Everything the card says, taken while the alarm is still there. Once Stop is tapped the card draws only this, so
     // its words never change while it fades.
-    struct Shown: Equatable { var ring: Sys.Ringing; var until: Date?; var away: Bool; var seen: Date? }
+    struct Shown: Equatable { var ring: Sys.Ringing; var until: Date?; var away: Bool; var seen: Date?; var at: Date? }
     @State private var frozen: Shown?
     // Room for the wave and "Snooze" in the card's type, with the capsule's ends.
     @ScaledMetric(relativeTo: .title3) private var snoozeMin: CGFloat = 136
-    var live: Shown? { model.sys.ringing.map { Shown(ring: $0, until: model.snoozeEnds, away: model.unreachable, seen: model.seenAt) } }
+    var live: Shown? { model.sys.ringing.map { Shown(ring: $0, until: model.snoozeEnds, away: model.unreachable, seen: model.seenAt, at: model.ringBegan) } }
     var shown: Shown? { live ?? frozen }
     var body: some View {
         content
@@ -424,7 +424,7 @@ struct RingingCard: View {
                 : working ?? (was ? s.until.map { "Snoozed until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Snoozed" : "Ringing")
             // (never that it has stopped, or hasn't, which nobody knows; "Didn't stop" only when the Chumby had answered)
             let rest = stopping ? "Or stop it\non the Chumby." : model.ringGaveUp ? "Couldn’t stop it.\nTry again." : failed != nil ? "Didn’t stop.\nTry again."
-                : was ? s.until.map { "Snoozed until\n" + seenText($0) } ?? "Snoozed" : s.seen.map { "Rang at\n" + seenText($0) } ?? ""
+                : was ? s.until.map { "Snoozed until\n" + seenText($0) } ?? "Snoozed" : (s.at ?? s.seen).map { "Rang at\n" + seenText($0) } ?? ""   // (the alarm's own time, as the page and the iPhone's alarm say it; film, 12-31: "Rang at 11:02" of the 11:01)
             VStack(spacing: slab ? 10 : 14) {
                 (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8)) : AnyLayout(VStackLayout(spacing: 3))) {
                     // The title cross-fades in place, as the ringing page's line does: the new word is on its way up as the

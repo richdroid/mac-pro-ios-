@@ -333,9 +333,7 @@ struct RingScreen: View {
 
     var live: Shown? {
         guard let r = model.sys.ringing else { return nil }
-        // When it began: the Chumby's own note of its newest ring, when that is this alarm's.
-        let at = model.state.rang.flatMap { $0.name == r.name && Date().timeIntervalSince1970 - $0.t < 7200 ? Date(timeIntervalSince1970: $0.t) : nil } ?? model.ringHint?.rang
-        return Shown(name: r.name, sound: r.sound, snoozed: r.snoozed, until: model.snoozeEnds, at: at)
+        return Shown(name: r.name, sound: r.sound, snoozed: r.snoozed, until: model.snoozeEnds, at: model.ringBegan)
     }
     var hinted: Shown? { model.ringHint.map { Shown(name: $0.name, sound: $0.sound, snoozed: $0.snoozed, until: $0.again, at: $0.rang) } }
     var shown: Shown? { live ?? frozen ?? hinted }
