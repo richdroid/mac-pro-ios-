@@ -6,7 +6,7 @@ import os, re, signal, subprocess, sys, threading, time, urllib.request
 U, HUB, POSE, DISP, OUT = sys.argv[1:6]
 PARTS = sys.argv[6:]
 APP, BASE = 'local.macpro.TV', 'http://127.0.0.1:9002/evening'
-sh = lambda *a, t=60: subprocess.run(a, capture_output=True, text=True, timeout=t)
+sh = lambda *a, t=60: subprocess.run(a, capture_output=True, text=True, errors='replace', timeout=t)
 # The finger is told which display is live and how it stands: working both out took it 10 s of screenshots a touch.
 os.environ['DH_TURNS'] = dict(openup='2', closed='0', open='1')[POSE]
 def hub(*a):
@@ -44,6 +44,10 @@ class Film:
             if not fresh or '-address' in sh('ps', '-ww', '-o', 'args=', '-p', r.stdout.strip().split(' ')[-1] or '1').stdout: break
             s.say('started without its arguments, started again')
         was, s.pid = getattr(s, 'pid', ''), r.stdout.strip().split(' ')[-1]; s.kept = fresh or was == s.pid
+        # What the start costs: the app's own processor time and the machine's load, ten seconds after it.
+        def cost(p=s.pid, at=time.time()):
+            time.sleep(max(0, at + 10 - time.time())); c = p.isdigit() and sh('ps', '-o', 'time=', '-p', p).stdout.strip(); s.say('START: the app has used', c or 'nothing, it is gone', 'of processor 10 s after its launch; load', os.getloadavg()[0].__round__(1))
+        if fresh: threading.Thread(target=cost, daemon=True).start()
         if not s.kept: s.say(f'NOT the same app: {was} was gone, {s.pid} opened afresh')
     def ask(s, order='', wait=8):
         s.n += 1; k = f'{int(time.time() * 1000)}'; f = f'{s.box}eyes-{k}.txt'
@@ -74,7 +78,11 @@ class Film:
     def tap(s, rx, most=8, rest=1.0, **k):
         e = s.wait(rx, most, note=False, **k)
         if e: s.say(f'TAP "{e[0]}" at {e[2]} {e[3]}'); s.touch(e); s.say('  up'); time.sleep(rest)
+        if e and rx == '^Episodes$': s.landed()
         return e
+    def landed(s):  # where a list of episodes opened: his own among the rows in sight?
+        l = s.all(); his = re.search(r'S\d+ E(\d+) ·', ' | '.join(e[0] for e in l)); on = [int(e[0].split('.')[0]) for e in l if re.match(r'\d+\. ', e[0]) and .25 <= float(e[3]) <= .93]
+        s.say('THE LIST OPENED', 'right' if his and int(his[1]) in on else 'NOT on his episode', '| his', his and his[1], '| in sight', on)
     def tab(s, name, rest=1.5):
         c = s.find(f'^{name}$'); c.sort(key=lambda e: max(float(e[2]), float(e[3])))
         if not c: s.say('NOT found: tab', name); return
@@ -387,6 +395,18 @@ def follows():  # the show's page while the TV goes on by itself: left alone, it
     at = row(f, '^720p')
     if at: f.touch(['', '', *at]); time.sleep(2)
     f.screen('opened afresh, another stream ticked'); over('S2 E10', 'another stream ticked'); time.sleep(13); f.screen('still S2 E9, 720p ticked?'); f.end()
+def resume():  # a page open while the TV leaves what it plays part-way: "Resumes at" comes and nothing moves; what is then sent; an episode without one; a film
+    get('/reset'); f = Film('35-resume'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=4, top=.2)
+    def at(why): f.screen(why); f.say('ROWS', *(f'"{e[0][:14]}" {e[3]}' for e in f.find('^(Episodes|Streams|1080p|720p|4K)', top=.1)), '| resume:', *(f'"{e[0]}" {e[2]} {e[3]}' for e in f.find('^(Resumes|Start over|Plays from|Resume instead)')) or ['none'])
+    def leaves(why, x=4): f.say('the TV leaves it part-way:', why); get('/set?leaves=1'); time.sleep(x); at('left part-way')
+    at('at rest, a third in'); get('/set?play=S2E9&at=0.4'); f.say('on at the TV'); time.sleep(6); at('it is on'); leaves('the page at its top')
+    get('/set?play=S2E9&at=0.6'); time.sleep(6); f.scroll(up=False); at('on, the page further down'); leaves('the page further down'); f.scroll()
+    f.tap('^Start over', rest=2); at('from the start instead'); f.tap('^Resume instead', rest=2); at('and back')
+    x, y = big(f); f.flick(x, y, dy=.3); f.wait('Starting|Loading|Sending|Opening', 3); time.sleep(12); at('thrown again from the page'); leaves('after the throw')
+    f.tap('^Episodes$', rest=2); f.tap('^10. Low Water, Part Two', rest=3, foot=.92); at('S2 E10, with nothing to resume'); leavepage(f)
+    e = f.find('^The Night Ferry', top=.2)
+    if e: f.touch(e[0]); time.sleep(4); at('a film, half seen'); get('/set?film=0.3'); time.sleep(6); at('the film on'); leaves('the film')
+    f.end()
 def standing(f, since):  # where the app's own watch found its main thread, at the longest spell without a turn since then
     try: t = open(f.box + 'stacks.txt').read()
     except OSError: return 0, ''
@@ -538,7 +558,7 @@ def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open a
         f.scroll(up=False); f.scroll(up=False); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
     f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.scroll(up=False); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
-ALL = dict(hang=hang, empty=empty, freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
+ALL = dict(hang=hang, empty=empty, freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, resume=resume, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
 for p in PARTS or [k for k in ALL if k not in ('freeze', 'hammer', 'first')]:
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)

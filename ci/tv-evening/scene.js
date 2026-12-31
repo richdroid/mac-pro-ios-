@@ -12,6 +12,7 @@
 //   /evening/set?many=9       that many streams for everything.
 //   /evening/set?fail=1       the next throw doesn't start.
 //   /evening/set?late=1       Continue watching isn't answered until late=0.
+//   /evening/set?film=0.3     the film on, that far in; leaves=1: what's on is left part-way for the home screen.
 //   /evening/set?play=S2E9    that episode is on already, a third in (&at=0.5 for half-way); song=0 the first song.
 //   /evening/set?tv=off       the TV off the network for long, the Mac up: as the Mac then answers, each in its own time.
 //   /evening/set?tv=going     the TV gone this moment: the Mac's readings hang for 8 s before it says so, and it takes the first
@@ -73,6 +74,8 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor, screen }) => {
       const on = /^S(\d+)E(\d+)$/.exec(P.get('play') || '');
       if (on) put('Harbour Lights', SHOW, [+on[1], +on[2]], +(P.get('at') || 0.34));
       if (P.has('song')) song(+P.get('song'));
+      if (P.has('film')) put('The Night Ferry', 'tt7654321', null, +P.get('film'));
+      if (P.has('leaves')) { if (E.video) keep(E.video); E.video = null; E.app = 'com.google.android.tvlauncher'; log('left part-way', E.cont[0]); }
       if (P.has('tv')) { E.cold = true; E.gone = P.get('tv') === 'on' ? 0 : P.get('tv') === 'off' ? now - 1e6 : now; E.took = P.get('tv') !== 'going'; if (E.gone) E.start = null; }
       if (P.has('pic')) E.pic = +P.get('pic');
       if (P.has('hang')) { E.cold = true; E.hang = P.get('hang') !== '0'; if (!E.hang) (E.hung || []).splice(0).forEach(x => x.destroy()); }

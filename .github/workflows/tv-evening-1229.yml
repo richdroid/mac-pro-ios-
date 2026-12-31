@@ -80,7 +80,8 @@ jobs:
           D=/tmp/dh/.build/release/devicehubctl
           open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
           PARTS=$(printf '%s' "$SAID" | sed -n 's/.*\[part \([a-z ]*\)\].*/\1/p' | head -1); POSES=$(printf '%s' "$SAID" | sed -n 's/.*\[pose \([a-z ]*\)\].*/\1/p' | head -1)
-          T 60 xcrun simctl launch --terminate-running-process "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/evening -tab 3; sleep 15; T 60 xcrun simctl terminate "$DEVICE" local.macpro.TV
+          T 60 xcrun simctl launch --terminate-running-process "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/evening -tab 3 & # the first start after the install, and what the machine is doing meanwhile
+          for n in 1 2 3 4 5 6 7; do sleep 3; echo "== first start, $((n * 3)) s"; ps -Aro pid,pcpu,time,comm | head -9; done; T 60 xcrun simctl terminate "$DEVICE" local.macpro.TV
           case "$SAID" in *'[freeze]'*)
             ( while :; do echo "== $(date +%s)"; ps -Aro pid,pcpu,stat,time,comm | head -16; sleep 2; done > dist/machine.log ) & M=$!
             $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; sleep 5

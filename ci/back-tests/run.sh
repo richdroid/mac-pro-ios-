@@ -7,10 +7,11 @@ calls() { grep -qF "$2" "$S/$1" || { echo "FAILED: $1 no longer has: $2"; bad=1;
 calls TVTitlePage.swift '.onChange(of: TVModel.tvOut(model)) { _, out in if !out { st.backInReach(model) } }'
 calls TVViews.swift '.onChange(of: model.reachable) { _, back in if back { WatchFresh.back() } }'
 calls TVMusic.swift 'MusicProgress(music: model.barMusic(music))'
-# The page under a finger, and the list brought to his episode a second time where the first came too soon.
+# The page under a finger, and the list brought to his episode only once its rows are there.
 calls TVTitlePage.swift 'moving: moves.on) }'
 calls TVTitlePage.swift 'if !moves.on { follow() }'
-calls TVTitlePage.swift 'if moves.touched < went { landOnRows(sp) }'
+calls TVTitlePage.swift 'while moves.tall < grown'
+calls TVTitlePage.swift 'if moves.touched < from { landOnRows(sp) }'
 calls TVModel.swift 'noteBetween(s); noteLeft(s)'
 python3 "$H/extract.py" "$S" > $T/Extracted.swift || exit 2
 ${SWIFT_TURN:-} swiftc -swift-version 5 $T/Extracted.swift "$S/TVLanding.swift" "$H/Stubs.swift" "$H/main.swift" -o $T/run 2>&1 | grep -E "error" ; [ -x $T/run ] || exit 2

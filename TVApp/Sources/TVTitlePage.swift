@@ -344,7 +344,7 @@ struct TitlePage: View {
                             // took a stream's place, and that side was empty below the words.
                             .padding(.bottom, 56)
                             .frame(maxWidth: .infinity, minHeight: Self.cardSize(wide: wideArt, mint: st.target.source == .mint, maxH: g.size.height * 0.5, maxW: g.size.width * 0.4).height, alignment: .topLeading)
-                            .overlay(alignment: .bottomLeading) { resumeLine }
+                            .overlay(alignment: .bottomLeading) { resumeLine(beside: true).padding(.bottom, 6) }
                         }
                         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 8)
                         .zIndex(1)
@@ -513,6 +513,7 @@ struct TitlePage: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .modifier(SoftTop())
                 .modifier(ToTop(ask: topAsked))
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, h in moves.tall = h; if !choosingEpisode { moves.shut = h } }
                 .onScrollPhaseChange { _, p in
                     if p == .tracking || p == .interacting { moves.touched = Date() }
                     guard moves.on != (p != .idle) else { return }
@@ -546,14 +547,13 @@ struct TitlePage: View {
                 .onChange(of: choosingEpisode) { _, open in
                     guard open else { return }
                     Task { @MainActor in
-                        // A frame on, so the rows it goes to are laid out.
-                        try? await Task.sleep(nanoseconds: 50_000_000)
-                        landOnRows(sp)
-                        // Again once they surely are, unless a finger has been on the page: where the page was shorter than the
-                        // list (no streams under it), the first went nowhere now and then, and the season stood at its first.
-                        let went = Date()
-                        try? await Task.sleep(nanoseconds: 400_000_000)
-                        if moves.touched < went { landOnRows(sp) }
+                        // Once the page has the rows in its height. Sent 50 ms on by the clock, on a slow frame they were not in
+                        // yet: a page shorter than its room (no streams under them) had nowhere to go, and the season stood
+                        // at its first (r21, 2 of 25 openings). A finger on the page meanwhile has the say.
+                        let from = Date(), grown = moves.shut + CGFloat(st.seasonEpisodes.count) * EpisodeFace.height * 0.9
+                        repeat { try? await Task.sleep(nanoseconds: 16_000_000) } while moves.tall < grown && from.timeIntervalSinceNow > -1
+                        HandLog.note(String(format: "the list opens: its rows in after %.0f ms, the page %.0f high, %.0f before", -from.timeIntervalSinceNow * 1000, moves.tall, moves.shut))
+                        if moves.touched < from { landOnRows(sp) }
                     }
                 }
                 // Another season, from its header held at the top: from its own first row, or his episode when it is in it.
@@ -685,19 +685,19 @@ struct TitlePage: View {
     // The closed list, unseen, for the two frames in which the page goes to its top: taken away from under a page scrolled down
     // through it, the page was past its own end, came up empty and settled back with a bounce (folded, 0.25 s).
     @State private var listLeaving = false
-    // Whether the page is moving, and when a finger was last on it; kept without drawing anything.
-    private final class PageMoves { var on = false, touched = Date.distantPast }
+    // Whether the page is moving, when a finger was last on it, and how high it is, now and without its episodes; kept without
+    // drawing anything.
+    private final class PageMoves { var on = false, touched = Date.distantPast, tall: CGFloat = 0, shut: CGFloat = 0 }
     // Counted up to send the page to its top (ToTop).
     @State private var topAsked = 0
     // The list closes, by a pick or by its own row, and the page goes back to its top in the same move: left where the list had
     // been, it rested part-way down, the show's name cut in half through the whole start. All at once, and what it had pushed
     // down fades in where it stands: slid back up through a season's rows, the row's words left their row and "Streams"
     // crossed its own list for a quarter of a second.
-    // `with`: what is chosen, in the same change, so nothing of it animates the move either. "Resumes at" goes in it too, for an
-    // episode without one: closed on its own a moment later, it drew the row and the streams up once more.
+    // `with`: what is chosen, in the same change, so nothing of it animates the move either.
     private func closeEpisodes(with choice: () -> Void = {}) {
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { choosingEpisode = false; listLeaving = true; underShows = false; topAsked += 1; choice(); if !resumeWanted { resumeHeld = false } }
+        withTransaction(t) { choosingEpisode = false; listLeaving = true; underShows = false; topAsked += 1; choice() }
         Task { @MainActor in try? await Task.sleep(nanoseconds: 35_000_000); listLeaving = false; underShows = true }
     }
     @State private var wore = CardFace()
@@ -818,60 +818,34 @@ struct TitlePage: View {
     // pill on the card looked like Play and, tapped on the card's foot, silently switched to Start over).
     var resumeWanted: Bool {
         guard let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil) else { return false }
-        // Never come or gone over an open list of episodes: it would move the rows under his finger.
-        return !playsHere && !goingOver && (resumeHeld || !choosingEpisode)
+        return !playsHere && !goingOver
     }
-    // The line going: faded where it is, its room kept until the chip has said "Playing on the TV", then closed on a
-    // spring (gate A on r7, blocker D: the line vanished, the streams jumped up 20 pt, the light stopped and the chip
-    // swapped, all in one frame, the moment the flick worked).
-    // 12-23 (gate A on r32, H1): the line's room is held by a state that is already true in the update where it stops
-    // being wanted (`resumeHeld`, set while it shows), and let go only by its own close. It was held by a flag set in
-    // onChange, one update after `wanted` had gone false, so the line was removed, put back and removed again: the
-    // streams hopped up 50 pt, slid back through the fading words and rose again as the flick landed, in every posture.
-    @State private var resumeHeld = false
-    @State private var resumeWords = ""
-    @ViewBuilder var resumeLine: some View {
+    // Drawn where there is a line already, so it comes and goes by its fade alone and nothing on the page moves for it: at the
+    // card's foot beside it (open upright), else on the "Streams" line. It had a line of its own over the episodes and the
+    // streams, and a film left on the TV pushed every row down as it came (r21, folded 204.25 s).
+    func resumeLine(beside: Bool) -> some View {
         let wanted = resumeWanted
-        Group {
-            if wanted || resumeHeld {
-                let words = wanted ? (st.startOver ? "Plays from the start" : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off")) : resumeWords
-                HStack(spacing: 8) {
-                    // Two lines where one is too short for it (folded on its side, "Plays from the start" beside "Resume instead").
-                    WordsInTurn(text: words) { Text($0).lineLimit(2).minimumScaleFactor(0.85) }
-                    Spacer(minLength: 8)
-                    Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
-                        WordsInTurn(text: st.startOver ? "Resume instead" : "Start over", alignment: .trailing) {
-                            Text($0).font(.body.weight(.semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
-                        }
-                            .padding(.horizontal, 18).frame(minHeight: 44).contentShape(Capsule())
-                    }
-                    // A key that looks like one, in the app's glass: it was a bare word in the page's smallest type.
-                    .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
+        return HStack(spacing: 8) {
+            if wanted {
+                if !beside { Spacer(minLength: 0) }
+                // Two lines where one is too short for it (folded on its side, "Plays from the start" beside "Resume instead").
+                WordsInTurn(text: st.startOver ? "Plays from the start" : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off"), alignment: beside ? .leading : .trailing) {
+                    Text($0).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(beside ? .leading : .trailing)
                 }
-                .font(.body.weight(.medium)).foregroundStyle(.white.opacity(0.75))
-                .padding(.bottom, 6)
-                .opacity(wanted ? 1 : 0)
-                .allowsHitTesting(wanted)
-                .animation(.easeOut(duration: 0.25), value: wanted)
-                .onAppear { if wanted { resumeWords = words; resumeHeld = true } }
-                .onChange(of: words) { _, w in if wanted { resumeWords = w } }
-                .transition(.opacity)
+                if beside { Spacer(minLength: 8) }
+                Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
+                    WordsInTurn(text: st.startOver ? "Resume instead" : "Start over", alignment: .trailing) {
+                        Text($0).font(.body.weight(.semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
+                    }
+                        .padding(.horizontal, 18).frame(minHeight: 44).contentShape(Capsule())
+                }
+                // A key that looks like one, in the app's glass: it was a bare word in the page's smallest type.
+                .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
             }
         }
-        .onChange(of: wanted) { was, now in
-            if now { resumeHeld = true; return }
-            guard was else { return }
-            // Its room closes once its fade is done, on a spring: closed in the same move as the fade (a frame after it),
-            // the "Streams" heading slid up across the fading "Resumes at …" (gate B on r29b, folded 30.517-30.633 s); faded,
-            // then resting 0.4 s, then closing, the page settled twice (gate B on r18, 24.7-25.78 s). Never all in one frame,
-            // as before r7 (blocker D).
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                // (An open list of episodes closes it with itself.)
-                guard !resumeWanted, !choosingEpisode else { return }
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.92)) { resumeHeld = false }
-            }
-        }
+        .font(.body.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+        .transition(.opacity)
+        .animation(.easeOut(duration: 0.25), value: wanted)
     }
     func chipText(_ t: String, icon: String?, lit: Bool) -> some View {
         HStack(spacing: 5) {
@@ -1130,7 +1104,6 @@ struct TitlePage: View {
     // `beside`: the page shows About and "Resumes at" beside the card (open upright): never the same words twice.
     @ViewBuilder func details(beside: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !beside { resumeLine }
             // A show: which episode the card carries, and the way to another, first under the card (12-16 reviews: the
             // episodes sat under the whole stream list, and nothing said the card's episode could change). It opens the
             // seasons and episodes in place; a pick closes it.
@@ -1146,7 +1119,16 @@ struct TitlePage: View {
                 if st.ref != nil {
                     // A show whose episodes didn't come shows that here, under its right name: "Streams" over "Couldn't get
                     // the episodes" read wrong (later list 11-26).
-                    SectionTitle(episodesOut ? "Episodes" : "Streams")
+                    // Beside it, where the flick starts (resumeLine): the line is as high with it as without, its words where
+                    // every other heading has them.
+                    if beside { SectionTitle(episodesOut ? "Episodes" : "Streams") }
+                    else {
+                        HStack(spacing: 8) {
+                            Text(episodesOut ? "Episodes" : "Streams").font(.system(size: 22, weight: .bold)).fixedSize().accessibilityAddTraits(.isHeader)
+                            resumeLine(beside: false).frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        .frame(minHeight: 44).padding(.top, st.isSeries ? -9 : 0).padding(.bottom, 3)
+                    }
                     // The list comes in where it stands (Arrives): it took the waiting line's place whole, in one frame, a
                     // moment after the page's slide (stab films: open-show upright 12.68-12.72 s, folded 13.57-13.62 s, flat
                     // 20.365-20.395 s).
