@@ -47,7 +47,7 @@ struct MacSettings: View {
     // How the app looks and what it shows: on the left open flat.
     @ViewBuilder var looks: some View {
         // All seven in view, spread evenly across the row, never scrolled or cut off.
-        Section("Colour") {
+        Section("Color") {
             HStack(spacing: 0) {
                 ForEach(MacAccent.allCases) { a in
                     Button { withAnimation(.snappy) { accent = a.rawValue } } label: {
@@ -71,7 +71,7 @@ struct MacSettings: View {
             Toggle("Remote access", isOn: $showAccess)
             Toggle("This Mac", isOn: $showThisMac)
             Toggle("Top processes", isOn: $showProcesses)
-        } header: { Text("Status page") } footer: { Text("The Mac Pro, its live figures and any alerts always show.") }
+        } header: { Text("Status page") }
         // Units, how often figures refresh, and the API budget the Claude tab's dial fills against: everything about how the
         // figures read, in one card. The budget was a section of one row, drawn by the system as a capsule beside the
         // rounded cards (designer, 2026-11-11: merge lone rows into the section they belong with).

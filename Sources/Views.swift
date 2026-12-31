@@ -3405,7 +3405,7 @@ struct ControlTab: View {
                 }
             } header: { Text(s.macLogin ? "Login and screen" : "Log in to this Mac") } footer: {
                 // As in build 276 (Richard, 2026-11-12: "there should be plenty of info and such everywhere and functions").
-                Text(s.macLogin ? "It stays logged in after restarts." : "Used once to log in, then saved in the Mac’s keychain. Forget password removes it.")
+                if !s.macLogin { Text("Used once to log in, then saved in the Mac’s keychain. Forget password removes it.") }
             }
     }
     @ViewBuilder var passwords: some View {

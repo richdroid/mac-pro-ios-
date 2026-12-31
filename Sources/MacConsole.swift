@@ -947,9 +947,7 @@ struct FansView: View {
                 // Its place is kept while the day is read: drawn a moment later, it pushed the speeds to choose from down
                 // the page, out from under a finger.
                 else { Color.clear.frame(height: FanChart.height).padding(.vertical, 6).accessibilityHidden(true) }
-            } header: { Text(f.fans.count == 1 ? "Fan" : fan.name) } footer: {
-                if f.fans.count == 1 { Text("This Mac Pro has one fan, under the top vent; it draws air up through the core.") }
-            }
+            } header: { Text(f.fans.count == 1 ? "Fan" : fan.name) }
         }
         fanControl(f.control)
     }
