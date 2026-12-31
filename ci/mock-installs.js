@@ -11,6 +11,7 @@ module.exports = (routes, status, screen) => {
     const w = { taps: {}, at: {}, apple: null, ways: {}, tries: {} };
     http.createServer((q, s) => {
       const u = new URL(q.url, 'http://x'), send = (c, o) => { s.writeHead(c, { 'content-type': 'application/json' }); s.end(JSON.stringify(o)); }, file = u.searchParams.get('file') || '';
+      if (u.pathname === '/from-now') { Object.assign(w, { taps: {}, at: {}, apple: null, ways: {}, tries: {} }); return s.end(); }
       const scene = make(w);
       if (u.pathname === '/api/status') { const m = JSON.parse(status()); const a = scene.apps(); m.iosApps = { ...m.iosApps, reachable: !!scene.reachable, via: '', apps: [...m.iosApps.apps, ...a], ...(scene.apple ? { apple: scene.apple() } : {}) }; return send(200, m); }
       if (u.pathname === '/api/ios-delivery') { if (!scene.way) return send(404, {}); w.ways[file] ||= Date.now(); const v = scene.way(file, (Date.now() - w.ways[file]) / 1000); if (v.over) delete w.ways[file]; return send(200, { state: v.state, ago: v.state === 'none' ? 0 : 500, got: v.got || 0, size: 48e6 }); }
