@@ -881,6 +881,12 @@ enum RingFollow {
 // seconds the Chumby's own note of it can take) says anything about the ring.
 enum RingReading {
     static let margin: TimeInterval = 2
+    // When a snooze ends by the Chumby's own line ("s<TAB>name<TAB>sound<TAB>rings again at EPOCH"); nil when it doesn't say, or it is past.
+    static func until(_ line: String, now: Date) -> Date? {
+        let f = line.components(separatedBy: "\t")
+        guard f.count > 3, f[0] == "s", let u = Double(f[3]), u > now.timeIntervalSince1970 else { return nil }
+        return Date(timeIntervalSince1970: u)
+    }
     // Whether a whole reading (a=sys) that says a shown ring is gone is enough: not while the ring's own line answers.
     static func settles(ended: Bool, pressed: Bool, lineAt: Date, now: Date) -> Bool { !ended || pressed || now.timeIntervalSince(lineAt) > 10 }
     // `line`: the reading's ring line; `shown`: the one on screen; `takenAt`: when the reading was taken.

@@ -714,6 +714,14 @@ do {
     expect(RingOne.title(sure) == nil && RingOne.notice(sure, front: false, locked: true, card: false) == nil && RingOne.notice(sure, front: true, locked: false, card: true) == nil, "nothing says it didn’t stop")
 }
 
+section("a snooze ends when the Chumby's line says")
+do {
+    let t = at(2026, 11, 11, 13), u = t.addingTimeInterval(540)
+    expect(RingReading.until("s\tWork\tRadio\t\(Int(u.timeIntervalSince1970))", now: t) == u, "its own time")
+    expect(RingReading.until("s\tWork\tRadio", now: t) == nil && RingReading.until("s\tWork\tRadio\t0", now: t) == nil && RingReading.until("", now: t) == nil, "none said")
+    expect(RingReading.until("s\tWork\tRadio\t\(Int(t.timeIntervalSince1970) - 5)", now: t) == nil && RingReading.until("r\tWork\tRadio\t\(Int(u.timeIntervalSince1970))", now: t) == nil, "past, or ringing: none")
+}
+
 // MARK: The backup ledger (11-25)
 // A week of the Chumby's rings against the phone's backup alarm, one to one (Richard, 11-25: "notifs and alarms being one
 // to one"). The phone holds exactly one backup for every ring the Chumby will really make, none for a ring a calendar day

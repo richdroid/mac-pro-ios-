@@ -613,7 +613,8 @@ final class ChumbyModel: ObservableObject {
             if fresh {
                 if let r = s.ringing, r.snoozed, sys.ringing?.snoozed != true {
                     let mins = Double(state.alarms.first { $0.name == r.name }?.snooze ?? "") ?? 9
-                    let until = state.ringingNow?.until.flatMap { $0 > Date().timeIntervalSince1970 ? Date(timeIntervalSince1970: $0) : nil } ?? Date().addingTimeInterval(mins * 60)
+                    // (the line's own time first: by the alarm's length alone they stood minutes off until its notes were read, 5 s later; film, 12-31)
+                    let until = RingReading.until(s.ring, now: Date()) ?? state.ringingNow?.until.flatMap { $0 > Date().timeIntervalSince1970 ? Date(timeIntervalSince1970: $0) : nil } ?? Date().addingTimeInterval(mins * 60)
                     ChumbyBackupAlarm.shared.snoozed(name: r.name, until: until)
                 }
             }
@@ -1250,8 +1251,7 @@ final class ChumbyModel: ObservableObject {
     var snoozeEnds: Date? {
         guard let r = sys.ringing, r.snoozed else { return nil }
         // The hook's own line carries the time: "s<TAB>name<TAB>sound<TAB>rings again at EPOCH".
-        let f = sys.ring.components(separatedBy: "\t")
-        if f.count > 3, let u = Double(f[3]), u > Date().timeIntervalSince1970 { return Date(timeIntervalSince1970: u) }
+        if let u = RingReading.until(sys.ring, now: Date()) { return u }
         if let p = state.ringingNow, p.state == "snoozing", p.name == r.name, let u = p.until, u > Date().timeIntervalSince1970 { return Date(timeIntervalSince1970: u) }
         guard let snoozedAt else { return nil }
         let minutes = Double(state.alarms.first { $0.name == r.name }?.snooze ?? "") ?? 9
