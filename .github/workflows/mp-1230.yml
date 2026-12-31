@@ -10,7 +10,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   films:
-    if: false      # held: no machine is asked for; taken out again when it's this run's turn
     runs-on: xcode-27
     timeout-minutes: 170
     strategy:
