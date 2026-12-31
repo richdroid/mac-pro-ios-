@@ -158,7 +158,7 @@ mw|mx) ring his; away; clip 0; until_s $([ $x = mw ] && echo 6 || echo 12); ring
 ml) ring his; away; sheet_; clip 0; until_s 6; ringing_; until_s 65; nag_; noclip 105;;
 ms) ring his; away; clip 116; until_s 122; its_stop "from another app"; stopped_; sleep 3; nag_; sleep 11; nag_; sleep 9; noclip 0;;
 mf) ring his; clip 20; until_s 25; slide; say "Stop on the page"; stopped_; sleep 3; ringing_; sleep 11; nag_; sleep 9; noclip 0;;
-t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.75 || echo 0.562) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
+t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.665 || echo 0.562) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
 # n. Out of reach from 75 s, the page still up: Home's card keeps a Stop; pressed; the ring's next at five minutes; Stop on it; quiet.
 n) ring his; clip 71; down_; until_s 185; card_stop; noclip 207; clip 296; until_s 335; its_stop "the last"; noclip 350; clip 466; noclip 520;;   # (the last: the trying ends, five minutes from the press)
 # nt. The same with Channels behind the page (Alarms has a Stop of its own on its card, seen 12-31 upright): how long no Stop is on the screen.
