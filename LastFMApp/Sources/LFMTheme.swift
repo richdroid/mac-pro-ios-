@@ -230,7 +230,8 @@ struct Figure: View {
                 .padding(.trailing, -labelSpill)
                 .opacity(pending ? 0.45 : 1)
         }
-        .animation(.linear(duration: 0.25), value: pending)
+        // (In a page still unseen: none, or it was half-way as the page was shown; run 281, tap-album 33.34.)
+        .animation(TurnState.shared.unseen ? nil : .linear(duration: 0.25), value: pending)
         // The value and its label enter together, once the page has landed and the value is known (Enters): never a faint
         // label standing alone, never a figure cut in (run 173 review, #34: the folded artist page's six labels stood bare).
         // Only when the wait has gone on for a second does the label come first, faint, so the place is not a hole in the page.

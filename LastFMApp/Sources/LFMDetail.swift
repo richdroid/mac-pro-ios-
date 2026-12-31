@@ -43,7 +43,9 @@ enum Arrival {
 struct WaitsFor: ViewModifier {
     let on: Bool
     func body(content: Content) -> some View {
-        content.opacity(on ? 1 : 0).animation(.linear(duration: W8.fadeIn), value: on).allowsHitTesting(on).accessibilityHidden(!on)
+        // The fade alone: around the whole of it the animation took where it stands along, and an album's songs slid down from over the
+        // tide as both came (run 281, tap-album 33.34 to 33.52). In a page still unseen, none: it is there when the page is shown.
+        content.animation(TurnState.shared.unseen ? nil : .linear(duration: W8.fadeIn)) { $0.opacity(on ? 1 : 0) }.allowsHitTesting(on).accessibilityHidden(!on)
     }
 }
 // A page that has stood a second with something of it still missing says what is coming: the labels of the figures it waits for,
@@ -615,10 +617,17 @@ struct ArtistPage: View {
     // Last.fm figures were dashes for 0.6 s after the turn-in, and filled in one step).
     @MainActor static var earlyInfo: [String: Task<ArtistInfo, Never>] = [:]
     @MainActor static func prefetch(_ name: String) {
-        if earlyInfo[name] == nil { earlyInfo[name] = Task(priority: .userInitiated) { await ArtistInfo.load(name) } }
+        if earlyInfo[name] == nil { earlyInfo[name] = Task.detached(priority: .userInitiated) { await ArtistInfo.load(name) } }
         guard kept[name]?.story == nil, early[name] == nil else { return }
         let median = LengthFill.shared.median
-        early[name] = Task.detached(priority: .userInitiated) { await HistoryDB.pages.story(artist: name, median: median) }
+        let asked = CACurrentMediaTime()
+        early[name] = Task.detached(priority: .userInitiated) {
+            let began = CACurrentMediaTime(), s = await HistoryDB.pages.story(artist: name, median: median), done = CACurrentMediaTime()
+            #if canImport(UIKit)
+            await MainActor.run { HitchLog.shared.note(String(format: "story: begun %.0f ms after it was asked for, in after %.0f, told after %.0f", (began - asked) * 1000, (done - asked) * 1000, (CACurrentMediaTime() - asked) * 1000)) }
+            #endif
+            return s
+        }
     }
     @State private var similar: [Entry]
     @State private var theirs: [Entry]
@@ -767,10 +776,10 @@ struct ArtistPage: View {
         let pre = Self.early.removeValue(forKey: name)
         let preInfo = Self.earlyInfo.removeValue(forKey: name)
         async let st = pre?.value ?? HistoryDB.pages.story(artist: name, median: median)
-        let coverTask = Task(priority: .userInitiated) { [name] in await ArtistArt.ref(name) }
-        let infoTask = preInfo ?? Task(priority: .userInitiated) { [name] in await ArtistInfo.load(name) }
+        let coverTask = Task.detached(priority: .userInitiated) { [name] in await ArtistArt.ref(name) }
+        let infoTask = preInfo ?? Task.detached(priority: .userInitiated) { [name] in await ArtistInfo.load(name) }
         // Last.fm's page with its cover and his own plays of its top songs.
-        let theirTask = Task(priority: .userInitiated) { [name] in
+        let theirTask = Task.detached(priority: .userInitiated) { [name] in
             let i = await infoTask.value
             return (i, await HistoryDB.reader.playsOf(artist: name, tracks: i.top.map(\.track)))
         }
@@ -969,7 +978,7 @@ struct AlbumPage: View {
         // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
         if info == nil { let k = await AlbumInfo.load(artist: artist, album: album, keptOnly: true); if k.listeners != nil { info = k; infoIn = true } }
         async let st = HistoryDB.pages.story(artist: artist, album: album, median: LengthFill.shared.median)
-        let infoTask = Task(priority: .userInitiated) { [artist, album] in await AlbumInfo.load(artist: artist, album: album) }
+        let infoTask = Task.detached(priority: .userInitiated) { [artist, album] in await AlbumInfo.load(artist: artist, album: album) }
         if let u = await HistoryDB.pages.artURL(artist, album) { image = u }
         let story0 = await st
         guard !Task.isCancelled else { return }
@@ -1161,9 +1170,9 @@ struct TrackPage: View {
         // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
         if info == nil, let k = await TrackInfo.load(s, keptOnly: true) { info = k; infoIn = true }
         async let st = HistoryDB.pages.story(artist: s.artist, track: s.title, median: LengthFill.shared.median)
-        let infoTask = Task(priority: .userInitiated) { [s] in await TrackInfo.load(s) }
+        let infoTask = Task.detached(priority: .userInitiated) { [s] in await TrackInfo.load(s) }
         // The songs like it, his plays of each and their covers.
-        let likeTask = Task(priority: .userInitiated) { [s] in
+        let likeTask = Task.detached(priority: .userInitiated) { [s] in
             var sim = await TrackInfo.similar(s)
             for k in sim.indices {
                 let n = await HistoryDB.reader.playsOf(artist: sim[k].artist, tracks: [sim[k].track])[sim[k].track.lowercased()] ?? 0

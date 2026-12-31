@@ -442,6 +442,8 @@ struct W8TiltBody<L: View>: View {
     // Its parts are simply there, no fade of their own: the page they are in is unseen and fades in with all of them (PushTurn.second).
     @ObservationIgnored private(set) var atOnce = false
     func comesAtOnce() { atOnce = true }
+    // The page being opened is not on the screen yet: what changes in it simply changes.
+    var unseen: Bool { atOnce && !quietNow }
     // The page being opened will grow from half its size over its own ground, laid full size under it at the tap: until it
     // has landed the page does not draw that ground itself (PageGround), or a half-size copy of the picture would grow
     // inside the picture. Observed by the grounds alone.
@@ -491,8 +493,13 @@ struct W8TiltBody<L: View>: View {
     // Waits until no page is turning (polled: callers are a page's tasks, never a frame).
     static func settled() async { while !(await MainActor.run { TurnState.shared.quiet }) { try? await Task.sleep(nanoseconds: 50_000_000) } }
 }
-// An answer, once it is in (PushTurn.soon).
-@MainActor private final class Said<T> { var v: T? }
+// An answer, once it is in (PushTurn.soon). Set off the main thread: that thread is making the page meanwhile, and an answer that had
+// to wait for it was not in when it was looked for (run 281: "not in 1203 ms after the lift", the page built at 1085).
+private final class Said<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var said: T?
+    var v: T? { get { lock.withLock { said } } set { lock.withLock { said = newValue } } }
+}
 // What a page doesn't need for its turn-in, drawn once the turn has landed (and kept from then on).
 struct AfterTurn<C: View>: View {
     @ViewBuilder let content: () -> C
@@ -851,7 +858,7 @@ extension EnvironmentValues {
         if !hears {
             hears = true
             NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { PushTurn.shared.lefts = []; PushTurn.shared.standing?.view.removeFromSuperview(); PushTurn.shared.standing = nil }
+                MainActor.assumeIsolated { PushTurn.shared.lefts = []; PushTurn.shared.keysDown(); PushTurn.shared.standing?.view.removeFromSuperview(); PushTurn.shared.standing = nil }
             }
             NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { MainActor.assumeIsolated { PushTurn.shared.standIfNone() } }
@@ -888,6 +895,7 @@ extension EnvironmentValues {
         guard let s = second else { return }
         second = nil
         s.link.invalidate()
+        uncoverKeys()
         s.go(faded)
     }
     // `ground` on Back: the ground of the page he goes back to. Upright, what the leaving page uncovered was pure black for 0.3 to 0.4 s
@@ -900,8 +908,9 @@ extension EnvironmentValues {
     func soon<T: Sendable>(_ t: Task<T, Never>) async -> T? {
         guard busy || second != nil else { return nil }
         let b = Said<T>(), until = liftedAt + Self.together
-        Task { @MainActor in b.v = await t.value }
-        while b.v == nil, CACurrentMediaTime() < until, !Task.isCancelled { try? await Task.sleep(nanoseconds: 6_000_000) }
+        Task.detached(priority: .userInitiated) { b.v = await t.value }
+        // (Looked at once more after the time is up: the page's own making may have taken all of it.)
+        repeat { try? await Task.sleep(nanoseconds: 6_000_000) } while b.v == nil && CACurrentMediaTime() < until && !Task.isCancelled
         HitchLog.shared.note(String(format: "page's Last.fm %@ %.0f ms after the lift", b.v == nil ? "not in" : "in", (CACurrentMediaTime() - liftedAt) * 1000))
         return b.v
     }
@@ -911,6 +920,46 @@ extension EnvironmentValues {
         readyAt = CACurrentMediaTime()
         // Its figures are drawn before it is shown.
         secondTicks = 0; secondOnTime = 0
+    }
+
+    // The keyboard stands over every window and leaves by its own slide, begun only when the system has let it go: a third of a second after
+    // the tap it still stood over the page he had opened (run 277, type-search). The new page's ground, in the keyboard's own
+    // place and above it, fades in with the rest of that ground; it is taken away when the keyboard is down, or as the rest of the page
+    // comes. Never touched and never the window that is typed in. No source: own.
+    private var overKeys: UIWindow?, overHost: UIViewController?
+    private func coverKeys(_ ground: () -> AnyView, _ keys: CGRect, in win: UIWindow) {
+        keysDown()
+        guard let scene = win.windowScene else { return }
+        let f = win.convert(keys, from: win.screen.coordinateSpace).intersection(win.bounds)
+        guard f.width > 40, f.height > 40, f.minY > 40 else { return }
+        let w = UIWindow(windowScene: scene)
+        w.frame = f
+        w.windowLevel = UIWindow.Level(rawValue: 10_000_001)
+        w.isUserInteractionEnabled = false
+        w.accessibilityElementsHidden = true
+        w.clipsToBounds = true
+        w.backgroundColor = .black
+        let host = UIHostingController(rootView: ground())
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .black
+        host.view.frame = CGRect(x: -f.minX, y: -f.minY, width: win.bounds.width, height: win.bounds.height)
+        w.addSubview(host.view)
+        w.isHidden = false
+        host.view.layoutIfNeeded()
+        let o = CABasicAnimation(keyPath: "opacity"), at = CACurrentMediaTime(), ends = groundAt > 0 ? groundAt + Self.groundTime : at + Continuum.nameOut
+        o.fromValue = 0; o.toValue = 1; o.beginTime = at; o.duration = max(0.08, ends - at); o.fillMode = .backwards
+        w.layer.allowsGroupOpacity = true
+        w.layer.add(o, forKey: "overKeys")
+        overKeys = w; overHost = host
+        CATransaction.flush()
+        HitchLog.shared.note(String(format: "keyboard under the new ground from %.0f ms after the lift", (CACurrentMediaTime() - liftedAt) * 1000))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak w] in if let w, self?.overKeys === w { self?.uncoverKeys() } }
+    }
+    func keysDown() { overKeys?.isHidden = true; overKeys = nil; overHost = nil }
+    private func uncoverKeys() {
+        guard let w = overKeys, let host = overHost else { return }
+        overKeys = nil; overHost = nil
+        UIView.animate(withDuration: Self.secondTime, delay: 0, options: .curveLinear, animations: { w.alpha = 0 }) { _ in w.isHidden = true; _ = host }
     }
 
     // The new page's ground under the leaving one (see forward), and when the finger left the glass (the touch's own stamp).
@@ -1170,7 +1219,9 @@ extension EnvironmentValues {
         // The keyboard goes once the page he chose from is on its way and the new one's ground is laid, before that page is built.
         // Letting it go takes the system up to half a second of the main thread the first time: before the ground, the page left black
         // behind it (run 271, type-search 64.15 to 64.47); after the build, it stood over the new page and was cut away (run 267).
-        if KeyboardPlace.shared.frame != nil {
+        // It is out of sight meanwhile: the new page's ground comes over the keys as it comes under the page (coverKeys).
+        if let keys = KeyboardPlace.shared.frame {
+            if let ground { coverKeys(ground, keys, in: win) }
             win.endEditing(true)
             CATransaction.flush()
             HitchLog.shared.note(String(format: "turn %@ keyboard let go %.0f ms after the lift", what, (CACurrentMediaTime() - liftedAt) * 1000))
@@ -2421,6 +2472,7 @@ struct PostureFreeze: ViewModifier {
     // window changes in one step with the display, keeps the page in its still as before, on that same ground.
     nonisolated static let leave = 0.06
     func begin(to size: CGSize, _ coordinator: UIViewControllerTransitionCoordinator) {
+        PushTurn.shared.keysDown()
         guard let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
         let old = win.bounds.size
         // A small change (a keyboard, a bar) is no turn.

@@ -331,6 +331,7 @@ private struct AboveKeyboard: ViewModifier {
         c.addObserver(self, selector: #selector(place(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)
         c.addObserver(self, selector: #selector(place(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         c.addObserver(self, selector: #selector(gone), name: UIResponder.keyboardWillHideNotification, object: nil)
+        c.addObserver(self, selector: #selector(down), name: UIResponder.keyboardDidHideNotification, object: nil)
     }
     @objc private func place(_ n: Notification) {
         guard let r = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
@@ -343,6 +344,7 @@ private struct AboveKeyboard: ViewModifier {
         NotificationCenter.default.post(name: Self.moved, object: nil)
     }
     @objc private func gone() { frame = nil; NotificationCenter.default.post(name: Self.moved, object: nil) }
+    @objc private func down() { PushTurn.shared.keysDown() }
     // Its top in a window; nil when it is down or leaves the window whole.
     func top(in w: UIWindow) -> CGFloat? {
         guard let frame else { return nil }

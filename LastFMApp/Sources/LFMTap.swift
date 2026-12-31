@@ -101,18 +101,6 @@ extension Route {
             if best == nil || area < best!.area { best = (s.route, area) }
         }
         guard let best else { return }
-        // Typing, and his finger on what he found: the keyboard goes down from here, and is gone as the page comes. Asked at the lift it
-        // stood over the opened page for a third of a second (run 277, type-search). After the row has answered the finger.
-        if let k = KeyboardPlace.shared.frame, !k.contains(p) {
-            let at = CACurrentMediaTime()
-            CATransaction.flush()
-            DispatchQueue.main.async {
-                guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
-                w.endEditing(true)
-                CATransaction.flush()
-                HitchLog.shared.note(String(format: "keyboard let go by %.0f ms after the finger came down", (CACurrentMediaTime() - at) * 1000))
-            }
-        }
         best.route.ask()
         guard case .artist(let a) = best.route, stories[a] == nil, ArtistPage.kept[a]?.story == nil else { return }
         ArtistPage.prefetch(a)

@@ -25,7 +25,15 @@ import CoreText
     // After a turn the new page is made in two steps: its ground and its title, which are on the screen as the turn ends, and then,
     // under them, what it holds (AfterTitle). Made whole, it left bare ground for as long as that took: 0.5 to 3.4 s (run 277).
     private(set) var titles = false
-    func titlesFirst(_ on: Bool) { if titles != on { titles = on } }
+    func titlesFirst(_ on: Bool) {
+        guard titles != on else { return }
+        titles = on
+        if !on { shownAt = CACurrentMediaTime() }
+    }
+    // What is out of sight waits until what is in sight has been drawn and has faded in (a second: on a slow phone the drawing is the long
+    // part; run 281, posture-inner 117.45 to 119.00, the title alone while the pages beside it were made). No source: own.
+    @ObservationIgnored private var shownAt: CFTimeInterval = 0
+    var settling: Bool { Self.turning || titles || CACurrentMediaTime() - shownAt < 1 }
     static var turning: Bool {
         #if canImport(UIKit)
         PostureStill.shared.isUp
@@ -44,7 +52,7 @@ import CoreText
         job?.cancel()
         waits = true; left = false
         job = Task { [weak self] in
-            repeat { try? await Task.sleep(nanoseconds: 100_000_000) } while !Task.isCancelled && Self.turning
+            repeat { try? await Task.sleep(nanoseconds: 100_000_000) } while !Task.isCancelled && (self?.settling ?? false)
             guard let self, !Task.isCancelled else { return }
             guard self.left else { self.waits = false; return }
             #if canImport(UIKit)
@@ -281,7 +289,8 @@ private struct MetroHub: View {
                                 .id("z-hero")
                             VStack(alignment: .leading, spacing: 0) {
                                 Color.clear.frame(height: contentTop)
-                                HStack(alignment: .top, spacing: 80 * u) {
+                                // (The groups' names with their items: without them they stood side by side, run 281, posture-home-inner 98.76.)
+                                AfterTitle { HStack(alignment: .top, spacing: 80 * u) {
                                     group("start", 1, sub, u, tilesEnter: true) { startTiles(t, gap).modifier(ZoomSize(id: "z-start", spots: spots)) }.id("z-start").modifier(ZoomSpot(id: "z-start", spots: spots))
                                     group("menu", 2, sub, u) {
                                         menuFace(t, gap, u).modifier(ZoomSize(id: "z-menu", spots: spots))
@@ -295,7 +304,7 @@ private struct MetroHub: View {
                                         group("on repeat", 3, sub, u, key: "h-repeat", opens: (.charts, nil)) { artists(t, gap).modifier(ZoomSize(id: "z-repeat", spots: spots)) }
                                             .id("z-repeat").modifier(ZoomSpot(id: "z-repeat", spots: spots))
                                     }
-                                }
+                                } }
                             }
                         }
                         .padding(.trailing, 120 * u)
@@ -420,7 +429,7 @@ private struct MetroHub: View {
         return VStack(alignment: .leading, spacing: 0) {
             if let o = opens, let key { Button { go(key, o.0, o.1) } label: { head.contentShape(Rectangle()) }.buttonStyle(W8Press()) }
             else { head.modifier(EnterPage(index: tilesEnter ? i : -1, u: u)) }
-            WarmPart(i) { AfterTitle { c() } }.modifier(TurnstileOut(index: key.map { Home.order($0) } ?? -1, count: Home.count))
+            WarmPart(i) { c() }.modifier(TurnstileOut(index: key.map { Home.order($0) } ?? -1, count: Home.count))
         }
         .modifier(EnterPage(index: tilesEnter ? -1 : i, u: u))
     }
@@ -2079,9 +2088,7 @@ struct W8Hub: View {
                     .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? 4000 : 0) }
                     .task {
                         guard made < Int.max else { return }
-                        while UnderTurn.turning || UnderTurn.shared.titles, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
-                        // (What is in sight has faded in first.)
-                        try? await Task.sleep(nanoseconds: 300_000_000)
+                        while UnderTurn.shared.settling, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
                         for i in sections.indices where !stands(i) { made = i + 1; try? await Task.sleep(nanoseconds: 60_000_000) }
                         made = .max
                     }
