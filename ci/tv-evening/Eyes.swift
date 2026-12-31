@@ -81,7 +81,7 @@ enum Stand {
                     let late = Date().timeIntervalSince1970 - last.get()
                     if late > 0.3 {
                         let now = Date().timeIntervalSince1970, n = Stand.calls(main, into: room)
-                        stacks.write(Data(String(format: "== %.2f main without a turn for %.2f s\n", now, late).utf8 + Stand.names(room, n).utf8 + "\n".utf8))
+                        stacks.write(Data((String(format: "== %.2f main without a turn for %.2f s\n", now, late) + Stand.names(room, n) + "\n").utf8))
                     }
                     Thread.sleep(forTimeInterval: late > 0.3 ? 0.3 : 0.05)
                 }
