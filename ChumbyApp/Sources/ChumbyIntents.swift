@@ -507,7 +507,7 @@ enum ChumbyRingCard {
             if i < 2 { try? await Task.sleep(nanoseconds: 700_000_000) }
         }
     }
-    static func diag(_ fields: [String: Any]) async { await post(fields.merging(["kind": "ring-diag"]) { a, _ in a }) }
+    @discardableResult static func diag(_ fields: [String: Any]) async -> Bool { await post(fields.merging(["kind": "ring-diag"]) { a, _ in a }) }
     @discardableResult private static func post(_ fields: [String: Any], within: Double = 10) async -> Bool {
         guard let bundle = Bundle.main.bundleIdentifier, let mac = Bundle.main.object(forInfoDictionaryKey: "MacAddress") as? String,
               let base = URL(string: mac), let host = base.host,
@@ -574,7 +574,7 @@ enum ChumbyRingCard {
     static var birdsong: Bool { false }
     static func handled() async {}
     static func pressing() async {}
-    static func diag(_ fields: [String: Any]) async {}
+    @discardableResult static func diag(_ fields: [String: Any]) async -> Bool { false }
     static var rang: Double? { nil }
     static func over() async {}
     static func tidy(_ w: RingTidy.Word) async {}

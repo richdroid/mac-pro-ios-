@@ -2797,5 +2797,22 @@ do {
     expect(DeadWords.say(gone: 3600) == DeadWords.unplug, "after an hour: worth getting up")
 }
 
+section("How long an opening and See all take, for the Mac's log (12-31)")
+do {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    func from(_ main: Double, _ front: Double, _ pre: Bool = false) -> (OpeningFrom, Double) {
+        let o = OpeningFrom.pick(process: t0, main: t0 + main, front: t0 + front, prewarmed: pre); return (o.from, (o.at.timeIntervalSince(t0) * 1000).rounded() / 1000)
+    }
+    expect(from(0.4, 0.9) == (.start, 0), "opened by him: from the process's start")
+    expect(from(0.4, 0.9, true) == (.prepared, 0.4), "made ready by iOS: from the app's own first line")
+    expect(from(900, 900.5) == (.prepared, 900), "made ready long before, unsaid: the same")
+    expect(from(0.4, 3600) == (.waiting, 3600), "running already for a push: from its coming to the front")
+    var w = FrameWatch(at: 10)
+    w.tick(10.9); expect(w.freeAt == nil && w.late == 1, "the frame that ends a stall isn't yet an answer")
+    w.tick(10.916); expect(w.freeAt == 10.916 && abs(w.longest - 0.9) < 1e-9, "the next one on time is, and the stall is the longest")
+    w.tick(11.3); w.tick(11.31); expect(w.freeAt == 10.916 && w.late == 2, "a later stall doesn't move it")
+    var one = FrameWatch(at: 5); one.tick(5.01); expect(one.freeAt == nil, "one frame alone says nothing yet")
+}
+
 print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
 exit(failures == 0 ? 0 : 1)

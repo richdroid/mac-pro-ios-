@@ -15,6 +15,7 @@ struct ChumbyApp: App {
     init() {
         ChumbyNotify.shared.install()
         #if canImport(UIKit)
+        Speed.watch()
         UIWindow.appearance().backgroundColor = GroundPaint.Painter.ground
         SeaDrift.watch()
         #endif
@@ -43,6 +44,9 @@ struct ChumbyApp: App {
                     #endif
                 }
                 .onAppear {
+                    #if canImport(UIKit)
+                    Speed.ringing = { [weak model] in model?.sys.ringing != nil || ChumbyNotify.ringPageUp || ChumbyBackupAlarm.shared.up }
+                    #endif
                     // (this comes again each time the ringing page closes: nothing is begun again then)
                     if !model.running { model.start() }
                     #if canImport(UIKit)
