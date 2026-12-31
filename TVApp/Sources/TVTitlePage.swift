@@ -257,13 +257,24 @@ struct TitlePage: View {
                         // The card's side ends at the fold, the words begin after it: nothing sits across the hinge.
                         .frame(width: g.size.width * 0.5)
                         .zIndex(1)
-                        words {
-                            VStack(alignment: .leading, spacing: 0) {
-                                // The 20 pt that stood here are the header's own now (NoteRoom).
-                                header
-                                details()
+                        // Open flat the name stays at the top of its pane, the list going under it, and the pane begins clear of
+                        // the fold, where Watch's right one does. Folded on its side there is no height to spare for that.
+                        if g.size.height >= 480 {
+                            VStack(spacing: 0) {
+                                header.padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 4)
+                                // The room at the sides is the list's own: the chosen row's edge runs 10 pt past the words.
+                                words { details().padding(.horizontal, 14).padding(.bottom, 24) }
                             }
-                            .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+                            .padding(.leading, max(10, Self.pastFold - 14 - g.size.width * 0.5)).padding(.trailing, 6)
+                        } else {
+                            words {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    // The 20 pt that stood here are the header's own now (NoteRoom).
+                                    header
+                                    details()
+                                }
+                                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+                            }
                         }
                     }
                 } else if g.size.width >= 560 {
@@ -478,22 +489,14 @@ struct TitlePage: View {
                 // The list opens on the episode he's on: a long season opened on its first, and he scrolled to where he is.
                 .onChange(of: choosingEpisode) { _, open in
                     guard open else { return }
-                    let rows = st.seasonEpisodes
-                    guard let i = rows.firstIndex(where: { $0.id == st.episode?.id }) else { return }
                     Task { @MainActor in
                         // A frame on, so the rows it goes to are laid out.
                         try? await Task.sleep(nanoseconds: 50_000_000)
-                        guard choosingEpisode, let page = seen.rect, let head = chooserRow.rect else { return }
-                        // In sight already with the one after it, under the seasons: nothing moves.
-                        let first = head.maxY + 8 + Self.seasonsHeight
-                        if first + Self.episodeHeight * CGFloat(min(i + 2, rows.count)) <= page.maxY { return }
-                        // On whole rows, as the streams land: the row before the top one wholly out, the top one's words clear
-                        // of the soft edge. His own leads and the next stands under it; with room for three, the one before too.
-                        let gap: CGFloat = 14, room = max(listRoom.rect?.height ?? 0, page.height)
-                        let top = rows[max(0, page.height >= gap + Self.episodeHeight * 3 ? i - 1 : i)]
-                        withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(top.id, anchor: UnitPoint(x: 0.5, y: min(0.5, gap / max(1, room - Self.episodeHeight)))) }
+                        landOnRows(sp)
                     }
                 }
+                // Another season, from its header held at the top: from its own first row, or his episode when it is in it.
+                .onChange(of: st.season) { _, _ in if choosingEpisode, let head = chooserRow.rect, let list = listRoom.rect, head.minY < list.minY + 30 { landOnRows(sp, moving: false) } }
                 // The build's film of an episode's row thrown from this page ("-openEpisodes YES", under a pose): the episodes
                 // opened as his tap opens them, and the second one brought where a finger can take it. The list is closed
                 // when the page opens, so the row was never there to throw (r33: "no card position for pagerow-throw").
@@ -515,6 +518,18 @@ struct TitlePage: View {
                 }
         }
     }
+    // On whole rows under the held header, as the streams land: his own episode leads and the next stands under it; with room for
+    // three, the one before it too. In sight already with the one after it, nothing moves.
+    private func landOnRows(_ sp: ScrollViewProxy, moving: Bool = true) {
+        let rows = st.seasonEpisodes
+        guard choosingEpisode, !rows.isEmpty, let page = seen.rect, let head = chooserRow.rect else { return }
+        let i = rows.firstIndex { $0.id == st.episode?.id } ?? 0
+        if moving, head.maxY + 8 + EpisodeFace.height * CGFloat(min(i + 2, rows.count)) <= page.maxY { return }
+        let room = max(listRoom.rect?.height ?? 0, page.height), at = Self.heldRoom
+        let top = rows[max(0, page.height >= at + EpisodeFace.height * 3 ? i - 1 : i)]
+        let go = { sp.scrollTo(top.id, anchor: UnitPoint(x: 0.5, y: min(0.9, at / max(1, room - EpisodeFace.height)))) }
+        if moving { withAnimation(.snappy(duration: 0.35)) { go() } } else { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { go() } }
+    }
     // Where the ticked stream's row is, and what of the page is in sight; kept without drawing anything.
     @State private var tickedRow = FrameBox()
     // The list's own frame, whole (what scrollTo measures in).
@@ -522,7 +537,6 @@ struct TitlePage: View {
     @State private var seen = FrameBox()
     // The row that opens and closes the episodes, and the sizes of what comes under it.
     @State private var chooserRow = FrameBox()
-    static let seasonsHeight: CGFloat = 48, episodeHeight: CGFloat = 96
     // What the card's pill says for a start that failed, read off the start itself: kept by the page a step later, the pill
     // showed the last failure's word first ("Didn’t start" for 0.15 s before "Can’t reach the TV": gate A on r33).
     static func failWord(_ s: TVModel.Starting?) -> String {
@@ -1175,58 +1189,79 @@ struct TitlePage: View {
         return StreamRow.height * rows + 8 * (rows - 1) + (n > 5 ? 8 + 48 : 0)
     }
     // MARK: episodes
+    // The way to the episodes, and, open, the list's own header: the seasons and the close key in the same row, held at the top
+    // while the rows go under it. Seasons and closer were rows of the list and scrolled away with it.
     @ViewBuilder var episodeChooser: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { model.tick(); if choosingEpisode { closeEpisodes() } else { withAnimation(.snappy(duration: 0.28)) { choosingEpisode = true } } } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "list.bullet").font(.system(size: 15, weight: .semibold)).foregroundStyle(TVLook.accent).frame(width: 22)
-                    // The episode itself is named under the title already: this row is the way to another one (pre-gate on r1:
-                    // "EPISODE · S2 E3" repeated the line above it).
-                    Text(choosingEpisode ? "Choose an episode" : "Other episodes").font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                        // The words change at once: faded, the two were printed over each other as the list opened. Only the
-                        // words: with no animation at all they went to where their row was going ahead of it.
-                        .contentTransition(.identity)
-                    Spacer(minLength: 8)
-                    // A chevron, not a word: "Other epis…" was cut sideways beside "Change" (gate B on r2).
-                    Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(TVLook.accent)
-                        .rotationEffect(.degrees(choosingEpisode ? 180 : 0))
+            ZStack {
+                if choosingEpisode {
+                    HStack(spacing: 4) {
+                        SeasonPivot(seasons: st.seasons, selected: seasonShown, size: 20).modifier(SeasonSwipeRows(seasons: st.seasons, season: seasonShown, header: true))
+                        Button(role: .close) { model.tick(); closeEpisodes() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                            .buttonStyle(.plain).accessibilityLabel("Close episodes")
+                    }
+                    .padding(.leading, 14).padding(.trailing, 6)
+                } else {
+                    Button { model.tick(); withAnimation(.snappy(duration: 0.28)) { choosingEpisode = true } } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "list.bullet").font(.system(size: 15, weight: .semibold)).foregroundStyle(TVLook.accent).frame(width: 22)
+                            // The episode itself is named under the title already: this row is the way to another one (pre-gate on r1:
+                            // "EPISODE · S2 E3" repeated the line above it).
+                            Text("Episodes").font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(TVLook.accent)
+                        }
+                        .padding(.horizontal, 14).frame(maxHeight: .infinity).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows the seasons and episodes")
                 }
-                .padding(.horizontal, 14).frame(minHeight: 56).contentShape(Rectangle())
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .buttonStyle(.plain)
+            // The words change at once: faded, the two were printed over each other as the list opened.
+            .transaction { $0.animation = nil }
+            .frame(height: Self.chooserHeight)
+            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { chooserRow.rect = $0 }
-            .accessibilityHint(choosingEpisode ? "Closes the episode list" : "Shows the seasons and episodes")
+            // Held under the list's soft edge while its rows are in sight, and off with the last of them.
+            .modifier(HeldAtTop(on: choosingEpisode, length: CGFloat(st.seasonEpisodes.count) * EpisodeFace.height + 8))
+            .zIndex(1)
             if choosingEpisode || listLeaving {
                 VStack(alignment: .leading, spacing: 0) {
-                    seasonStrip.padding(.bottom, 8)
-                    ForEach(st.seasonEpisodes) { e in episodeRow(e) }
+                    ForEach(st.seasonEpisodes) { e in episodeRow(e).modifier(UnderHeld(on: choosingEpisode)) }
                 }
+                .modifier(SeasonSwipeRows(seasons: st.seasons, season: seasonShown))
                 .opacity(choosingEpisode ? 1 : 0).allowsHitTesting(choosingEpisode).accessibilityHidden(!choosingEpisode)
                 // A fade in its place: slid in from above, a season's height of rows crossed the words over it.
                 .transition(.opacity)
             }
         }
     }
-    var seasonStrip: some View {
-        ScrollViewReader { sp in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(st.seasons, id: \.self) { s in
-                        let on = s == st.season
-                        Button { Haptic.fire(.tick); st.season = s } label: {
-                            Text(s == 0 ? "Specials" : "Season \(s)").font(.system(size: 16, weight: .semibold)).fixedSize()
-                                .foregroundStyle(on ? .black : .white)
-                                .padding(.horizontal, 16).frame(height: 40)
-                                .background(on ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.white.opacity(0.1)), in: Capsule())
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain).id(s)
-                    }
-                }
-                .padding(.horizontal, 1)
+    static let chooserHeight: CGFloat = 56
+    // Where the right pane's words begin open flat: past the hinge, which is the screen's middle, by FoldSplit's gutter and a
+    // page's margin.
+    static var pastFold: CGFloat { UIScreen.main.bounds.width / 2 + 24 + 20 }
+    // Where a row rests under the held header.
+    static let heldRoom: CGFloat = HeldAtTop.top + chooserHeight + 8
+    private var seasonShown: Binding<Int> { Binding(get: { st.season }, set: { st.season = $0 }) }
+    // The header of the episodes, held at the scroll view's top. Moved as it is drawn, so nothing is laid out as he scrolls.
+    private struct HeldAtTop: ViewModifier {
+        static let top: CGFloat = 8
+        let on: Bool
+        let length: CGFloat
+        func body(content: Content) -> some View {
+            content.visualEffect { [on, length] c, g in
+                c.offset(y: on ? min(length, max(0, 8 - g.frame(in: .scrollView(axis: .vertical)).minY)) : 0)
             }
-            .onAppear { sp.scrollTo(st.season, anchor: .center) }
+        }
+    }
+    // A row on its way under it fades out before it gets there: no second pane of glass over the rows.
+    private struct UnderHeld: ViewModifier {
+        let on: Bool
+        func body(content: Content) -> some View {
+            content.visualEffect { [on] c, g in
+                c.opacity(on ? Double(min(1, max(0, (g.frame(in: .scrollView(axis: .vertical)).minY - 30) / 42))) : 1)
+            }
         }
     }
     // Where he is in the show: the episode on the TV, else Continue watching's, by the rule the Remote's episodes go by.
@@ -1250,39 +1285,14 @@ struct TitlePage: View {
         let pick = { Haptic.fire(.tick); closeEpisodes { if !on { st.choose(e) } } }
         let at = whereHeIs
         let seen = WatchedMarks.shared.seen(e)
-        return Button { guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; pick() } label: {
-            HStack(alignment: .top, spacing: 14) {
-                // In the hand or in the air the still is gone from its row: the one picture, not a copy of it.
-                HiddenInHand(id: item.id) {
-                    Art(url: URL(string: item.art)) { $0.resizable().scaledToFill() } placeholder: { StillWait(show: st.item.art) }
-                }
-                    .frame(width: 128, height: 72)
-                    // How far into it he is, as the Remote's episodes show it.
-                    .overlay(alignment: .bottomLeading) {
-                        if let at, at.episode == e, at.progress > 0 {
-                            ZStack(alignment: .leading) { Color.white.opacity(0.25); TVLook.accent.frame(width: 128 * min(at.progress, 1)) }.frame(height: 3)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(e.title).font(.system(size: 17, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        if playing { Image(systemName: "play.tv.fill").font(.system(size: 13)).foregroundStyle(TVLook.accent) }
-                        else if seen { Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(TVLook.grey).accessibilityLabel("Watched") }
-                    }
-                    Text(e.overview ?? (e.runtime.map { "\($0) min" } ?? "")).font(.system(size: 15)).foregroundStyle(TVLook.grey).lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                }
-            }
-            .padding(10)
-            .frame(height: Self.episodeHeight, alignment: .top)
-            .background(on ? AnyShapeStyle(TVLook.accent.opacity(0.16)) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay { if on { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TVLook.accent.opacity(0.7), lineWidth: 1.5) } }
-            .contentShape(Rectangle())
+        return Button { guard !SeasonSwipe.shared.justPulled, Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; pick() } label: {
+            EpisodeFace(episode: e, showArt: st.item.art, hand: item.id, on: on, label: playing ? "Playing" : nil, seen: seen,
+                        // How far into it he is, as the Remote's episodes show it.
+                        progress: at.flatMap { $0.episode == e ? $0.progress : nil }, minutes: e.runtime, about: e.overview)
             // The whole row is the place to hold, as in the Remote's panel (gate 12-23, fix 8: it lifted only by its
-            // 128 x 72 still; "its not useful when so small and FLICKING OMG", 11-14). Its still is what lifts. Held and
+            // still; "its not useful when so small and FLICKING OMG", 11-14). Its still is what lifts. Held and
             // let go where it was is a tap on this row: the card becomes this episode, on this page.
-            .modifier(EpisodeFlick(item: item, still: item.art, width: 128, lead: 10, top: 10,
+            .modifier(EpisodeFlick(item: item, still: item.art, width: EpisodeFace.still, lead: EpisodeFace.inset, top: EpisodeFace.inset,
                                    onThrow: { st.threwRow(e); Thrower.sendBest(model, item: item, velocity: FlickAttempt.lastV) }, onTap: pick))
         }
         .buttonStyle(.plain)

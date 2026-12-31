@@ -967,6 +967,62 @@ struct EpisodeFlick: ViewModifier {
     }
 }
 
+// An episode's row, the same wherever it is: its still, its number and name whole, then whether it is on, next or watched and
+// how long it runs, then what it is about in the room that is left. One height, so a list rests on whole rows.
+struct EpisodeFace: View {
+    let episode: StremioEpisode
+    let showArt: String
+    // The id of what is lifted from this row: in the hand or in the air, the still is gone from it. It is the one picture.
+    let hand: String
+    var on = false
+    var label: String?
+    var seen = false
+    var progress: Double?
+    var minutes: Int?
+    var about: String?
+    static let still: CGFloat = 116, inset: CGFloat = 10, height: CGFloat = 104
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            HiddenInHand(id: hand) {
+                Art(url: URL(string: episode.thumb.isEmpty ? showArt : episode.thumb)) { $0.resizable().scaledToFill() } placeholder: { StillWait(show: showArt) }
+            }
+                .frame(width: Self.still, height: (Self.still * 9 / 16).rounded())
+                // How far into it he is, as on Stremio's own cards. The still's width is fixed, so no reader.
+                .overlay(alignment: .bottomLeading) {
+                    if let p = progress, p > 0 {
+                        ZStack(alignment: .leading) { Color.white.opacity(0.25); TVLook.accent.frame(width: Self.still * min(p, 1)) }.frame(height: 3)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(episode.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).multilineTextAlignment(.leading)
+                    .lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
+                if label != nil || seen || minutes != nil {
+                    HStack(spacing: 6) {
+                        if let label {
+                            Text(label).font(.system(size: 12, weight: .bold)).padding(.horizontal, 7).padding(.vertical, 1)
+                                .background(label == "Up next" ? AnyShapeStyle(.white.opacity(0.2)) : AnyShapeStyle(TVLook.accent), in: Capsule())
+                                .foregroundStyle(label == "Up next" ? .white : .black)
+                        }
+                        if let minutes { Text("\(minutes) min") }
+                        if seen { Label("Watched", systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon) }
+                    }
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.grey).lineLimit(1).fixedSize()
+                }
+                if let about, !about.isEmpty {
+                    Text(about).font(.system(size: 14)).foregroundStyle(TVLook.grey).lineLimit(2).multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Self.inset)
+        .frame(height: Self.height, alignment: .top)
+        .background(on ? AnyShapeStyle(TVLook.accent.opacity(0.16)) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay { if on { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TVLook.accent.opacity(0.7), lineWidth: 1.5) } }
+        .contentShape(Rectangle())
+    }
+}
 // One episode list for everywhere a show is picked from: the series page, and over the Remote and Playing while it's on.
 // Seasons as numbers after the word, then the episodes: a still, its number and name, how long it runs, a tick once
 // watched, and the bar of how far in on the one he's on. The list scrolls itself to that one.
@@ -999,71 +1055,26 @@ struct EpisodePicker: View {
         SeasonPivot(seasons: seasons, selected: $season, size: part == .header ? 20 : 30)
             .modifier(SeasonSwipeRows(seasons: seasons, season: $season, header: true))
     }
-    // In a narrow pane the still gives way to the name, so a name is never cut to "Episod…" (r19).
-    @State private var narrow = false
-    var thumb: CGFloat { narrow ? 80 : 112 }
     func row(_ e: StremioEpisode) -> some View {
         let on = e.id == current
-        let mins = info?.minutes[e.id] ?? e.runtime ?? info?.show
-        let about = info?.about[e.id] ?? e.overview
         return Button { guard !SeasonSwipe.shared.justPulled, Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; choose(e) } label: {
-            HStack(spacing: 12) {
-                // In the hand or in the air, the still is gone from its row: it's the one picture, not a copy of it.
-                HiddenInHand(id: flickItem?(e).id ?? "") {
-                    Art(url: URL(string: e.thumb)) { $0.resizable().scaledToFill() } placeholder: { StillWait(show: showArt) }
-                }
-                    .frame(width: thumb, height: thumb * 9 / 16)
-                    .overlay(alignment: .bottomLeading) {
-                        // How far into it he is, as on Stremio's own cards. The still's width is fixed, so no reader.
-                        if on, let p = progress, p > 0 {
-                            ZStack(alignment: .leading) { Color.white.opacity(0.25); TVLook.accent.frame(width: thumb * min(p, 1)) }.frame(height: 3)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                VStack(alignment: .leading, spacing: 4) {
-                    // Which one, always in the same place over its name, as the Apple TV app sets them; the name whole,
-                    // up to three lines, never cut to "Fi…" (r26), or nothing when it has none of its own (gate 276).
-                    // With no name of its own, the number is its title (third pass: a caption alone read as a missing title).
-                    let number = e.season == 0 ? "Special \(e.episode)" : "Episode \(e.episode)"
-                    if e.ownName != nil { Text(number).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
-                    // Whole, however long (gate B on r2: cut to "…Home for the Long Week…" at three lines folded).
-                    Text(e.ownName ?? number).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    // What it's about only where it fits whole in two lines; never a sentence cut off mid-word (11-13).
-                    if let about, !about.isEmpty, about.count <= 80 {
-                        Text(about).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: 6) {
-                        if on { Text(currentLabel).font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(TVLook.accent, in: Capsule()).foregroundStyle(.black) }
-                        else if e.id == after { Text("Up next").font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(.white.opacity(0.2), in: Capsule()).foregroundStyle(.white) }
-                        if let mins { Text("\(mins) min") }
-                        // Watched, said in the line under the name rather than in a column of its own at the row's end,
-                        // which took the name's room and cut a long one short (r28: Episode 2, "…Home f…").
-                        if watched(e) { Label("Watched", systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon) }
-                    }
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(8)
-            .background(.white.opacity(on ? 0.14 : 0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay { if busy == e.id { LoadingRing(radius: 14) } }
-            .contentShape(Rectangle())
+            EpisodeFace(episode: e, showArt: showArt, hand: flickItem?(e).id ?? "", on: on, label: on ? currentLabel : e.id == after ? "Up next" : nil,
+                        seen: watched(e), progress: on ? progress : nil, minutes: info?.minutes[e.id] ?? e.runtime ?? info?.show, about: info?.about[e.id] ?? e.overview)
+                .overlay { if busy == e.id { LoadingRing(radius: 14) } }
         }
         // The press asks for its streams, so the list is on its way before the tap lands.
         .buttonStyle(PressCard(onPress: { StreamCache.shared.prefetch(episode: e.id) }, lifts: true))
         .disabled(busy != nil)
-        .modifier(EpisodeFlick(item: flickItem?(e), still: e.thumb, width: thumb, onThrow: onThrow.map { f in { f(e) } }, onTap: { choose(e) }, reports: !on))
+        .modifier(EpisodeFlick(item: flickItem?(e), still: e.thumb, width: EpisodeFace.still, lead: EpisodeFace.inset, top: EpisodeFace.inset, onThrow: onThrow.map { f in { f(e) } }, onTap: { choose(e) }, reports: !on))
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if part != .rows { header.padding(.bottom, part == .all ? 2 : 0) }
             if part != .header {
-                VStack(alignment: .leading, spacing: 10) { ForEach(episodes.filter { $0.season == season }) { e in row(e).id(e.id) } }
+                VStack(alignment: .leading, spacing: 0) { ForEach(episodes.filter { $0.season == season }) { e in row(e).id(e.id) } }
                     .modifier(SeasonSwipeRows(seasons: seasons, season: $season))
             }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width < 330 } action: { narrow = $0 }
         // The episode the list rests on, still the same a second later: its link is resolved on the TV, so picking it
         // finds it answering rather than paying the cold 7 to 13 s.
         .task(id: restsOn) {
