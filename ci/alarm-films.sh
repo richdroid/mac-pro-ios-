@@ -135,6 +135,9 @@ mac_() { local f=/tmp/mac-ring.json r c='"category":"CHUMBY_RING",'; [ -n "$3" ]
 ringing_() { mac_ "Alarm ringing · $(date -r $AT '+%-I:%M %p')" "Morning · Morning Mix"; }
 nag_() { mac_ "Ringing again · since $(date -r $AT '+%-I:%M %p')" "Morning · Use Stop or Snooze on the alarm" nokeys; }
 stopped_() { local k; for k in $(seq 40); do awk '/CHUMBY rings/{x=0} /CHUMBY stop/{x=1} END{exit !x}' /tmp/ring-stand.log && break; sleep 0.5; done; say "the Chumby has stopped"; }
+# This simulator can't be locked (12-31: "Timed out while waiting until the screen gets locked", and the film showed Settings). Notification
+# Center pulled down over the app is the same list the Lock Screen has: the ring's card and its notices in it.
+sheet_() { T 60 $D "$DEVICE" --display $(shown) path 0.35 0.003 0.05 0.35 0.75 0.35 1; say "Notification Center pulled down ($?)"; }
 gone_() { C=0; case $x in
 # i. Settings in front, nobody touches: the simulator's first alarm, thrown away. u. The page in front, not filmed: whether filming it is what
 # makes the alarm late to be drawn.
@@ -143,16 +146,16 @@ u) ring his; until_s 245;;   # (opening the app counts as him for three minutes:
 # p. In reach, nobody there: the page gone at iOS's word, Home's card with its Stop; Stop there. t. Alarms behind the page, one touch at a
 # minute: the alarm by five minutes; a touch brings the page back; Stop.
 p) ring his; clip 0; noclip 30; clip 135; noclip 240; clip 255; card_stop; noclip 277;;
-# w. The whole of a ring from another app, l. on the locked phone: everything that says it rings (notice, card, the iPhone's alarm). w ends
+# w. The whole of a ring from another app, l. with Notification Center down: everything that says it rings (notice, card, the iPhone's alarm). w ends
 # by the alarm's own Stop, l by a Stop on the Chumby.
 w) ring his; away; clip 0; until_s 125; its_stop "from another app"; noclip 150;;
-l) ring his; away; hand lock; clip 0; until_s 140; ctl stop; say "stopped on the Chumby"; noclip 155; hand unlock;;
+l) ring his; away; sheet_; clip 0; until_s 140; ctl stop; say "stopped on the Chumby"; noclip 155;;
 # mp, mw, mx, ml: the Mac's pushes for the ring at 6 s and "Ringing again" at 65: the page up; another app in front; the same with the first
-# at 12 s, when this simulator has the card up (on his phone the card comes 3 s after the minute, the push 6); locked. ms, mf: a push that
+# at 12 s, when this simulator has the card up (on his phone the card comes 3 s after the minute, the push 6); Notification Center down. ms, mf: a push that
 # comes late, 3 and 14 s after a Stop the Chumby has confirmed: from another app; on the page.
 mp) ring his; clip 0; until_s 6; ringing_; until_s 65; nag_; noclip 78;;
 mw|mx) ring his; away; clip 0; until_s $([ $x = mw ] && echo 6 || echo 12); ringing_; until_s 65; nag_; noclip 105;;
-ml) ring his; away; hand lock; clip 0; until_s 6; ringing_; until_s 65; nag_; noclip 105; hand unlock;;
+ml) ring his; away; sheet_; clip 0; until_s 6; ringing_; until_s 65; nag_; noclip 105;;
 ms) ring his; away; clip 116; until_s 122; its_stop "from another app"; stopped_; sleep 3; nag_; sleep 11; nag_; sleep 9; noclip 0;;
 mf) ring his; clip 20; until_s 25; slide; say "Stop on the page"; stopped_; sleep 3; ringing_; sleep 11; nag_; sleep 9; noclip 0;;
 t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.75 || echo 0.562) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
