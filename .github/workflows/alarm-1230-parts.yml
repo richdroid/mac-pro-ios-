@@ -13,7 +13,7 @@ jobs:
   ring:
     env:
       PART: ${{ fromJSON('{"alarm-1230-lost":"lost","alarm-1230-away":"away","alarm-1230-hands":"hands","alarm-1230-switch":"switch","alarm-1230-more":"more"}')[github.ref_name] }}
-      SCENES: ${{ fromJSON('{"alarm-1230-lost":"b-up r-up e-up g-up c-up d-up","alarm-1230-away":"n-folded n-up o-up","alarm-1230-hands":"z-folded y-folded z-up y-up z-flat y-flat a-flat k-flat p-flat","alarm-1230-switch":"s-folded s-up","alarm-1230-more":"p-folded k-folded a-folded t-folded x-folded p-up k-up"}')[github.ref_name] }}
+      SCENES: ${{ fromJSON('{"alarm-1230-lost":"b-up r-up e-up g-up c-up d-up","alarm-1230-away":"n-folded n-up o-up","alarm-1230-hands":"z-folded y-folded z-up y-up z-flat y-flat a-flat k-flat p-flat","alarm-1230-switch":"s-folded s-up","alarm-1230-more":"p-up k-up p-folded k-folded a-folded t-folded x-folded"}')[github.ref_name] }}
     runs-on: xcode-27
     timeout-minutes: 200
     steps:
