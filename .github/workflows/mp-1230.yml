@@ -22,6 +22,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: A place for the films, or no films
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view mp-1230 >/dev/null 2>&1 || gh release create mp-1230 --target "$GITHUB_SHA" --prerelease --title "Films (mp-1230)" --notes "Branch-only logs and films. Not a build to install."
+          echo "$GITHUB_SHA ${{ matrix.posture }} begun" > begun-${{ matrix.posture }}.txt && gh release upload mp-1230 begun-${{ matrix.posture }}.txt --clobber
       - name: The build before
         run: |
           git fetch -q --depth 1 https://github.com/richdroid/mac-pro-ios-.git e78d162e811c0facd430acdb80a5e47d7dd0d811
@@ -55,7 +61,6 @@ jobs:
         run: |
           (cd dist && zip -qr ../logs-$P.zip . -i '*.log' '*.txt'; zip -qr ../stills-$P.zip . -i '*.png'; zip -qr ../films-$P.zip . -i '*.mp4')
           { echo "$GITHUB_SHA $P ${{ job.status }}"; ls -l *-$P.zip; } > status-$P.txt
-          gh release view mp-1230 >/dev/null 2>&1 || gh release create mp-1230 --target "$GITHUB_SHA" --prerelease --title "Films (mp-1230)" --notes "Branch-only logs and films. Not a build to install." || true
           for f in logs-$P.zip stills-$P.zip films-$P.zip status-$P.txt; do
             for i in 1 2 3; do gh release upload mp-1230 "$f" --clobber && break; sleep 15; done
           done
