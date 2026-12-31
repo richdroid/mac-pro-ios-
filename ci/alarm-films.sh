@@ -129,7 +129,7 @@ u) ring his; until_s 245;;   # (opening the app counts as him for three minutes:
 # p. In reach, nobody there: the page gone at iOS's word, Home's card with its Stop; Stop there. t. Alarms behind the page, one touch at a
 # minute: the alarm by five minutes; a touch brings the page back; Stop.
 p) ring his; clip 135; noclip 240; clip 255; card_stop; noclip 277;;
-t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.5 0.5 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;
+t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.67 || echo 0.6) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
 # n. Out of reach from 75 s, the page still up: Home's card keeps a Stop; pressed; the ring's next at five minutes; Stop on it; quiet.
 n) ring his; clip 71; down_; until_s 185; card_stop; noclip 207; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 525;;
 # nt. The same with Alarms behind the page: how long no Stop is on the screen.
