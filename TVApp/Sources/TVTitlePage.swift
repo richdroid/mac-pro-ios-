@@ -1246,7 +1246,11 @@ struct TitlePage: View {
     static let chooserHeight: CGFloat = 56
     // Where the right pane's words begin open flat: past the hinge, which is the screen's middle, by FoldSplit's gutter and a
     // page's margin.
+    #if os(iOS)
     static var pastFold: CGFloat { UIScreen.main.bounds.width / 2 + 24 + 20 }
+    #else
+    static var pastFold: CGFloat { 0 }
+    #endif
     // Where a row rests under the held header.
     static let heldRoom: CGFloat = HeldAtTop.top + chooserHeight + 8
     private var seasonShown: Binding<Int> { Binding(get: { st.season }, set: { st.season = $0 }) }
