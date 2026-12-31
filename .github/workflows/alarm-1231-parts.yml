@@ -12,8 +12,8 @@ concurrency:
 jobs:
   ring:
     env:
-      PART: ${{ fromJSON('{"alarm-1231-page":"page","alarm-1231-gone":"gone","alarm-1231-gonef":"gone","alarm-1231-notice":"gone","alarm-1231-line":"switch","alarm-1231-polish":"polish","alarm-1231-card":"card","alarm-1231-keys":"keys","alarm-1231-redo":"gone"}')[github.ref_name] }}
-      SCENES: ${{ fromJSON('{"alarm-1231-page":"p-up v-up v-folded p-folded","alarm-1231-gone":"i-up u-up p-up n-up v-up o-up kr-up kx-up ks-up sn-up t-up nt-up x-up h-up","alarm-1231-gonef":"i-folded p-folded n-folded v-folded o-folded kr-folded kx-folded ks-folded sn-folded t-folded nt-folded x-folded h-folded kr-up sn-up t-up","alarm-1231-notice":"kn-up ks-up kn-folded","alarm-1231-line":"s-up s-folded c-up","alarm-1231-polish":"up folded flat","alarm-1231-card":"folded up flat","alarm-1231-keys":"folded up flat","alarm-1231-redo":"i-folded n-folded v-folded"}')[github.ref_name] }}
+      PART: ${{ fromJSON('{"alarm-1231-page":"page","alarm-1231-gone":"gone","alarm-1231-gonef":"gone","alarm-1231-notice":"gone","alarm-1231-line":"switch","alarm-1231-polish":"polish","alarm-1231-card":"card","alarm-1231-keys":"keys","alarm-1231-move":"move","alarm-1231-redo":"gone"}')[github.ref_name] }}
+      SCENES: ${{ fromJSON('{"alarm-1231-page":"p-up v-up v-folded p-folded","alarm-1231-gone":"i-up u-up p-up n-up v-up o-up kr-up kx-up ks-up sn-up t-up nt-up x-up h-up","alarm-1231-gonef":"i-folded p-folded n-folded v-folded o-folded kr-folded kx-folded ks-folded sn-folded t-folded nt-folded x-folded h-folded kr-up sn-up t-up","alarm-1231-notice":"kn-up ks-up kn-folded","alarm-1231-line":"s-up s-folded c-up","alarm-1231-polish":"up folded flat","alarm-1231-card":"folded up flat","alarm-1231-keys":"folded up flat","alarm-1231-move":"folded up","alarm-1231-redo":"i-folded n-folded v-folded"}')[github.ref_name] }}
     runs-on: xcode-27
     timeout-minutes: 240
     steps:
@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - name: The rules
-        if: env.PART != 'old364' && env.PART != 'emptied' && env.PART != 'oslog' && env.PART != 'card' && env.PART != 'keys'
+        if: env.PART != 'old364' && env.PART != 'emptied' && env.PART != 'oslog' && env.PART != 'card' && env.PART != 'keys' && env.PART != 'move'
         run: ci/chumby-tests.sh
       - name: Project
         run: |
@@ -65,7 +65,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view alarm-1230 >/dev/null 2>&1 || gh release create alarm-1230 --target "$GITHUB_SHA" --prerelease --title "Alarms (alarm-1230-*)" --notes "Branch-only logs and films. Not a build to install." || true
-          F=alarm; if [ $PART = polish ] || [ $PART = card ] || [ $PART = keys ]; then F=polish; fi
+          F=alarm; if [ $PART = polish ] || [ $PART = card ] || [ $PART = keys ] || [ $PART = move ]; then F=polish; fi
           bash ci/$F-films.sh $SCENES
       - name: Publish
         if: always()
