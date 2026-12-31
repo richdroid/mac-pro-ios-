@@ -25,7 +25,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view mp-1230 >/dev/null 2>&1 || gh release create mp-1230 --target "$GITHUB_SHA" --prerelease --title "Films (mp-1230)" --notes "Branch-only logs and films. Not a build to install."
+          gh release view mp-1230 --json tagName || gh release create mp-1230 --target "$GITHUB_SHA" --prerelease --title "Films (mp-1230)" --notes "Branch-only logs and films. Not a build to install."
           echo "$GITHUB_SHA ${{ matrix.posture }} begun" > begun-${{ matrix.posture }}.txt && gh release upload mp-1230 begun-${{ matrix.posture }}.txt --clobber
       - name: The build before
         run: |
@@ -48,6 +48,7 @@ jobs:
         env:
           MP_SET: jail
           APP: build-sim/Build/Products/Release-iphonesimulator/MacPro.app
+          GH_TOKEN: ${{ github.token }}
           BEFORE: before/build-sim/Build/Products/Release-iphonesimulator/MacPro.app
         run: ci/mp-films.sh ${{ matrix.posture }}
       - name: Publish
