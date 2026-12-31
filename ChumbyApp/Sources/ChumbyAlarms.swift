@@ -385,6 +385,11 @@ struct RowNote: View {
 // While an alarm rings or snoozes: its name, and Snooze and Stop large enough to hit half asleep.
 struct RingingCard: View {
     @EnvironmentObject var model: ChumbyModel
+    @Environment(\.colorScheme) private var scheme
+    // On Home: the next alarm's card's own size (`minHeight`), the words on one line over the keys. Taller, it pushed the device's
+    // name under the tab bar whenever a ring's page was closed (12-24).
+    var slab = false
+    var minHeight: CGFloat = 0
     // Everything the card says, taken while the alarm is still there. Once Stop is tapped the card draws only this, so
     // its words never change while it fades.
     struct Shown: Equatable { var ring: Sys.Ringing; var until: Date?; var away: Bool; var seen: Date? }
@@ -408,11 +413,11 @@ struct RingingCard: View {
                 Text("Was \(s.ring.snoozed ? "snoozing" : "ringing")\(s.seen.map { " at " + seenText($0) } ?? "")").font(.custom("Trebuchet MS", size: 22).weight(.bold))
                 Text([name(s.ring), model.reachInline].filter { !$0.isEmpty }.joined(separator: " · ")).font(.custom("Trebuchet MS", size: 16)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
-            .padding(16).frame(maxWidth: .infinity)
+            .padding(slab ? 12 : 16).frame(maxWidth: .infinity, minHeight: slab ? minHeight : nil)
         } else if let s = shown {
-            let snoozed = s.ring.snoozed
-            VStack(spacing: 14) {
-                VStack(spacing: 3) {
+            let snoozed = s.ring.snoozed, failed = model.failed("ring")
+            VStack(spacing: slab ? 10 : 14) {
+                (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8)) : AnyLayout(VStackLayout(spacing: 3))) {
                     // The title cross-fades in place, as the ringing page's line does: the new word is on its way up as the
                     // old one goes, so the card is never without one (gate, 11-20: two blank frames between "Snoozed
                     // until" and "Stopping…").
@@ -421,8 +426,13 @@ struct RingingCard: View {
                             .id(model.ringWorking ?? (snoozed ? "s" : "r"))
                             .transition(.ringWord)
                     }
-                    .font(.custom("Trebuchet MS", size: 24).weight(.bold))
-                    Text(name(s.ring)).font(.custom("Trebuchet MS", size: 16)).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.custom("Trebuchet MS", size: slab ? 20 : 24).weight(.bold)).lineLimit(1).layoutPriority(1)
+                    if slab, let failed {
+                        // (why the press didn't land, in the name's place: the card keeps its size)
+                        Text(failed).font(.custom("Trebuchet MS", size: 14).weight(.medium)).foregroundStyle(ChumbyPalette.warn(scheme == .dark)).lineLimit(1).minimumScaleFactor(0.75)
+                    } else {
+                        Text(name(s.ring)).font(.custom("Trebuchet MS", size: slab ? 15 : 16)).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 // The way back to the full-screen ringing page once it was closed.
                 .frame(maxWidth: .infinity).contentShape(Rectangle())
@@ -436,7 +446,7 @@ struct RingingCard: View {
                         Label("Snooze", systemImage: "water.waves").labelStyle(.titleAndIcon).lineLimit(1).fixedSize()
                             .opacity(snoozed ? 0 : 1)
                             .animation(.easeOut(duration: 0.07), value: snoozed)
-                            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 56)
+                            .frame(minWidth: 0, maxWidth: .infinity, minHeight: slab ? 50 : 56)
                             .clipped()
                             .contentShape(Capsule())
                             .glassEffect(.regular.interactive(), in: Capsule())
@@ -451,7 +461,7 @@ struct RingingCard: View {
                     // The same capsule as Snooze's, in the app's orange: the system's prominent style padded it taller.
                     Button { model.ringOff() } label: {
                         Label("Stop", systemImage: "stop.fill").lineLimit(1).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, minHeight: 56)
+                            .frame(maxWidth: .infinity, minHeight: slab ? 50 : 56)
                             .contentShape(Capsule())
                             .glassEffect(.regular.tint(ChumbyPalette.orange).interactive(), in: Capsule())
                     }
@@ -462,10 +472,10 @@ struct RingingCard: View {
                 // Stop still takes a press while a Snooze is on its way (a Snooze hit by mistake half asleep must never
                 // lock Stop out for the fourteen seconds the Chumby is given); the desk sends it at once.
                 .opacity(model.ringWorking != nil ? 0.45 : 1).allowsHitTesting(!model.ringStopping)
-                if let f = model.failed("ring") { FailNote(text: f) }
+                if !slab, let failed { FailNote(text: failed) }
             }
-            .padding(16)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16).padding(.vertical, slab ? 10 : 16)
+            .frame(maxWidth: .infinity, minHeight: slab ? minHeight : nil)
         }
     }
 }

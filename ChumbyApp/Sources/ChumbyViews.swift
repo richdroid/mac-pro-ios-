@@ -1627,7 +1627,7 @@ struct HomeTab: View {
         // the remote slid down across the card's keys, and the rows under the gel jumped up over it and back.
         ZStack(alignment: .top) {
             // (Under the ringing page they change hands with no fade: see RootView.)
-            if model.sys.ringing != nil { RingingCard().card().padding(.top, Self.sectionGap).transition(model.ringCover ? .identity : .ringCard) }
+            if model.sys.ringing != nil { RingingCard(slab: true, minHeight: gelHeight).card().padding(.top, Self.sectionGap).transition(model.ringCover ? .identity : .ringCard) }
             // The backup beep's card is the next alarm's size, laid over its place: the name under the controls is
             // where it was and whole, and the device keeps its size (12-23, upright: the taller card pushed "Chumby
             // Classic" half under the tab bar, and its note narrowed the device and let it grow back).
