@@ -1,5 +1,5 @@
 name: Mac Pro films, one list (mp-1230)
-# Branch-only: ci/jail-films.sh in the three postures, open upright first, a machine each; the build before beside this one.
+# Branch-only: ci/jail-films.sh in the three postures, open upright first, one machine, one after the other; the build before beside this one.
 on:
   push:
     branches: [mp-1230]
@@ -14,6 +14,7 @@ jobs:
     timeout-minutes: 170
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         posture: [portrait, folded, open]
     steps:
