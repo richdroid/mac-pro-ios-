@@ -134,10 +134,12 @@ final class ChumbyBackupAlarm: ObservableObject {
     @Published private(set) var next: Date?
     // its time, when iOS hasn't got it (12-30: "Next: …" was said from the app's own list, with iOS's empty)
     @Published private(set) var missing: Date?
-    private func setNext() {
+    // `settled`: a pass has just ended. Only then is one said to be missing: coming back to the app reads iOS's list before the
+    // pass that sets a lost one again, and the switch said "Not set" for as long as that took.
+    private func setNext(settled: Bool = false) {
         let all = entries + early, now = Date(), listed = Kit.state == .authorized ? Kit.listed : nil
         let m = BackupPlan.firstMissing(all, refused: refused, listed: listed, now: now)
-        if missing != m { missing = m }
+        if settled || m == nil, missing != m { missing = m }
         next = all.map(\.fireAt).filter { $0 > now }.min()
     }
     // the Chumby's escalation as last read, for the setting's words
@@ -621,7 +623,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         sounds(soundsNow)
         // And once more with this pass's own alarms set: anything the lists don't plan goes (BackupPlan.unplanned).
         sweep()
-        setNext()
+        setNext(settled: true)
         report(note: wanted.isEmpty ? "no rings coming up" : nil)
     }
     // The ring's own alarms alone (the backup switched off).
