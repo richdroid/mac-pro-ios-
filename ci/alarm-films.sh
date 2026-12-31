@@ -137,7 +137,7 @@ n) ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop
 o) ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
 # p. Left open with nobody there, the iPhone's alarm up over it (untouched, u): one short touch on Stop on Home's ringing card. m. Held 0.8 s.
 p) [ "$PART" = old364 ] && T 400 xcrun simctl install "$DEVICE" "$OLD"
-  ring his; film $N; if [ "$PART" = old364 ]; then until_s 190; slide; sleep 3; else until_s $((212+M/2)); shot $N-before; fi; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
+  ring his; film $N; if [ "$PART" = old364 ]; then until_s 190; slide; sleep 3; elif [ "$PART" = page ]; then until_s 265; else until_s $((212+M/2)); shot $N-before; fi; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
 m) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"' 0.8; few stopping; shots 235; cut_;;
 # v. The Chumby out of reach with the page up and his hand on it: Stop there, touched again as it is tried; the iPhone's alarm, its
 # Stop; the Chumby back.

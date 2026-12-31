@@ -13,7 +13,7 @@ jobs:
   ring:
     env:
       PART: ${{ fromJSON('{"alarm-1231-page":"page","alarm-1231-gone":"gone","alarm-1231-line":"switch"}')[github.ref_name] }}
-      SCENES: ${{ fromJSON('{"alarm-1231-page":"v-up v-folded p-up p-folded","alarm-1231-gone":"n-up n-folded o-up","alarm-1231-line":"s-up s-folded c-up"}')[github.ref_name] }}
+      SCENES: ${{ fromJSON('{"alarm-1231-page":"p-up v-up v-folded p-folded","alarm-1231-gone":"n-up n-folded o-up","alarm-1231-line":"s-up s-folded c-up"}')[github.ref_name] }}
     runs-on: xcode-27
     timeout-minutes: 200
     steps:
