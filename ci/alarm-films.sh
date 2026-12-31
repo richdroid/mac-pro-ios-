@@ -138,6 +138,8 @@ o) ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 
 # p. Left open with nobody there, the iPhone's alarm up over it (untouched, u): one short touch on Stop on Home's ringing card. m. Held 0.8 s.
 p) [ "$PART" = old364 ] && T 400 xcrun simctl install "$DEVICE" "$OLD"
   ring his; film $N; if [ "$PART" = old364 ]; then until_s 190; slide; sleep 3; elif [ "$PART" = page ]; then until_s 265; else until_s $((212+M/2)); shot $N-before; fi; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
+# pp. The page left up under the iPhone's alarm (12-31, the app isn't made inactive by it): Stop slid on the page beneath it, no pictures.
+pp) ring his; film $N; until_s 265; say "the page is $(tail -1 "$(box)/Library/Caches/ring-trace.txt")"; slide; sleep 20; cut_;;
 m) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"' 0.8; few stopping; shots 235; cut_;;
 # v. The Chumby out of reach with the page up and his hand on it: Stop there, touched again as it is tried; the iPhone's alarm, its
 # Stop; the Chumby back.
