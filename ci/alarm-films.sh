@@ -184,8 +184,8 @@ w) T 400 xcrun simctl install "$DEVICE" "$OLD"; ctl new_far > /dev/null; DOC=$(b
   open_ -tab 2; for k in 1 2 3 4 5 6 7; do T 60 $D "$DEVICE" --display $(shown) drag $X 0.75 $X 0.25 0.15; sleep 0.7; done; sleep 2
   xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!
   # (the card is shorter with it off, and the switch stands lower: its place is read again before each press. Folded, the tree's
-  # own heights are the picture's: read from the pictures of 12-30, 0.648.)
-  place() { if [ $P = folded ]; then spot x > /dev/null; Y=$(grep -m1 'Backup alarm' dist/$N-spots.txt | cut -d" " -f2); else Y=$(spot 'Backup alarm' | cut -d" " -f2); fi; say "the switch at $XX $Y: $(grep -m1 -o 'Backup alarm.*' dist/$N-spots.txt)"; }
+  # own heights were the picture's on 12-30 and larger, as upright, on 12-31: a tab bar said to run past the foot tells which.)
+  place() { if [ $P = folded ] && spot x > /dev/null; ! awk '/RadioButton/ && $2 > 1 { f = 1 } END { exit !f }' dist/$N-spots.txt && [ $P = folded ]; then spot x > /dev/null; Y=$(grep -m1 'Backup alarm' dist/$N-spots.txt | cut -d" " -f2); else Y=$(spot 'Backup alarm' | cut -d" " -f2); fi; say "the switch at $XX $Y: $(grep -m1 -o 'Backup alarm.*' dist/$N-spots.txt)"; }
   sleep 2; XX=0.709; [ $P = up ] && XX=0.893; place
   : > $DOC/ci-lose; sleep 6; shot $N-lost; say "taken away"
   touch_ $XX $Y 0.08; sleep 5; shot $N-off; place; touch_ $XX $Y 0.08; say "ON pressed"; sleep 12; shot $N-on; place; say "off, 5 s, on"; cp /tmp/ring-stand.log ring-stand-$PART.log; up_ ring-stand-$PART.log
