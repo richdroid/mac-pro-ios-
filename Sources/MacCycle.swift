@@ -55,12 +55,8 @@ struct MacCycleButton: View {
     // (gate 12-15: the description swapped to the result 0.4 s after arriving). A run kept mid-way isn't shown as running.
     @State private var cycle: MacCycle?
     @MainActor static var kept: MacCycle?
-    // Restart the Mac…, on the button's own line where there's room (12-21: folded it sat a row lower, cut by the bottom
-    // edge on arrival).
-    let extra: AnyView?
-    init(model: AppModel, extra: AnyView? = nil) {
+    init(model: AppModel) {
         self.model = model
-        self.extra = extra
         let disk = FeedCache.load(API.cycleKey(model.api.base)).flatMap { try? JSONDecoder().decode(MacCycle.self, from: $0) }
         _cycle = State(initialValue: (Self.kept ?? disk).flatMap { $0.running ? nil : $0 })
     }
@@ -105,17 +101,11 @@ struct MacCycleButton: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let extra {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { startButton; extra }
-                    VStack(alignment: .leading, spacing: 8) { startButton; extra }
-                }
-            } else { startButton }
-            // Under the button's own label, not the row's edge (CI 8c7fc08: the line's first letter was cut there), and
-            // clear of the card's right edge (12-21: its last letter was cut there folded).
+            startButton
+            // Under the button's own words.
             Text(line.0).font(.footnote).foregroundStyle(line.1)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 14).padding(.trailing, 16)
+                .padding(.leading, 38)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .animation(Motion.quick, value: line.0)
                 .accessibilityIdentifier("cycle-line")
@@ -128,12 +118,16 @@ struct MacCycleButton: View {
     }
     private var startButton: some View {
         Button { Task { await start() } } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Image(systemName: "checklist").frame(width: 26)
                 Text("Check & restart")
+                Spacer(minLength: 8)
                 if running { ProgressView().controlSize(.small).transition(.opacity) }
             }
+            .foregroundStyle(running ? AnyShapeStyle(.tertiary) : AnyShapeStyle(macBlue))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(TintCapsule(tint: .accentColor))
+        .buttonStyle(.borderless)
         .disabled(running)
         .accessibilityIdentifier("cycle-start")
         .haptic(.tap, trigger: starting, when: { !$0 && $1 })

@@ -17,7 +17,11 @@ struct MacProcess: Decodable, Identifiable, Hashable {
         let raw = !group && title != nil && title != name ? name : nil
         let said = (plain + " " + (purpose ?? "")).lowercased()
         let why = locked.flatMap { said.contains($0.lowercased()) ? nil : $0 }
-        return [raw, other, group ? "\(count!) processes" : nil, why].compactMap { $0 }.joined(separator: " · ")
+        return [raw, other.isEmpty ? nil : other, group ? "\(count!) processes" : nil, why].compactMap { $0 }.joined(separator: " · ")
+    }
+    // In the question a tap opens: which one it is by the Mac's own name, and its figures.
+    func quitWords(force: Bool, other: String) -> String {
+        detailLine(other) + "\n" + (force ? "Unsaved work is lost." : "It’s asked to close. Unsaved work may be lost.")
     }
 }
 struct ProcessReport: Decodable { let cpu: [MacProcess]; let mem: [MacProcess] }
@@ -28,6 +32,17 @@ enum ProcessSort: String, Identifiable, Hashable, CaseIterable {
     var title: String { self == .cpu ? "CPU" : "Memory" }
     init?(metric: HistoryMetric) {
         if metric == .cpu { self = .cpu } else if metric == .memory { self = .memory } else { return nil }
+    }
+}
+
+// Under a process's name: one line on what it does (or its other figure, where the Mac has no words for it). Its own name,
+// its figures and why it can't be quit come when the row is opened: three and four grey lines a row, with names like
+// "shairport-sync", was a list to decipher.
+struct ProcessLine: View {
+    let p: MacProcess, other: String, open: Bool
+    var body: some View {
+        Text(p.purpose ?? other).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+        if open { Text(p.detailLine(p.purpose == nil ? "" : other)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).transition(.opacity) }
     }
 }
 
@@ -44,6 +59,8 @@ struct ProcessesView: View {
     @State private var lastRead: Date?
     @State private var misses = MissClock()
     @State private var pending: Pending?
+    // The locked row opened to say which process it is and why it can't be quit.
+    @State private var opened: Int?
     @State private var working: Int?
     @State private var note: String?
     init(first: ProcessSort, model: AppModel) { _sort = State(initialValue: first); self.model = model }
@@ -57,9 +74,7 @@ struct ProcessesView: View {
             VStack(alignment: .leading, spacing: 1) {
                 // Whole, on two lines if need be ("Claude session — Mac Pro…" was cut folded, gate 12-09).
                 Text(p.plain).font(.body.weight(.semibold)).lineLimit(2)
-                if let purpose = p.purpose { Text(purpose).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
-                Text(p.detailLine(by == .cpu ? mem : "\(cpu) CPU"))
-                    .font(.caption).foregroundStyle(.tertiary).lineLimit(2)
+                ProcessLine(p: p, other: by == .cpu ? mem : "\(cpu) CPU", open: opened == p.pid)
             }
             Spacer(minLength: 8)
             if working == p.pid { ProgressView() }
@@ -71,7 +86,7 @@ struct ProcessesView: View {
         .contentShape(Rectangle())
     }
     @ViewBuilder func row(_ p: MacProcess, by: ProcessSort) -> some View {
-        if p.locked != nil { face(p, by: by) }
+        if p.locked != nil { Button { withAnimation(Motion.quick) { opened = opened == p.pid ? nil : p.pid } } label: { face(p, by: by) }.buttonStyle(.plain) }
         else {
             Button { pending = Pending(process: p, force: false) } label: { face(p, by: by) }
                 .buttonStyle(.plain)
@@ -83,7 +98,7 @@ struct ProcessesView: View {
                 .asks(pending?.force == true ? "\(p.plain) didn’t quit. Force it?" : "Quit \(p.plain)?", isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), presenting: pending) { q in
                     Button(q.force ? "Force Quit" : "Quit", role: .destructive) { Task { await quit(q) } }
                 } message: { q in
-                    Text(q.force ? "Unsaved work is lost." : "It’s asked to close. Unsaved work may be lost.")
+                    Text(q.process.quitWords(force: q.force, other: by == .cpu ? Format.memory(p.mem) : String(format: "%.0f%% CPU", p.cpu)))
                 }
         }
     }
@@ -194,6 +209,8 @@ struct ProcessesCard: View {
     @State private var misses = MissClock()
     @State private var all = false
     @State private var pending: Pending?
+    // The locked row opened to say which process it is and why it can't be quit.
+    @State private var opened: Int?
     @State private var working: Int?
     @State private var note: String?
     @State private var gone: String?
@@ -205,8 +222,7 @@ struct ProcessesCard: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(p.plain).font(.body.weight(.semibold)).lineLimit(2)
-                if let purpose = p.purpose { Text(purpose).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
-                Text(p.detailLine(sort == .cpu ? mem : "\(cpu) CPU")).font(.caption).foregroundStyle(.tertiary).lineLimit(2)
+                ProcessLine(p: p, other: sort == .cpu ? mem : "\(cpu) CPU", open: opened == p.pid)
             }
             Spacer(minLength: 8)
             if working == p.pid { ProgressView() }
@@ -217,7 +233,7 @@ struct ProcessesCard: View {
         .contentShape(Rectangle())
     }
     @ViewBuilder func row(_ p: MacProcess) -> some View {
-        if p.locked != nil { face(p) }
+        if p.locked != nil { Button { withAnimation(Motion.quick) { opened = opened == p.pid ? nil : p.pid } } label: { face(p) }.buttonStyle(.plain) }
         else {
             Button { pending = Pending(process: p, force: false) } label: { face(p) }
                 .buttonStyle(.plain)
@@ -227,7 +243,7 @@ struct ProcessesCard: View {
                 .asks(pending?.force == true ? "\(p.plain) didn’t quit. Force it?" : "Quit \(p.plain)?",
                                     isPresented: .init(get: { pending?.process.pid == p.pid }, set: { if !$0 { pending = nil } }), presenting: pending) { q in
                     Button(q.force ? "Force Quit" : "Quit", role: .destructive) { Task { await quit(q) } }
-                } message: { q in Text(q.force ? "Unsaved work is lost." : "It’s asked to close. Unsaved work may be lost.") }
+                } message: { q in Text(q.process.quitWords(force: q.force, other: sort == .cpu ? Format.memory(p.mem) : String(format: "%.0f%% CPU", p.cpu))) }
         }
     }
     var body: some View {
@@ -252,7 +268,6 @@ struct ProcessesCard: View {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("A process").font(.body.weight(.semibold))
                                     Text("What it does on the Mac").font(.footnote)
-                                    Text("Its memory and its kind").font(.caption)
                                 }
                                 Spacer(minLength: 8)
                                 Text("88%").font(.body.weight(.medium))
@@ -277,7 +292,7 @@ struct ProcessesCard: View {
                     HStack {
                         Text(all ? "Show fewer" : "Show all \(rows.count)").foregroundStyle(macBlue)
                         Spacer()
-                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(all ? 180 : 0))
+                        ExpandChevron(open: all)
                     }
                     .padding(.vertical, 10)
                     .contentShape(Rectangle())

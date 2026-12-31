@@ -540,9 +540,8 @@ struct MacFilesView: View {
                 rowBody(e, in: f, detail: MacFilesStore.when(e.at)) {
                     // A down chevron that turns up when open: the one expand mark in the app (gate A 12-22 #9; a right
                     // chevron means a push). While its contents are being read, a spinner in its place.
-                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        // Only the turn is animated: animated whole, it slid back from where the row had been for a frame.
-                        .animation(Motion.quick) { $0.rotationEffect(.degrees(isOpen ? 180 : 0)) }
+                    // Only the turn is animated: animated whole, it slid back from where the row had been for a frame.
+                    ExpandChevron(open: isOpen)
                         .opacity(waiting ? 0 : 1).overlay { if waiting { ProgressView().controlSize(.small) } }
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())

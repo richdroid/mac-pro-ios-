@@ -873,7 +873,7 @@ struct ExpandChevron: View {
     let open: Bool
     var body: some View {
         Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3))
-            .rotationEffect(.degrees(open ? 180 : 0))
+            .animation(Motion.quick) { $0.rotationEffect(.degrees(open ? 180 : 0)) }
     }
 }
 

@@ -566,7 +566,7 @@ struct LinkRow: View {
                     Text(link.name).accessibilityIdentifier("link.\(link.id)")
                     Spacer(minLength: 8)
                     HStack(spacing: 6) { Circle().fill(color).frame(width: 8, height: 8); Text(stateWord) }.font(.footnote).foregroundStyle(.secondary)
-                    if more { Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3)).animation(Motion.quick) { $0.rotationEffect(.degrees(open ? 180 : 0)) } }
+                    if more { ExpandChevron(open: open) }
                 }
                 if let d = link.plainDetail, d != stateWord { Text(d).font(.footnote).foregroundStyle(link.down ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 3) }
                 OpensInPlace(open) {

@@ -759,8 +759,7 @@ struct MacHealthView: View {
                     Spacer(minLength: 8)
                     Circle().fill(dot(g)).frame(width: 8, height: 8)
                     if !flat {
-                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(open ? 180 : 0))
+                        ExpandChevron(open: open)
                     }
                 }
                 if open, !flat {
@@ -893,9 +892,6 @@ struct MacHealthView: View {
                     .pageNameRow(gap: 37)
                     // The page's usual room under its name (the list's 16 pt put the hero 20 pt under it against 43 elsewhere).
                 if side != .right {
-                    // Sent here from Control's "Restart the Mac…": the Restart section leads, so the page arrives on it with
-                    // nothing scrolling after (gate 12-22: a 0.5 s timer then a scroll was motion after arrival).
-                    if side == .all, toRestart, !watch.active { RestartSection(model: model) }
                     if !heroEmpty(side) {
                         Section { hero(side) }
                             .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
@@ -918,16 +914,19 @@ struct MacHealthView: View {
                     // 12-22: a capsule beside it that scrolled to the section, often already on screen, made a second).
                     if side == .all, !awaited, !down { cycleButton() }
                     // Restart the Mac at the foot (flatten 12-22: it was a page of its own swapped over this one).
-                    if side == .all, !watch.active, !toRestart { RestartSection(model: model) }
+                    if side == .all, !watch.active { RestartSection(model: model) }
                 }
                 if side == .right {
-                    if toRestart, !watch.active { RestartSection(model: model) }
                     // No heading over it, so its card starts level with the hero beside it.
                     Section { detailCard }
                     if !awaited, !down { cycleButton() }
-                    if !watch.active, !toRestart { RestartSection(model: model) }
+                    if !watch.active { RestartSection(model: model) }
                 }
             }
+            // Sent here from Control's "Restart the Mac…": the same page in the same order, already at its Restart section as
+            // it slides on, never scrolled after (gate 12-22). Laid out taller than first thought, it is set there again.
+            .onAppear { if side != .left, toRestart { proxy.scrollTo("restart", anchor: .top) } }
+            .onChange(of: roomy) { _, _ in if toRestart, NavTransit.shared.active { proxy.scrollTo("restart", anchor: .top) } }
             .onChange(of: restartJump) { _, _ in withAnimation(Motion.quick) { proxy.scrollTo("restart", anchor: .top) } }
             .environment(\.defaultMinListRowHeight, 40)
             .onGeometryChange(for: Bool.self) { $0.size.height > 820 } action: { if side == .all { roomy = $0 } }
@@ -942,11 +941,8 @@ struct MacHealthView: View {
     // Check & restart (MacCycle.swift, 12-15): the one button that runs every check and restarts what's down; the Mac
     // shows the steps on its own screen, this says how it went.
     func cycleButton() -> some View {
-        // 12 pt down inside the row: the cell clips its content to its own rounded shape, so a capsule at its top-left
-        // corner lost its left end to that 26 pt corner (CI e1f7a76 cycle-ok-portrait, the edge traced the corner's arc).
-        Section { MacCycleButton(model: model, extra: nil) }
-            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
-            .listRowSeparator(.hidden)
+        // A row like Restart's under it: it was a lone blue capsule at the left with a grey line below.
+        Section { MacCycleButton(model: model) }
     }
     var body: some View {
         Group {
@@ -1120,7 +1116,7 @@ struct RestartSection: View {
                     Text(summary).foregroundStyle(Color.primary)
                     Spacer(minLength: 8)
                     if checking { ProgressView().controlSize(.small) }
-                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).animation(Motion.quick) { $0.rotationEffect(.degrees(allShown ? 180 : 0)) }
+                    ExpandChevron(open: allShown)
                 }
                 .contentShape(Rectangle())
             }

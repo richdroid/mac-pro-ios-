@@ -501,7 +501,7 @@ struct UpgradeView: View {
                     // Every part of the Mac by name, in place (it swapped this page for Everything).
                     Button { withAnimation(Motion.quick) { partsOpen.toggle() } } label: {
                         HStack { Text("Everything on the Mac").foregroundStyle(macBlue); Spacer(minLength: 8)
-                            Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).animation(Motion.quick) { $0.rotationEffect(.degrees(partsOpen ? 180 : 0)) } }.contentShape(Rectangle())
+                            ExpandChevron(open: partsOpen) }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("upgrade.parts")
