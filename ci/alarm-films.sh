@@ -166,6 +166,16 @@ s) xcrun simctl install "$DEVICE" "$HOOK"; ctl new_far > /dev/null; DOC=$(box)/D
   : > $DOC/ci-refuse; : > $DOC/ci-lose; sleep 3; away; sleep 4; front $APP; sleep 6; words "iOS refuses" 3
   rm -f $DOC/ci-refuse; away; sleep 4; front $APP; sleep 8; words "iOS takes them again" 5
   kill -INT $REC; wait $REC; say "end $N"; trace;;
+# w. Build 364, iOS's alarms taken away: the Backup alarm switched off, five seconds, on. Then the same flipped at once.
+w) T 400 xcrun simctl install "$DEVICE" "$OLD"; ctl new_far > /dev/null; DOC=$(box)/Documents; rm -f $DOC/ci-refuse; X=0.5; [ $P = folded ] && X=0.4
+  open_ -tab 2; for k in 1 2 3 4 5 6 7; do T 60 $D "$DEVICE" --display $(shown) drag $X 0.75 $X 0.25 0.15; sleep 0.7; done; sleep 2
+  xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!
+  sleep 2; Y=$(spot 'Backup alarm' | cut -d" " -f2); XX=0.709; [ $P = up ] && XX=0.8; say "the switch at $XX $Y"
+  : > $DOC/ci-lose; sleep 6; shot $N-lost; say "taken away"
+  touch_ $XX $Y 0.08; sleep 5; shot $N-off; touch_ $XX $Y 0.08; sleep 10; shot $N-on; say "off, 5 s, on"
+  : > $DOC/ci-lose; sleep 6; say "taken away again"
+  T 90 $D "$DEVICE" --display $(shown) touch $XX $Y 0.05 & T 90 $D "$DEVICE" --display $(shown) touch $XX $Y 0.05; wait %2 2>/dev/null; sleep 10; shot $N-flip; say "flipped at once"
+  kill -INT $REC; wait $REC; say "end $N"; trace;;
 # y. Real fingers on everything else (the window's own watcher takes nothing): a switch, the time wheel, a tab, with no ring and with one
 # on; then the swipe back.
 y) rm -f "$(box)/Library/Caches/tab-log.txt"; AT=$(ctl new_acts | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); say "acts rings at $(date -r $AT +%H:%M:%S)"
