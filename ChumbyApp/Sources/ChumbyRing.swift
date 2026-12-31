@@ -595,7 +595,8 @@ struct RingScreen: View {
         VStack(spacing: 14) {
             // Nothing answering: Stop stays (it is tried for minutes, and says so), Snooze goes and keeps its room, so Stop is
             // never moved from under a thumb. A Snooze that lands late would quiet a ring at a time nobody chose.
-            let deaf = model.unreachable
+            // (from the page's own "Can't reach the Chumby" on: it stood there 11 s more in full colour, taking no press; film, 12-31)
+            let deaf = model.unreachable || (model.ringStopping && model.ringCannot != nil)
             if !snoozed {
                 Button { snooze() } label: {
                     // The mark and the word are one piece: when the snooze's length arrives beside them they move over
@@ -631,7 +632,7 @@ struct RingScreen: View {
         .opacity(over ? 0 : 1).allowsHitTesting(!over).accessibilityHidden(over)
         .animation(ChumbyModel.ringSpring, value: snoozed)
         .animation(.snappy, value: over)
-        .animation(.snappy, value: model.unreachable)
+        .animation(.snappy, value: model.unreachable || model.ringCannot != nil)
     }
 
     func stop() {
