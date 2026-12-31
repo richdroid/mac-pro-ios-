@@ -132,7 +132,7 @@ n) ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop
 o) ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
 # p. Left open with nobody there, the iPhone's alarm up over it (untouched, u): one short touch on Stop on Home's ringing card. m. Held 0.8 s.
 p) [ "$PART" = old364 ] && T 400 xcrun simctl install "$DEVICE" "$OLD"
-  ring his; film $N; until_s $((212+M/2)); shot $N-before; [ "$PART" = old364 ] && { slide; sleep 3; }; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
+  ring his; film $N; if [ "$PART" = old364 ]; then until_s 190; slide; sleep 3; else until_s $((212+M/2)); shot $N-before; fi; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
 m) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"' 0.8; few stopping; shots 235; cut_;;
 # k. The page closed by him, then Stop on Home's card.
 k) ring his; film $N; shots 8; until_s 20; tap "Close"; sleep 4; shot $N-home; finger 'Button "Stop"'; few stopping; shots 50 100; cut_;;
@@ -176,9 +176,9 @@ w) T 400 xcrun simctl install "$DEVICE" "$OLD"; ctl new_far > /dev/null; DOC=$(b
   xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!
   sleep 2; Y=$(spot 'Backup alarm' | cut -d" " -f2); XX=0.709; [ $P = up ] && XX=0.893; say "the switch at $XX $Y"
   : > $DOC/ci-lose; sleep 6; shot $N-lost; say "taken away"
-  touch_ $XX $Y 0.08; sleep 5; shot $N-off; touch_ $XX $Y 0.08; sleep 10; shot $N-on; say "off, 5 s, on"
+  touch_ $XX $Y 0.08; sleep 5; shot $N-off; touch_ $XX $Y 0.08; sleep 10; shot $N-on; say "off, 5 s, on"; cp /tmp/ring-stand.log ring-stand-$PART.log; up_ ring-stand-$PART.log
   : > $DOC/ci-lose; sleep 6; say "taken away again"
-  T 90 $D "$DEVICE" --display $(shown) touch $XX $Y 0.05 & T 90 $D "$DEVICE" --display $(shown) touch $XX $Y 0.05; wait %2 2>/dev/null; sleep 10; shot $N-flip; say "flipped at once"
+  T 90 $D "$DEVICE" --display $(shown) touch $XX $Y 0.05 & local one=$!; T 90 $D "$DEVICE" --display $(shown) touch $XX $Y 0.05; wait $one; sleep 10; shot $N-flip; say "flipped at once"
   kill -INT $REC; wait $REC; say "end $N"; trace;;
 # y. Real fingers on everything else (the window's own watcher takes nothing): a switch, the time wheel, a tab, with no ring and with one
 # on; then the swipe back.
@@ -217,7 +217,7 @@ FULL=0; case $PART in oslog|old364) FULL=1;; esac; [ $FULL = 1 ] && M=60 || M=0
 # What iOS itself writes about alarms, all of it, set and cancel too, as it happens; and whether the app's process is there, every second.
 if [ $FULL = 1 ]; then
   xcrun simctl spawn "$DEVICE" log stream --level debug --style compact --predicate 'process == "mobiletimerd" OR subsystem CONTAINS[c] "AlarmKit"' > dist/os-all.log 2>&1 & STREAM=$!
-  ( while sleep 1; do echo "$(date +%H:%M:%S) $(pgrep -f 'Chumby.app/Chumby' | tr '\n' ' ')"; done > dist/pids.txt ) & PIDS=$!
+  ( while sleep 1; do echo "$(date +%H:%M:%S) $(pgrep -f 'Chumby.app/Chumby' | tr '\n' ' ')| $(pgrep -lf 'ClockAngel|WidgetRenderer|chronod' | sed 's/ .*\// /' | tr '\n' ' ')"; done > dist/pids.txt ) & PIDS=$!
 fi
 permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }
 up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
@@ -225,8 +225,9 @@ for x in "$@"; do
   scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-$PART.log; up_ dist/ring-stand-$PART.log
   if [ $FULL = 1 ]; then
     xcrun simctl spawn "$DEVICE" log show --start "$(date -r $((AT+80)) '+%Y-%m-%d %H:%M:%S')" --style compact --predicate 'process == "SpringBoard" AND (eventMessage CONTAINS[c] "alarm" OR eventMessage CONTAINS[c] "aperture" OR eventMessage CONTAINS[c] "activity")' 2>/dev/null | cut -c1-400 | tail -8000 > dist/os-screen-$x.log
-    cp dist/os-all.log os-all.log; cp dist/pids.txt pids.txt; zip -qj os-$x.zip os-all.log pids.txt dist/os-screen-$x.log; up_ os-$x.zip
+    cp dist/os-all.log os-all.log; cp dist/pids.txt pids.txt; zip -qj os-$PART-$x.zip os-all.log pids.txt dist/os-screen-$x.log; up_ os-$PART-$x.zip
   fi
+  [ "$PART" = old364 ] && mv dist/$N.mp4 dist/364-$N.mp4   # (never over the new build's)
   for f in dist/*.mp4; do [ -f $f ] && up_ $f && rm $f; done
 done
 [ $FULL = 1 ] && kill $STREAM $PIDS 2>/dev/null; cp /tmp/mock.log dist/mock.log; trace
