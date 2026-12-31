@@ -66,6 +66,12 @@ for P in "$@"; do
     film refused failonce$P 2 editsavedemo 26
     film once11 late11once$P 0 backusualdemo 40
   else film save late3flat 2 editsavedemo 22; fi
+  # The ringing page's octopus, whose clock stops once he is at rest: a Snooze, the ring at its end; nothing answering, and the answer back.
+  if [ $P = up ]; then
+    AT=$(curl -s "$H/aringrun/ctl?new_his" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); open_ -address $H/aringrun -tab 0 -notifyAsked YES; sleep $(( AT + 6 - $(date +%s) ))
+    N=octopus-$P; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 4; tap Snooze; sleep 135
+    curl -s "$H/aringrun/ctl?down" > /dev/null; say "out of reach"; sleep 22; curl -s "$H/aringrun/ctl?up" > /dev/null; say "back"; sleep 12; end_; curl -s "$H/aringrun/ctl?stop" > /dev/null; sleep 5
+  fi
   # B3. Back to usual on Home; the list after the keyboard.
   film backusual livepin$P 0 backusualdemo 34
   film typing live 4 typing 22

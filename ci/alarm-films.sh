@@ -143,7 +143,13 @@ n) if [ "$PART" = gone ]; then
 u) ring his; say "scene $N, no film"; until_s 180; trace; front $APP; ctl stop > /dev/null; sleep 12; say "cleared";;
 # nt. The same with Alarms behind the page: how long no Stop is on the screen.
 nt) TAB=2; ring his; film $N; until_s 75; ctl down > /dev/null; say "out of reach"; until_s 150; ctl up > /dev/null; cut_;;
-o) ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
+# kr. Home's card with an alarm of the ring's own ten seconds off: Stop, answered, and it never comes over "Stopping…". kx. The same with
+# nothing answering: it rings within the minute; stopped, none is left.
+kr|kx) ring his; film $N; until_s 20; tap Close; until_s 62; [ $x = kx ] && { ctl down > /dev/null; say "out of reach"; }; until_s 78; finger 'Button "Stop"'; say "Stop on the card"
+  if [ $x = kx ]; then until_s 170; alarm_stop; say "Stop on the alarm that waited"; until_s 330; ctl up > /dev/null; else until_s 125; fi; cut_;;
+o) if [ "$PART" = gone ]; then
+    ring his; away; film $N; until_s 98; ctl down > /dev/null; say "out of reach"; until_s 165; alarm_stop; say "Stop on the alarm, nothing answering"; until_s 345; alarm_stop; say "Stop on the last alarm"; until_s 525; ctl up > /dev/null; cut_; return; fi
+  ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
 # p. Left open with nobody there, the iPhone's alarm up over it (untouched, u): one short touch on Stop on Home's ringing card. m. Held 0.8 s.
 p) [ "$PART" = old364 ] && T 400 xcrun simctl install "$DEVICE" "$OLD"
   ring his; film $N; if [ "$PART" = old364 ]; then until_s 190; slide; sleep 3; elif [ "$PART" = page ]; then until_s 265; else until_s $((212+M/2)); shot $N-before; fi; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
@@ -152,7 +158,11 @@ pp) ring his; film $N; until_s 265; say "the page is $(tail -1 "$(box)/Library/C
 m) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"' 0.8; few stopping; shots 235; cut_;;
 # v. The Chumby out of reach with the page up and his hand on it: Stop there, touched again as it is tried; the iPhone's alarm, its
 # Stop; the Chumby back.
-v) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; ctl down; until_s 184; slide; say "Stop on the page, nothing answering"; sleep 6; touch_ 0.5 0.12 0.08; sleep 8; touch_ 0.5 0.12 0.08
+v) if [ "$PART" = gone ]; then
+    # (Ruling 14, by the page: one alarm of the ring stays listed; the Chumby back before its time, the kept Stop lands, and it never comes)
+    ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; ctl down > /dev/null; say "out of reach"; until_s 184; slide; say "Stop on the page, nothing answering"
+    sleep 6; touch_ 0.5 0.12 0.08; until_s 250; ctl up > /dev/null; say "the Chumby back"; until_s 330; cut_; return; fi
+  ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; ctl down; until_s 184; slide; say "Stop on the page, nothing answering"; sleep 6; touch_ 0.5 0.12 0.08; sleep 8; touch_ 0.5 0.12 0.08
   until_s 300; alarm_stop; say "Stop on the iPhone alarm"; until_s 330; ctl up; until_s 350; cut_;;
 # k. The page closed by him, then Stop on Home's card.
 k) ring his; film $N; shots 8; until_s 20; tap "Close"; sleep 4; shot $N-home; finger 'Button "Stop"'; few stopping; shots 50 100; cut_;;

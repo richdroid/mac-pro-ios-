@@ -317,6 +317,7 @@ struct RingScreen: View {
     struct Shown: Equatable { var name: String; var sound: String; var snoozed: Bool; var until: Date?; var at: Date? }
     @State private var frozen: Shown?
     @State private var rattle = OctoRattle()
+    @State private var rested = false
     @State private var sawRing = false
     @State private var stopping = false
     @State private var snoozing = false
@@ -505,7 +506,7 @@ struct RingScreen: View {
             // He rattles while it rings and sleeps through a snooze.
             // His rattle dies away over a quarter second when the alarm is snoozed or stopped, and his eyes close with
             // it: before, he stopped dead at whatever angle he had reached and snapped upright in one frame.
-            TimelineView(.animation(paused: still)) { ctx in
+            TimelineView(.animation(paused: still || (quiet && rested))) { ctx in
                 let m = rattle.step(ctx.date.timeIntervalSinceReferenceDate, on: !(quiet || still))
                 OctopusMark(color: ChumbyPalette.oct(dark), blink: 0.08 + 0.92 * m.amp)
                     .frame(width: big * 0.8)
@@ -513,6 +514,7 @@ struct RingScreen: View {
                     .offset(y: -3 * abs(sin(m.phase / 2)) * m.amp)
             }
             .frame(height: big * 0.7)
+            .task(id: quiet) { rested = false; if quiet, (try? await Task.sleep(nanoseconds: UInt64(OctoRattle.settles * 1e9))) != nil { rested = true } }
             .accessibilityHidden(true)
             .padding(.bottom, 8)
             // One line that changes hands: the old words are gone before the new ones come. A Stop or Snooze the Chumby
@@ -739,21 +741,6 @@ struct KeyRun: GeometryEffect {
     let run: CGFloat
     var animatableData: CGFloat { get { k } set { k = newValue } }
     func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: min(max(k, 0), 1) * run, y: 0)) }
-}
-
-// The ringing page's octopus: his rattle's phase carried frame to frame, its reach eased in and out.
-final class OctoRattle {
-    private var last: TimeInterval?
-    private var phase = 0.0, amp = 0.0
-    func step(_ t: TimeInterval, on: Bool) -> (phase: Double, amp: Double) {
-        guard let was = last else { last = t; amp = on ? 1 : 0; return (phase, amp) }
-        let dt = min(max(t - was, 0), 1.0 / 20)
-        last = t
-        if amp > 0.001 || on { phase = (phase + dt * 2 * .pi / 0.32).truncatingRemainder(dividingBy: 4 * .pi) }
-        amp += ((on ? 1 : 0) - amp) * (1 - exp(-dt / 0.25))
-        if !on, amp < 0.001 { amp = 0 }
-        return (phase, amp)
-    }
 }
 
 // For the build's films (12-03): real cards in the simulator's own Dynamic Island, which the gallery can only draw. With

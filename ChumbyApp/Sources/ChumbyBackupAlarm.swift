@@ -75,7 +75,7 @@ private enum Kit {
     // the Chumby (90 s in, and again after its loud beep), loud, and its title says why it is there.
     // Gate 12-13: a plain fact, never a claim about the Chumby (a Stop on it can miss a force-quit app): which ring, by
     // its minute, "Chumby alarm · 3:25 PM".
-    static func backupTitle(_ e: BackupPlan.Entry) -> String { "Chumby alarm · " + e.ringAt.formatted(date: .omitted, time: .shortened) }
+    static func backupTitle(_ e: BackupPlan.Entry) -> String { e.unreached == true ? RingOne.unreachedTitle : "Chumby alarm · " + e.ringAt.formatted(date: .omitted, time: .shortened) }
     static func schedule(_ e: BackupPlan.Entry) async throws {
         let title = backupTitle(e)
         // 12-11 (gate): the same keys as the ring's own alarm, which goes once this sounds (one alarm up per ring): its Stop
@@ -330,20 +330,36 @@ final class ChumbyBackupAlarm: ObservableObject {
     }
     // A Stop or Snooze pressed outside the app's page, on its way to the Chumby (RingOne.pressed).
     // `alarm`: the one his Stop was on, which iOS has taken down whatever its list says for a moment yet.
-    // `stop`: it is a Stop, and the ring's repeats end with it (RingOne.repeatsEnd).
+    // `stop`: it is a Stop, and one of the ring's alarms stays (RingOne.stopPressed).
     func pressed(_ alarm: String? = nil, stop: Bool) {
         queue { [self] in
             if let id = alarm.flatMap(UUID.init) { taken.insert(id) }
             guard enabled, Kit.state == .authorized else { return }
+            if stop { await stopLeavesOne(alarm); return }
             if let r = RingOne.pressed(lanes, sounding: RingOne.sounding(Kit.alerting, taken: taken), alarm: alarm, now: Date()) {
                 await ahead(r, "waits for the press,")
                 sounds(soundsNow)
             }
-            guard stop else { return }
-            let r = RingOne.repeatsEnd(lanes, now: Date(), name: nil), n = r.map(\.cancel.count).reduce(0, +)
-            guard n > 0 else { return }
-            for (i, x) in r.enumerated() where !x.cancel.isEmpty { await commit(x, lane: Self.laneAt(i), ends: true) }
-            RingTrace.note("\(n) repeats ended with the Stop")
+        }
+    }
+    // The one that stays is set before any goes, when it has to be set again; should iOS refuse it, it is left as it was.
+    @discardableResult private func stopLeavesOne(_ alarm: String?) async -> Int {
+        guard let r = RingOne.stopPressed(lanes, alarm: alarm, now: Date()) else { return 0 }
+        let order = r.indices.sorted { !r[$0].add.isEmpty && r[$1].add.isEmpty }
+        for i in order { await commit(r[i], keepOldOnFail: true, lane: Self.laneAt(i), ends: true) }
+        sounds(soundsNow)
+        let n = r.map(\.cancel.count).reduce(0, +), stays = lanes.flatMap { $0 }.first { $0.last == true && $0.fireAt > Date() }
+        RingTrace.note("Stop: \(n) iPhone alarms ended, " + (stays.map { "one stays, \(RingTrace.time($0.fireAt))" } ?? "none stays"))
+        return n
+    }
+    // His Stop found no way to the Chumby (RingDesk.cannot): the one that stays says so.
+    func stopUnreached() {
+        queue { [self] in
+            guard enabled, Kit.state == .authorized, let r = RingOne.reworded(lanes, now: Date()), let e = r.result.add.first else { return }
+            await commit(r.result, keepOldOnFail: true, lane: Self.laneAt(r.lane))
+            let said = lanes.flatMap { $0 }.contains { $0.unreached == true && $0.fireAt == e.fireAt }
+            RingTrace.note("iPhone alarm \(RingTrace.time(e.fireAt)) " + (said ? "says it can’t reach the Chumby" : "keeps its words, iOS refused the new one"))
+            report()
         }
     }
     // The loud lanes in the order they come, as laneAt names them.
@@ -398,16 +414,16 @@ final class ChumbyBackupAlarm: ObservableObject {
         if !r.add.isEmpty { await commit(r, lane: .early) }
     }
     private func ringRef(_ name: String?) -> BackupPlan.Entry? { BackupPlan.current(lanes.flatMap { $0 }, now: Date(), name: name) }
-    // A Stop pressed here that the Chumby didn't confirm (it failed, or hasn't said): the ring-again alarms for the ring go
-    // all the same (gate 12-22); the +90 s and +5 min ones stay in case it still rings.
-    // (they went at the press, all but one it had put ahead: `pressed`)
+    // A Stop pressed here that the Chumby didn't confirm (it failed, or hasn't said): one of the ring's alarms stays, in case it
+    // still rings. That was seen to at the press (`pressed`); here again only if it was not.
     func stopAgainNow(name: String?) async -> String {
         let said = Said()
         queue { [self] in
-            let r = BackupPlan.stopped(lanes, now: Date(), name: name), n = r.dropFirst(2).map(\.cancel.count).reduce(0, +)
-            for i in Self.againSlots { await commit(r[i + 2], lane: .again(i), ends: true) }
+            // (never one that came, or was put off, since the press: only what no press has seen to)
+            if !lanes.joined().contains(where: { $0.last == true && BackupPlan.alive($0, Date()) }) { await stopLeavesOne(nil) }
             report()
-            said.words = n == 0 ? "no repeats left" : "\(n) more repeats cancelled"
+            let left = lanes.flatMap { $0 }.filter { $0.ringAt <= Date() && $0.fireAt > Date() }
+            said.words = left.isEmpty ? "none left" : "\(left.count) left, " + Self.clock(left.map(\.fireAt).min()!)
         }
         await done()
         return said.words

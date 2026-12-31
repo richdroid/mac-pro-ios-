@@ -2455,7 +2455,7 @@ do {
         // Stop or Snooze on the page or on Home (ChumbyModel.ringPressedHere)
         mutating func press() {
             pressing = true; pressedAt = t; touch()
-            if let r = RingOne.pressed(lanes, sounding: up.map { [$0] } ?? [], now: clock) { lanes = r.map(\.entries); if let u = up, !lanes.contains(where: { $0.contains { $0.id == u } }) { up = nil } }
+            if let r = RingOne.stopPressed(lanes, now: clock) { lanes = r.map(\.entries); if let u = up, !lanes.contains(where: { $0.contains { $0.id == u } }) { up = nil } }
         }
         mutating func stopAlarm() { if let u = up { lanes = lanes.map { $0.filter { $0.id != u } }; up = nil; gone = clock } }
         // a reading (none while a press is on its way), then what is asked at it, at the alarm's coming and at a touch
@@ -2524,20 +2524,20 @@ do {
     // Stop pressed at 80 s and 40 s on its way (nothing is read meanwhile): the alarm doesn't come over "Stopping…".
     s = Sim(); s.run(to: 20); s.open(); s.run(to: 80); s.press(); s.run(to: 120)
     expect(s.page && s.heardAt.isEmpty, "a press on its way: the alarm waits for it")
-    s.pressing = false; s.reach = false; s.run(to: 200)
-    expect(s.heardAt.count == 1 && s.heardAt[0] <= 180 && !s.page && s.both == 0, "and one that failed, the Chumby out of reach: the alarm within a minute")
-    // The Chumby out of reach (B0): Stop on the page is tried for five minutes. The iPhone's alarm comes within a minute and a half of
-    // the press all the same, wherever in the ring it was made, and though he touches the page again and again.
-    for reachTo in [30.0, 85, 170] { for wait in [6.0, 12, 25, 45, 70] { for touches in [false, true] {
+    s.pressing = false; s.reach = false; s.run(to: 400)
+    expect(s.heardAt == [300] && !s.page && s.both == 0, "and one that failed, the Chumby out of reach: the ring's next alarm at its own time")
+    // The Chumby out of reach: Stop on the page is tried for five minutes. Exactly one more alarm comes, the ring's next at its own time
+    // (within a minute when that was half a minute off), however often he touches the page; a Stop on that one, and none is left.
+    for reachTo in [30.0, 85, 170, 310] { for wait in [6.0, 12, 25, 45, 70] { for touches in [false, true] {
         s = Sim(); s.run(to: 20); s.open(); s.run(to: reachTo); s.reach = false; s.run(to: reachTo + wait)
         guard s.up == nil else { continue }
         s.press(); let p = s.t, before = s.heardAt.count
-        while s.t < p + 170 { s.run(to: s.t + 7); if touches, s.page { s.touch() } }
-        let next = s.heardAt.dropFirst(before).first
-        // (its own time, when that is further off than what a press would put it to)
-        let own = [90.0, 300].first { $0 > p } ?? .infinity
-        expect((next ?? .infinity) <= max(p + 90, own), "Stop at \(Int(p)) s, unheard since \(Int(reachTo)): the alarm by \(next.map { "\(Int($0))" } ?? "never")")
-        expect(s.both == 0, "and one screen at a time: \(s.both) s of both")
+        let own = ([90.0, 300] + BackupPlan.againLeads).first { $0 > p }!, due = own <= p + 30 ? p + 60 : own
+        while s.t < due + 40 { s.run(to: s.t + 7); if touches, s.page { s.touch() } }
+        let came = Array(s.heardAt.dropFirst(before))
+        expect(came == [due], "Stop at \(Int(p)) s, unheard since \(Int(reachTo)): one alarm at \(Int(due)): \(came.map { Int($0) })")
+        s.stopAlarm(); s.press(); s.run(to: 4000)
+        expect(s.heardAt.count == before + 1 && s.both == 0, "stopped, that was the last: \(s.heardAt.dropFirst(before + 1).map { Int($0) }), \(s.both) s of both")
     } } }
     // The page meant to be up but kept from the screen: nothing waits for it.
     s = Sim(); s.covered = true; s.run(to: 20); s.open(); s.run(to: 95)
@@ -2672,17 +2672,67 @@ do {
     expect(!door.active() && !door.active(), "active again without having left (the iPhone's alarm over it, Control Center): not him")
     door.left()
     expect(door.active() && !door.active(), "back from the background: he opened it, once")
-    // his Stop ends the repeats as it is pressed, and only those; one the press itself put ahead waits for the answer
+    // his Stop, as it is pressed: one of the ring's alarms stays, at its own time, from every door (Ruling 14)
     do {
-        let leads: [TimeInterval] = [90, 300] + BackupPlan.againLeads
-        let lanes = leads.map { [one(w, $0), one(w.addingTimeInterval(86400), $0)] }
-        let r = RingOne.repeatsEnd(lanes, now: w.addingTimeInterval(110), name: nil)
-        expect(r.map(\.cancel.count) == [0, 0] + BackupPlan.againLeads.map { _ in 1 } && r.flatMap(\.cancel).allSatisfy { $0.ringAt == w }, "a Stop: this ring's repeats go, the second backup and tomorrow's stay")
-        expect(RingOne.repeatsEnd(r.map(\.entries), now: w.addingTimeInterval(120), name: nil).allSatisfy(\.cancel.isEmpty), "a second Stop finds none left")
-        let late = w.addingTimeInterval(890), put = RingOne.pressed(lanes, sounding: [], now: late)!
-        let e = RingOne.repeatsEnd(put.map(\.entries), now: late, name: nil), ahead = e.flatMap(\.entries).filter { $0.ringAt == w && $0.fireAt > late }
-        expect(ahead.map(\.fireAt) == [late.addingTimeInterval(60)], "ten seconds before a repeat: that one a minute on, in case the Stop fails, and no other")
-        expect(RingOne.repeatsEnd(lanes, now: w.addingTimeInterval(-60), name: nil).allSatisfy(\.cancel.isEmpty), "never a ring still to come")
+        let leads: [TimeInterval] = [90, 300] + BackupPlan.againLeads, day = w.addingTimeInterval(86400)
+        func fresh() -> [[BackupPlan.Entry]] { leads.map { [one(w, $0), one(day, $0)] } }
+        func s(_ d: Double) -> Date { w.addingTimeInterval(d) }
+        func left(_ l: [[BackupPlan.Entry]], _ now: Date) -> [Double] { l.flatMap { $0 }.filter { $0.ringAt == w && $0.fireAt > now }.map { $0.fireAt.timeIntervalSince(w) } }
+        func stop(_ l: inout [[BackupPlan.Entry]], _ now: Double, alarm: String? = nil) -> [BackupPlan.Entry] {
+            guard let r = RingOne.stopPressed(l, alarm: alarm, now: s(now)) else { return [] }
+            l = r.map(\.entries); return r.flatMap(\.cancel)
+        }
+        // the page, Home's card and the alarm's own Stop, 100 s in with the first one up: the same one stays
+        var page = fresh(), alarm = fresh(); let up = alarm[0][0]
+        let gone = stop(&page, 100)
+        _ = stop(&alarm, 100, alarm: up.id.uuidString)
+        expect(left(page, s(100)) == [300] && left(alarm, s(100)) == [300] && gone.count == 6, "a Stop at 100 s, from each door: the +5 min one stays, alone")
+        expect(alarm[0].contains(up) && !page[0].contains { $0.ringAt == w }, "the one he stopped is left to iOS; from the page it is taken down")
+        expect(page.flatMap { $0 }.filter { $0.ringAt == day }.count == 7, "tomorrow's all stay")
+        // again before it comes: nothing changes; as it sounds: none is left, from any door
+        expect(RingOne.stopPressed(page, now: s(130)) == nil && RingOne.stopPressed(alarm, alarm: up.id.uuidString, now: s(130)) == nil, "a second press before then changes nothing")
+        var c = page; _ = stop(&c, 310); expect(left(c, s(310)).isEmpty && !c.contains { $0.contains { $0.ringAt == w } }, "Stop on the page as it sounds: none left")
+        let last = alarm[1].first { $0.ringAt == w }!
+        _ = stop(&alarm, 310, alarm: last.id.uuidString); expect(left(alarm, s(310)).isEmpty, "on the alarm itself: none left")
+        // confirmed meanwhile: it goes too
+        expect(!BackupPlan.stopped(page + [[]], now: s(140), name: "Work").flatMap(\.entries).contains { $0.ringAt == w }, "the kept Stop lands: none left")
+        // past the second: the next repeat; past all of them: nothing
+        c = fresh(); _ = stop(&c, 400); expect(left(c, s(400)) == [BackupPlan.againLeads[0]], "past the +5 min one: the next repeat, alone")
+        c = fresh(); expect(stop(&c, 3650).count == 7 && left(c, s(3650)).isEmpty, "past the last: none")
+        // held by the page: it goes, unless it is the last
+        c = RingOne.held(fresh(), now: s(70))!.map(\.entries); expect(left(c, s(70)).first == 130, "held to +130")
+        _ = stop(&c, 80); expect(left(c, s(80)) == [300], "held ahead, then Stop: the extra one goes, the ring's own stays")
+        c = [[], [one(w, 300)]]; c = RingOne.held(c, now: s(290))!.map(\.entries)
+        _ = stop(&c, 300); expect(left(c, s(300)) == [350], "the only one left, held: it stays, at the time it had")
+        _ = stop(&c, 355); expect(left(c, s(355)).isEmpty, "and stopped as it sounds, none")
+        // due in seconds: it waits for the answer, once
+        c = fresh(); let quick = stop(&c, 298)
+        expect(left(c, s(298)) == [358] && quick.count == 7, "two seconds before one: that one a minute on, and no other")
+        expect(RingOne.stopPressed(c, now: s(340)) == nil, "pressed again: not put off again")
+        expect(!BackupPlan.stopped(c, now: s(301), name: "Work").flatMap(\.entries).contains { $0.ringAt == w }, "answered in time: it never comes")
+        expect(RingOne.stopPressed(fresh(), now: s(-60)) == nil, "never a ring still to come")
+        // its title, once no way is found: set again at the same time, the old one called off after
+        let t = RingOne.reworded(page, now: s(110))
+        expect(t?.lane == 1 && t?.result.add.first?.fireAt == s(300) && t?.result.add.first?.unreached == true && t?.result.cancel.map(\.fireAt) == [s(300)] && t?.result.entries.count == 2, "the one that stays says why it comes, at its own time")
+        var told = page; told[1] = t!.result.entries
+        expect(RingOne.reworded(told, now: s(120)) == nil && RingOne.stopPressed(told, now: s(120)) == nil && RingOne.reworded(page, now: s(295)) == nil && RingOne.reworded(fresh(), now: s(110)) == nil, "once; not in its last seconds; never without a Stop")
+        // planned again, it is left as it is; a Snooze begins afresh
+        let again = BackupPlan.reconcile(kept: told[1], wanted: [BackupPlan.Ring(at: day, name: "Work", lead: 240, leadAgain: 60)], delay: 1, now: s(130))
+        expect(again.entries.contains { $0.ringAt == w && $0.unreached == true && $0.last == true }, "planning again keeps it, title and all")
+        let z = BackupPlan.snoozed(told[1], now: s(130), name: "Work", until: s(600), delay: 1).add.first
+        expect(z != nil && z?.last == nil && z?.unreached == nil, "snoozed after all: a ring like any other")
+    }
+    // the ringing page's octopus: his clock stops once he is at rest, and he is off again at the next ring
+    do {
+        let o = OctoRattle(); var t = 100.0, m = o.step(t, on: true)
+        for _ in 0..<60 { t += 1.0 / 60; m = o.step(t, on: true) }
+        expect(m.amp > 0.98, "ringing: he rattles")
+        var n = 0.0; while n < OctoRattle.settles { t += 1.0 / 60; n += 1.0 / 60; m = o.step(t, on: false) }
+        let rest = m
+        for _ in 0..<60 { t += 1.0 / 60; m = o.step(t, on: false) }
+        expect(rest.amp == 0 && m == rest, "quiet: at rest by the time his clock stops, and nothing would have changed after")
+        t += 120; m = o.step(t, on: true); expect(m.amp > 0 && m.amp < 0.3, "two minutes on it rings again: he starts from rest, with no jump: \(m.amp)")
+        for _ in 0..<60 { t += 1.0 / 60; m = o.step(t, on: true) }; expect(m.amp > 0.98, "and rattles")
     }
     // iOS's late word of one taken away
     let x = UUID(), y = UUID()

@@ -603,6 +603,8 @@ enum RingBackup {
     @MainActor static var pressed: (@MainActor @Sendable (String?, Bool) -> Void)?
     static func press(_ alarm: String? = nil, stop: Bool) async { await pressed?(alarm, stop) }
     @MainActor static var stopSent: (@MainActor @Sendable (String?) -> Void)?
+    // a Stop found no way to the Chumby
+    @MainActor static var unreached: (@MainActor @Sendable () -> Void)?
     // The ring-again alarms alone (a Stop the Chumby didn't confirm).
     @MainActor static var stoppedAgain: (@MainActor @Sendable (String?) async -> String)?
     static func stopAgain(_ name: String?) async -> String { if let f = await stoppedAgain { return await f(name) }; return "no ring-again here" }
@@ -653,7 +655,7 @@ actor RingDesk {
     // No way to the Chumby answered a press, said the moment that is known (`object`: "ringoff" or "ringsnooze"); it goes on.
     static let cannotNote = Notification.Name("ChumbyRingCannot")
     private var cannotSaid: UUID?
-    private func cannot(_ kind: Kind, _ id: UUID) async { cannotSaid = id; await Self.sayCannot(kind) }
+    private func cannot(_ kind: Kind, _ id: UUID) async { cannotSaid = id; await Self.sayCannot(kind); if kind == .stop { await RingBackup.unreached?() } }
     private static func sayCannot(_ kind: Kind) async {
         NotificationCenter.default.post(name: cannotNote, object: kind.rawValue)
         await ChumbyRingCard.change { $0.problem = RingSend.cant(stop: kind == .stop) }

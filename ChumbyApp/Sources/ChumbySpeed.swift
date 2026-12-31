@@ -132,3 +132,21 @@ struct FrameWatch {
     }
 }
 #endif
+
+// The ringing page's octopus: his rattle's phase carried frame to frame, its reach eased in and out.
+final class OctoRattle {
+    // This long after the ring goes quiet he is at rest to the last thousandth: his clock stops then, and nothing seen changes (12-31: he
+    // was drawn at every frame, still, for as long as a snooze, an end or no answer stood on the page).
+    static let settles: TimeInterval = 2
+    private var last: TimeInterval?
+    private var phase = 0.0, amp = 0.0
+    func step(_ t: TimeInterval, on: Bool) -> (phase: Double, amp: Double) {
+        guard let was = last else { last = t; amp = on ? 1 : 0; return (phase, amp) }
+        let dt = min(max(t - was, 0), 1.0 / 20)
+        last = t
+        if amp > 0.001 || on { phase = (phase + dt * 2 * .pi / 0.32).truncatingRemainder(dividingBy: 4 * .pi) }
+        amp += ((on ? 1 : 0) - amp) * (1 - exp(-dt / 0.25))
+        if !on, amp < 0.001 { amp = 0 }
+        return (phase, amp)
+    }
+}
