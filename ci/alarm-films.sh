@@ -129,7 +129,7 @@ x) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s
 # n. The app left open with nobody there, then everything out of reach: Stop on the iPhone's alarm, a minute, two; the second backup, never
 # stopped, comes at 5 min; Stop, and three minutes with nothing. o. The same from another app.
 n) ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop; few stopping; shots 180 230 290 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
-o) ring his; away; film $N; until_s 85; ctl down; until_s 100; shot $N-up; alarm_stop; few stopping; shots 110 160 220 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
+o) ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
 # p. Left open with nobody there, the iPhone's alarm up over it (untouched, u): one short touch on Stop on Home's ringing card. m. Held 0.8 s.
 p) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
 m) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"' 0.8; few stopping; shots 235; cut_;;
