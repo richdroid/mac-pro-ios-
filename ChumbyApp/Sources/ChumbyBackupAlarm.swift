@@ -296,7 +296,7 @@ final class ChumbyBackupAlarm: ObservableObject {
     // Asked again at every reading while that is so; the last one set rings by itself when the asking stops.
     func hold() {
         queue { [self] in
-            guard enabled, Kit.state == .authorized, Self.onScreen else { return }
+            guard enabled, Kit.state == .authorized, onScreen else { return }
             let quiet = shownList.filter { $0.fireAt <= Date() && $0.ringAt <= Date() }
             let r = RingOne.held(lanes, now: Date())
             guard r != nil || !quiet.isEmpty else { return }
@@ -741,10 +741,12 @@ final class ChumbyBackupAlarm: ObservableObject {
         return false
         #endif
     }
-    // On the screen, if with the iPhone's own alarm over it (the app is not "active" under one).
-    private static var onScreen: Bool {
+    // On the screen. An app that is not "active" is not in front of him, with one exception: the iPhone's own alarm lying
+    // over it, open. (Locked, or behind another app, nothing is ever held.)
+    private var onScreen: Bool {
         #if canImport(UIKit)
-        return UIApplication.shared.applicationState != .background
+        let s = UIApplication.shared.applicationState
+        return s == .active || (s == .inactive && up)
         #else
         return false
         #endif

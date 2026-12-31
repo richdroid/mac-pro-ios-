@@ -785,9 +785,12 @@ enum ChumbyRingActions {
         let rang = ChumbyRingCard.rang ?? ringAt
         let began = Date(), name = ChumbyRingCard.name, tie = RingSend.Tie(name: name, at: rang)
         async let shown: Void = ChumbyRingCard.change { $0.working = "Stopping…"; $0.problem = nil; $0.beat = nil }
-        await RingBackup.press(alarm)
+        // (The Stop goes to the Chumby at once: the iPhone's own alarms move alongside it, never before it. They have moved
+        // before what the Chumby answered is told to them, below.)
+        async let moved: Void = RingBackup.press(alarm)
         let out = await RingDesk.shared.press(.stop, at: rang)
         await shown
+        await moved
         lastOut = out
         var said: String?
         // Gone only when the Chumby says it is quiet; else the keys are back, with why (RingOutcome.cardAfterStop). An
