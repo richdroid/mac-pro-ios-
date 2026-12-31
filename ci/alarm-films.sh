@@ -59,7 +59,7 @@ permit() {
 alarm_stop() { hand press Stop; }
 ring() { # kind: a new ring, the app started for it and in front
   AT=$(ctl new_$1 | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); say "$1 rings at $(date -r $AT +%H:%M:%S)"
-  T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 0 > /dev/null; sleep 8
+  T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab ${TAB:-0} > /dev/null; sleep 8; TAB=
 }
 film() { until_s -12; N=$1; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 ${d:+--display=$d} --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; }
 shots() { local s; for s in "$@"; do until_s $s; shot $N-$s; done; }
@@ -129,11 +129,18 @@ q) ring his; away; until_s -20; xcrun simctl terminate "$DEVICE" $APP; say "app 
 h) ring his; film $N; shots 6; until_s 60; touch_ 0.5 0.12 0.08; shots 80; until_s 100; ctl stop; few over; shots 105 130 170 312; cut_;;
 # t. One touch a minute in, then nobody: the iPhone's alarm by 5 min. A touch then gives the page back, and Stop. x. The same with
 # the Chumby and the Mac out of reach from just after the touch.
-t) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; shots 180 240 270 302; touch_ 0.5 0.5 0.08; say "a touch"; few back; sleep 3; slide; few stopping; shots 335; cut_;;
+t) [ "$PART" = gone ] && TAB=2   # (what a touch brings back from another tab)
+  ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; shots 180 240 270 302; until_s $((302+M/2)); touch_ 0.5 0.5 0.08; say "a touch"; few back; sleep 3; slide; few stopping; shots 335; cut_;;
 x) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; ctl down; shots 80 95 110 125 140 155; ctl up; cut_;;
 # n. The app left open with nobody there, then everything out of reach: Stop on the iPhone's alarm, a minute, two; the second backup, never
 # stopped, comes at 5 min; Stop, and three minutes with nothing. o. The same from another app.
-n) ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop; few stopping; shots 180 230 290 304; until_s $((308+M)); alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
+n) if [ "$PART" = gone ]; then
+    # (Ruling 13: cut with the page still up, so it leaves with nothing answering; Stop is pressed on Home's card, not on the alarm)
+    ring his; film $N; until_s 75; ctl down > /dev/null; say "out of reach"; until_s 170; finger 'Button "Stop"'; say "Stop on the card, nothing answering"
+    until_s 345; alarm_stop; say "Stop on the next alarm"; until_s 525; ctl up > /dev/null; cut_; return; fi
+  ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop; few stopping; shots 180 230 290 304; until_s $((308+M)); alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
+# nt. The same with Alarms behind the page: how long no Stop is on the screen.
+nt) TAB=2; ring his; film $N; until_s 75; ctl down > /dev/null; say "out of reach"; until_s 150; ctl up > /dev/null; cut_;;
 o) ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
 # p. Left open with nobody there, the iPhone's alarm up over it (untouched, u): one short touch on Stop on Home's ringing card. m. Held 0.8 s.
 p) [ "$PART" = old364 ] && T 400 xcrun simctl install "$DEVICE" "$OLD"
