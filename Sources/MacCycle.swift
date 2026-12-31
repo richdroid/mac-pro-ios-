@@ -78,6 +78,9 @@ struct MacCycleButton: View {
     }
     private var line: (String, Color) {
         if let fail { return (fail, .red) }
+        // Not read yet (the first opening ever): one line, as the last run's is. The two lines of what it does stood here
+        // first, and the page under them moved up as the reading came (film 12-31, the reading 3 s late).
+        if cycle == nil, !starting, missed == 0 { return ("Reading the last check…", .secondary) }
         guard let c = cycle, c.state != "none" else { return ("Checks the network, the Chumby, the TV and every service, and restarts what’s down. The Mac shows each step.", .secondary) }
         if starting && !c.running { return ("Starting…", .secondary) }
         if c.running {
