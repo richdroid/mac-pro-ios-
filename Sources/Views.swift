@@ -2066,7 +2066,7 @@ struct StatusTab: View {
         if side != .right {
             // Updates waiting are the number on the Apps tab, not a problem with the Mac.
             // The disk is told by the orange indicator only, never a banner (2026-12-17: "im sick of the disk popup in app … keep it to the orange indicator").
-            if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID && $0.kind != "disk" }), !alerts.isEmpty { AlertBanner(alerts: alerts) }
+            if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID && $0.kind != "disk" }), !alerts.isEmpty { AlertBanner(alerts: alerts, stale: model.stale) }
             Section { Hero(s: s, model: model).equatable().place("top") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden)
             if showQuick { Section { QuickActions(displayOn: s.displayOn, displayOff: s.screen == "display off", stale: model.stale, noScreen: model.problem != nil || model.needsSignIn).place("quick") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden) }
         }

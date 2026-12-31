@@ -63,6 +63,8 @@ struct AlertBanner: View {
     @EnvironmentObject private var noticeState: NoticeStore  // redrawn when the Mac's reachability changes (not through the model)
     @EnvironmentObject var model: AppModel
     let alerts: [Status.Alert]
+    // The Mac away, from the page (see Hero): Restart waits.
+    let stale: Bool
     @AppStorage(AlertDismissals.key) private var dismissedRaw = ""
     private static var posed = false
     var shown: [Status.Alert] { let d = AlertDismissals.set(dismissedRaw); return alerts.filter { $0.dismissed != true && !d.contains($0.dismissKey) && !($0.kind == "claude" && ClaudeSignedIn.justNow) } }
@@ -119,7 +121,7 @@ struct AlertBanner: View {
             if let label = a.serviceLabel {
                 what(a)
                 if restarting == a.id { ProgressView().padding(.trailing, 8) }
-                else { Button("Restart") { restart(a, label) }.buttonStyle(.bordered).controlSize(.small).tint(a.tint).disabled(model.stale) }
+                else { Button("Restart") { restart(a, label) }.buttonStyle(.bordered).controlSize(.small).tint(a.tint).disabled(stale) }
             } else {
                 Button { open(a) } label: { what(a) }.buttonStyle(.plain)
             }
