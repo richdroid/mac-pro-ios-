@@ -699,6 +699,11 @@ final class ChumbyPushDelegate: NSObject, UIApplicationDelegate {
             _ = await chumbyWithin(20) { await job.value; await ChumbyBackupAlarm.shared.settle() }
             if userInfo["ring"] == nil && userInfo["ringPlan"] == nil { return .newData }
         }
+        // an alarm moved, deleted or skipped: the notice about its old time goes (RingTidy.gone)
+        if userInfo["notice"] != nil {
+            let ids = RingTidy.gone(userInfo["notice"], from: await ChumbyRingCard.delivered().map { ($0.request.identifier, $0.request.content.userInfo, $0.date) })
+            if !ids.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids) }
+        }
         // a ring the phone planned that the Chumby's own list no longer has (push.js ringPlanCheck)
         if let drop = (userInfo["ringPlan"] as? [String: Any])?["drop"] as? [NSNumber], !drop.isEmpty {
             await RingPlanner.drop(drop.map(\.doubleValue))

@@ -2072,6 +2072,17 @@ enum RingTidy {
         let minute = id.hasPrefix(ringID + "-") ? Double(id.dropFirst(ringID.count + 1)).map { $0 * 60 } : nil
         return Notice(id: id, at: num(r?["at"]) ?? minute, over: yes(r?["over"]))
     }
+    // 12-31: the alarm was moved, deleted or skipped, so the "No iPhone backup for …" about its old time goes (push.js backupNoticeLeft:
+    // {gone: "chumby-backup", for: the ring's second, at: when that was sent}). That notice and no other, whatever `gone` says: never a
+    // ring's, nor the one about another time. A push iOS held back takes nothing away that came after it was sent (a skip undone, and
+    // the same ring told of again).
+    static func gone(_ word: Any?, from told: [(id: String, info: [AnyHashable: Any], came: Date)]) -> [String] {
+        guard let w = word as? [String: Any], w["gone"] as? String == "chumby-backup", let at = num(w["for"]) else { return [] }
+        let sent = num(w["at"]) ?? .infinity
+        return told.filter { n in
+            n.info["ring"] == nil && (n.info["alert"] as? String ?? n.id) == "chumby-backup" && num(n.info["for"]) == at && n.came.timeIntervalSince1970 <= sent
+        }.map(\.id)
+    }
     // `card`: a card is up to say what the notice says (a snooze with no card keeps its line).
     static func takes(_ n: Notice, _ w: Word, card: Bool) -> Bool {
         if let a = n.at, let b = w.at, abs(a - b) > same { return a < b && !n.over }   // an older "ringing" is no truer

@@ -2354,6 +2354,16 @@ do {
     func warn(_ at: Double?) -> RingTidy.Notice? { RingTidy.notice(id: "chumby-backup", info: at.map { ["alert": "chumby-backup", "for": $0] } ?? ["alert": "chumby-backup"], ringID: id) }
     expect(RingTidy.takes(warn(ringAt)!, stopped, card: false) && RingTidy.takes(warn(ringAt)!, ended, card: false), "no backup set: old news once its ring is over")
     expect(!RingTidy.takes(warn(ringAt + 900)!, stopped, card: false) && warn(nil) == nil, "the next ring's warning stays, and one that names no ring")
+    // 12-31: its alarm moved, deleted or skipped: that one notice, out of everything a phone could be showing
+    let came = Date(timeIntervalSince1970: ringAt - 7200)
+    let told: [(id: String, info: [AnyHashable: Any], came: Date)] = [
+        ("chumby-backup", ["alert": "chumby-backup", "for": ringAt], came), ("later", ["alert": "chumby-backup", "for": ringAt + 900], came), ("none", ["alert": "chumby-backup"], came),
+        (id, ["alert": id, "ring": ["at": ringAt], "for": ringAt], came), (id + "-\(Int(ringAt / 60))", ["alert": id, "ring": ["at": ringAt]], came), ("chumby-skip", ["alert": "chumby-skip", "for": ringAt], came), ("chumby-pin-1", ["pin": "1"], came)]
+    func gone(_ w: Any?) -> [String] { RingTidy.gone(w, from: told) }
+    expect(gone(["gone": "chumby-backup", "for": ringAt]) == ["chumby-backup"] && gone(["gone": "chumby-backup", "for": ringAt, "at": ringAt - 3600]) == ["chumby-backup"], "an alarm moved: the notice about its old time alone")
+    expect(gone(["gone": "chumby-backup", "for": ringAt, "at": ringAt - 7300]).isEmpty, "held back by iOS: a notice that came after it was sent stays")
+    expect(gone(["gone": id, "for": ringAt]).isEmpty && gone(["gone": "chumby-skip", "for": ringAt]).isEmpty, "a ring's notice is never taken this way, nor any other kind")
+    expect(gone(["gone": "chumby-backup"]).isEmpty && gone(["for": ringAt]).isEmpty && gone(nil).isEmpty && gone("chumby-backup").isEmpty && gone(["gone": "chumby-backup", "for": ringAt + 60]).isEmpty, "half a word, or another time: nothing")
 
     // Two rings close together: what was the first's goes, the other's stays (a Stop that got through too late).
     let first = RingSend.Tie(name: "Work", at: ringAt)
