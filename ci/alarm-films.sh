@@ -122,6 +122,9 @@ down_() { ctl down > /dev/null; say "out of reach"; }
 card_stop() { finger 'Button "Stop"'; say "Stop on the card"; }
 its_stop() { alarm_stop; say "Stop on the alarm: $1"; }
 back_() { ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; down_; clip $1; until_s 120; ctl up > /dev/null; say "the Chumby back"; }   # filmed from $1
+# Folded the banner is touched by its place, as soon as the app says it has put it up (the hand's look can take longer than it stays).
+note_() { [ $POSE = folded ] || { hand notice "Chumby didn" 30; return; }
+  local k; for k in $(seq 60); do tail -3 "$(box)/Library/Caches/ring-trace.txt" | grep -q "notice: " && break; sleep 0.5; done; sleep 1; touch_ 0.5 0.1 0.08; say "touched where the notice is"; sleep 5; }
 gone_() { C=0; case $x in
 # i. Settings in front, nobody touches: the simulator's first alarm, thrown away. u. The page in front, not filmed: whether filming it is what
 # makes the alarm late to be drawn.
@@ -151,7 +154,7 @@ kx) ring his; until_s 20; tap Close; until_s 52; down_; clip 58; until_s 64; car
 # ks. The Chumby answers a Stop and rings on: one alarm, at the ring's own five minutes; stopped there, none is left.
 ks) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; noclip 158; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 400;;
 # kn. The same, and the notice that says so is touched: the app opens on the ringing page, with its Stop.
-kn) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; hand notice "Chumby didn" 30; say "the page is $(tail -1 "$(box)/Library/Caches/ring-trace.txt")"; sleep 12; noclip 0;;
+kn) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; note_; say "the page is $(tail -1 "$(box)/Library/Caches/ring-trace.txt")"; sleep 12; noclip 0;;
 # sn. Out of reach, not yet known to Home (it says so after 25 s): Snooze on its card says it can't reach the Chumby, and the iPhone's alarms
 # keep their times.
 sn) ring his; until_s 20; tap Close; clip 40; until_s 42; down_; until_s 45; finger 'Button "Snooze"'; say "Snooze on the card"; noclip 72; clip 86; noclip 125;;
