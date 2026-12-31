@@ -84,18 +84,29 @@ pose() { # up | folded | flat
   esac
   POSE=$1; d=3; [ $1 = folded ] && d=1; sleep 6; say "posture $1"
 }
-# Where something on the screen is, by its words: x y w h, fractions of the picture.
-spot() { T 40 $D "$DEVICE" spots > dist/$N-spots.txt 2>&1; grep -m${2:-1} -E "$1" dist/$N-spots.txt | tail -1 | cut -d" " -f1-4; }
-# A real touch on it, held $2 s (what `tap` does is the accessibility press, which touches nothing).
-finger() { local at; at=$(spot "$1" ${3:-1}); [ -z "$at" ] && [ "$1" = 'Button "Stop"' ] && [ $POSE = up ] && { say "no words for Stop: its place"; at="0.668 0.804 0 0"; }
-  [ -n "$at" ] || { say "no $1 on the screen"; return 1; }; set -- "$1" "${2:-0.08}" $at; touch_ $3 $4 $2; say "finger on $1 at $3 $4, $2 s"; }
+# Where something on the screen is, by its words: x y w h, fractions of the picture. Folded, Device Hub's tree is lower than the picture
+# (Home's Stop read 1.27, drawn at 0.875): put right by the page's own title, which is drawn 0.045 down.
+spot() { T 40 $D "$DEVICE" spots > dist/$N-spots.txt 2>&1; grep -m${2:-1} -E "$1" dist/$N-spots.txt | tail -1 | cut -d" " -f1-4 | python3 -c "
+import sys,re
+t=sys.stdin.read().split()
+if t:
+    x,y,w,h=map(float,t)
+    if '$POSE'=='folded':
+        a=[float(l.split()[1]) for l in open('dist/$N-spots.txt') if re.search(r'(Heading|StaticText) \"(Alarms|Sounds)\"',l)]
+        y=y-0.394 if a and min(a)>0.25 else y/1.4505
+    print('%.4f %.4f %.4f %.4f'%(x,y,w,h))"; }
+# A real touch on it, held $2 s (what `tap` does is the accessibility press, which touches nothing). Stop on Home's card and the slider
+# are at places known from the films, folded and upright.
+finger() { local at=""; [ "$1" = 'Button "Stop"' ] && case $POSE in up) at="0.668 0.804";; folded) at="0.635 0.872";; esac
+  [ -n "$at" ] || at=$(spot "$1" ${3:-1}); [ -n "$at" ] || { say "no $1 on the screen"; return 1; }; set -- "$1" "${2:-0.08}" $at; touch_ $3 $4 $2; say "finger on $1 at $3 $4, $2 s"; }
 touch_() { T 30 $D "$DEVICE" touch $1 $2 $3; }
-slide() { local at; at=$(spot '"Stop the alarm"'); [ -z "$at" ] && [ $POSE = up ] && { say "no words for the slider: its place"; at="0.5 0.652 0.746 0.05"; }
-  [ -n "$at" ] || { say "no slider"; return 1; }
-  T 30 $D "$DEVICE" path $(python3 -c "
-x,y,w,h=map(float,'$at'.split()); l=x-w/2; print('%.4f %.4f 0.1 %.4f %.4f 0.4 1'%(l+w*0.11,y,l+w*0.97,y))"); say "slid Stop"; }
-# Stop on the iPhone's own alarm: by its place open upright (known from the films), by its words elsewhere (slow).
-alarm_stop() { if [ $POSE = up ]; then touch_ 0.912 0.062 0.08; say "finger on the iPhone alarm's Stop"; else hand press Stop; fi; }
+slide() { local to; case $POSE in up) to="0.183 0.652 0.1 0.84 0.652 0.4 1";; folded) to="0.124 0.872 0.1 0.72 0.872 0.4 1";;
+  *) to=$(spot '"Stop the alarm"' | python3 -c "
+import sys; t=sys.stdin.read().split()
+if t: x,y,w,h=map(float,t); l=x-w/2; print('%.4f %.4f 0.1 %.4f %.4f 0.4 1'%(l+w*0.11,y,l+w*0.97,y))");; esac
+  [ -n "$to" ] || { say "no slider"; return 1; }; T 30 $D "$DEVICE" path $to; say "slid Stop: $to"; }
+# Stop on the iPhone's own alarm, at its place in the films; open flat by its words (slow).
+alarm_stop() { case $POSE in up) touch_ 0.912 0.062 0.08;; folded) touch_ 0.76 0.096 0.08;; *) hand press Stop; return;; esac; say "finger on the iPhone alarm's Stop"; }
 few() { local k; for k in 1 2 3; do shot $N-$1-$k; done; }
 open_() { T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP "$@" > /dev/null; sleep ${W:-10}; }
 box() { xcrun simctl get_app_container "$DEVICE" $APP data; }
