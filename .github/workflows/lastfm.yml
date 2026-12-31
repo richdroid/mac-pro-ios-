@@ -295,6 +295,8 @@ jobs:
             shot home-now-medium$x $d 9 -hub home -nowSize medium
             shot home-now-large$x $d 9 -hub home -nowSize large
             shot home-now-small$x $d 9 -hub home -nowSize small
+            # Every tile turned to its words (12-30): what each back stands on, and whether it reads there.
+            shot home-backs$x $d 10 -hub home -tileBacks YES -nowSize medium
             # Start while its pictures are on their way (four seconds late) and when none ever comes: no tile black or nameless.
             shot home-art-slow$x $d 6 -hub home -mockSlowArt YES
             shot home-art-none$x $d 9 -hub home -mockNoArt YES

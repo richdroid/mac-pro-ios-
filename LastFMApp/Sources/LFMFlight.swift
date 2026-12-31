@@ -147,8 +147,10 @@ enum TitleFit {
         let titleSize = TitleFit.size(title, room: win.bounds.width - win.safeAreaInsets.left, strip: strip, k: k)
         let base = TitleFit.page * min(max(k, 0.9), 1.25)
         let tf = UIFont(name: Z.lower(), size: titleSize) ?? .systemFont(ofSize: titleSize, weight: .light)
+        inkTop = TitleInk.top(titleSize)
         // The title as the page draws it (HubTitle.line): lowercase, tracked, white at 0.94.
         to = UILabel()
+        to.font = tf
         to.attributedText = NSAttributedString(string: title, attributes: [.font: tf, .kern: -1.5 * titleSize / base, .foregroundColor: UIColor(white: 1, alpha: 0.94)])
         let tw = ceil((title as NSString).size(withAttributes: [.font: tf, .kern: -1.5 * titleSize / base]).width) + 4
         to.lineBreakMode = .byClipping
@@ -195,6 +197,8 @@ enum TitleFit {
         return (from, s.rect.minY + (short ? max(0, (s.rect.height - rf.lineHeight) / 2) : 0))
     }
 
+    // How far the title's tallest letters rise over its baseline.
+    private let inkTop: CGFloat
     // The height of the title's line, for what stands under it.
     var line: CGFloat { to.bounds.height }
 
@@ -236,7 +240,14 @@ enum TitleFit {
         CATransaction.commit()
         clip(p)
         let w = Double(width)
-        play(to.layer, "rise", time: Continuum.inTime, at: t) { Continuum.coming($0, width: w) }
+        // Past its place and back, as the source lands it; where Back stands over the title, only as far as the room under Back
+        // less 4 points. (Back is a 44 pt button in the middle of its bar.)
+        let top = Double((to.font?.ascender ?? 0) - inkTop), reach = Double(to.bounds.height) / 2 - top
+        let room = TopBar.across().map { Double(p.y) + top - Double($0.midY + 22) - 4 }
+        let held = Continuum.held(room: room, width: w, reach: reach)
+        HitchLog.shared.note(String(format: "turn title rises %.1f past its place (the source's %.1f), room under Back %@", Continuum.past(width: w, reach: reach, held: held),
+                                    Continuum.past(width: w, reach: reach), room.map { String(format: "%.1f", $0) } ?? "all: it stands at the side"))
+        play(to.layer, "rise", time: Continuum.inTime, at: t) { Continuum.coming($0, width: w, held: held) }
         step(comer.layer, shown: true, at: t)
     }
     // The page is laid out and its title isn't quite where it was thought to be (a first page at this size), or not quite the

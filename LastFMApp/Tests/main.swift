@@ -1178,20 +1178,22 @@ do {
     let deepest = stride(from: 0.0, through: C.nameOut, by: 0.001).map { C.leaving($0, width: w).dy }.max() ?? 0
     check(deepest > 70 && deepest < 90, "continuum: the name sinks about 79 px of the source's screen at its deepest", "\(deepest)")
     check(near(C.leaving(C.nameOut, width: w / 2).dy, l1.dy / 2), "continuum: its distances are by the screen's width")
-    // In: the title from 225 px below, 1.5 wide and tipped; at rest exactly the title; never past its place on the way (Back stands there).
+    // In: the title from 225 px below, 1.5 wide and tipped; at rest exactly the title; a little past its place on the way.
     let t0 = C.coming(0, width: w), t1 = C.coming(C.inTime, width: w)
     check(near(t0.dy, 225) && near(t0.sx, 1.5) && near(t0.sy, 1.5 * c80), "continuum: the title begins 225 px below, 1.5 wide, tipped to 80 degrees", "\(t0)")
     check(t1 == C.Pose(sx: 1, sy: 1, dy: 0), "continuum: the title ends as the page draws it", "\(t1)")
     let highest = stride(from: 0.0, through: C.inTime, by: 0.001).map { C.coming($0, width: w).dy }.min() ?? 0
-    check(highest >= -0.001, "continuum: the title comes up to its place and never past it", "\(highest)")
-    // Nor do its letters, still larger than they will be on the way, reach above where they come to rest: `tall` the title's
-    // line on the two screens this plays on, hung from its middle.
-    for (wide, tall) in [(466.0, 78.0), (669.0, 78.0), (669.0, 98.0)] {
-        let over = stride(from: 0.0, through: C.inTime, by: 1.0 / 240).map { t -> Double in let p = C.coming(t, width: wide); return (p.sy - 1) * tall / 2 - p.dy }.max() ?? 0
-        check(over < 2, "continuum: the title's letters never rise over what stands above it", "\(wide) \(over)")
+    check(highest < -1 && highest > -40, "continuum: the title's place goes a little past and comes back (the source's curve)", "\(highest)")
+    check(C.held(room: nil, width: 466, reach: 25) == .infinity && C.held(room: 60, width: 669, reach: 25) == .infinity, "continuum: with nothing over it, or room enough, the title's rise is the source's whole")
+    // With Back over it: never further than the room there is, nearly all of that used, and at rest where it belongs.
+    for room in [2.0, 6, 11, 18] {
+        let h = C.held(room: room, width: 669, reach: 25), over = C.past(width: 669, reach: 25, held: h)
+        check(over <= room + 0.01 && over > room - 1, "continuum: under Back the title rises no further than its room", "\(room) \(over) held \(h)")
+        check(C.coming(C.inTime, width: 669, held: h) == C.Pose(sx: 1, sy: 1, dy: 0), "continuum: held, it still ends as the page draws it")
+        let way = stride(from: 0.0, through: C.inTime, by: 0.001).allSatisfy { let a = C.coming($0, width: 669, held: h).dy, b = C.coming($0, width: 669).dy; return b >= 0 ? a == b : a >= b - 1e-9 && a <= 0 }
+        check(way, "continuum: held, the way up to its place is the source's own, and past it never higher")
     }
-    let source = Bezier(0.24, 1.15, 0.11, 1.1575)
-    check(stride(from: 0.0, through: 1.0, by: 0.01).allSatisfy { C.placeCurve.at($0) <= source.at($0) + 1e-6 || $0 > 0.7 }, "continuum: the title is never ahead of the source's on its way up")
+    check(C.past(width: 669, reach: 25, held: C.held(room: -5, width: 669, reach: 25)) < 3, "continuum: no room at all: the title stops at its place")
     check(C.coming(0.1, width: w).dy < 225 * 0.35, "continuum: the title is most of the way up after 100 ms", "\(C.coming(0.1, width: w))")
     // One name on the glass at every moment, never two, never none.
     var names: [C.Name] = []
@@ -1572,6 +1574,9 @@ do {
 do {
     // A cover on its way has the plain ground in its place, never the colour made from its name (it is not the cover's).
     typealias C = CoverStandRule
+    typealias N = NowTileRule
+    check(N.stands(was: "a|b|u", now: "a|b|u", wasPlaying: true, playing: true, pictured: true), "now tile: the next song of the same record keeps the cover still")
+    check(!N.stands(was: "a|b|u", now: "a|c|v", wasPlaying: true, playing: true, pictured: true) && !N.stands(was: "a|b|u", now: "a|b|u", wasPlaying: true, playing: false, pictured: true), "now tile: another record, or the music stopping, turns it")
     check(!C.named(address: true, none: false, failed: false), "cover: on its way, its place is plain ground")
     check(!C.named(address: false, none: false, failed: false), "cover: no address yet, but one may be found: plain ground")
     check(C.named(address: true, none: false, failed: true) && C.named(address: false, none: true, failed: false), "cover: known not to come, the name stands there")

@@ -32,6 +32,7 @@ struct NowFace: Equatable {
         return Color(red: c.0, green: c.1, blue: c.2)
     }
     var name: String { playing ? "now playing" : "last played" }
+    var cover: String { "\(art.key)|\(art.url ?? "")" }
     // What the tile is told about by: the song, whether it is on, and its picture's address.
     var id: String { "\(key)|\(playing)|\(art.key)|\(art.url ?? "")" }
 }
@@ -41,8 +42,8 @@ struct NowLiveTile: View {
     private enum Side: Equatable {
         case face(NowFace), words(NowFace)
         // A view of its own for each: the side that has come round is drawn with its own cover from its first frame, never the old
-        // cover fading into it.
-        var id: String { switch self { case .face(let f): return "f|" + f.id; case .words(let f): return "w|" + f.id } }
+        // cover fading into it. (A face by its cover: the next song of the same record keeps the very same picture.)
+        var id: String { switch self { case .face(let f): return "f|\(f.playing)|\(f.cover)"; case .words(let f): return "w|" + f.id } }
     }
     @Environment(\.w8Mode) private var w8
     @State private var up: Side?
@@ -100,9 +101,16 @@ struct NowLiveTile: View {
         // (One turn at a time: the medium tile's words may be up.)
         for _ in 0..<80 where turning { try? await Task.sleep(nanoseconds: 100_000_000); if Task.isCancelled { return } }
         let was: NowFace? = { if case .face(let w)? = up { return w }; return nil }()
-        guard let was else { set(.face(f)); return }
+        // (-tileBacks YES: the build's still of the tiles' backs, this one's with them.)
+        guard let was else { set(size == .medium && f.pictured && UserDefaults.standard.bool(forKey: "tileBacks") ? .words(f) : .face(f)); return }
         if was.key == f.key, was.playing == f.playing { if was != f { withAnimation(.linear(duration: W8.fadeIn)) { up = .face(f) } }; return }
-        if TileClock.still || !box.turnable { set(.face(f)); return }
+        // The next song of the same record: its cover stands still, and only the words on the tile change.
+        if NowTileRule.stands(was: was.cover, now: f.cover, wasPlaying: was.playing, playing: f.playing, pictured: f.pictured) {
+            withAnimation(.linear(duration: W8.fadeIn)) { up = .face(f) }
+            tileNote("tile now keeps its cover")
+            return
+        }
+        if TileClock.still || !box.turnable || !clock.settled { set(.face(f)); return }
         // Its own task: another song coming on in the middle of it never leaves it half turned.
         Task { await turn(to: .face(f)) }
     }
@@ -153,7 +161,7 @@ struct NowLiveTile: View {
                 if !small { name("now playing", z, inset: 19) }
             }
         case .words(let f):
-            words(f, z)
+            words(f, z, onCover: f.pictured)
         case .face(let f):
             if small {
                 ZStack(alignment: .topTrailing) {
@@ -226,8 +234,8 @@ struct NowLiveTile: View {
             cover(f, px: 1000).frame(width: z.width, height: z.width).frame(width: z.width, height: max(1, z.height - band), alignment: .top).clipped()
             HStack(spacing: S.gap) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(f.title).font(w8 ? .w8UI(14.67 * u) : .zune(size: 18)).lineLimit(1)
-                    Text(f.artist).font(w8 ? .w8UI(14.67 * u) : .zune(size: 15)).lineLimit(1)
+                    Text(f.title).font(w8 ? .w8UI(14.67 * u) : .zune(size: 18)).contentTransition(.opacity).lineLimit(1)
+                    Text(f.artist).font(w8 ? .w8UI(14.67 * u) : .zune(size: 15)).contentTransition(.opacity).lineLimit(1)
                 }
                 .foregroundStyle(.white)
                 Spacer(minLength: 0)
@@ -237,12 +245,14 @@ struct NowLiveTile: View {
             .frame(width: z.width, height: band).background(f.ground)
         }
     }
-    // No picture, or the medium tile's other side: the words have the whole tile, on the flat ground.
-    private func words(_ f: NowFace, _ z: CGSize) -> some View {
+    // The words have the whole tile: with no picture on the flat ground, and on the medium tile's other side on its cover
+    // darkened, as every tile's back is (LiveTile).
+    private func words(_ f: NowFace, _ z: CGSize, onCover: Bool = false) -> some View {
         let h = min(z.width, z.height), u = h / 150, narrow = size == .medium
         let a = narrow ? max(18, h * 0.133) : max(22, min(34, h * 0.19)), b = max(15, min(20, h * 0.095))
         return ZStack(alignment: .topLeading) {
             f.ground
+            if onCover { BackCover(ref: f.art); Color.black.opacity(0.6) }
             Group {
                 if w8 {
                     ViewThatFits(in: .vertical) {
@@ -269,8 +279,8 @@ struct NowLiveTile: View {
     // The song, and under it the artist, both full white: the song is larger, and that is the whole order of the two.
     private func said(_ f: NowFace, _ big: Font, _ pitch: CGFloat, _ small: Font, _ under: CGFloat, lines: Int?, artistLines: Int = 1) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(f.title).font(big).lineHeight(.exact(points: pitch)).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
-            Text(f.artist).font(small).lineHeight(.exact(points: under)).lineLimit(artistLines).fixedSize(horizontal: false, vertical: true)
+            Text(f.title).font(big).contentTransition(.opacity).lineHeight(.exact(points: pitch)).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
+            Text(f.artist).font(small).contentTransition(.opacity).lineHeight(.exact(points: under)).lineLimit(artistLines).fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(.white).multilineTextAlignment(.leading)
     }

@@ -513,14 +513,29 @@ private struct PanIndicator: View {
         }
         return false
     }
+    // Start has come in and stood untouched for 2.5 s together: nothing is made beside its coming in, nor under an early tap (it
+    // began a second after Start was made). Late frames count as moving, for the first ten seconds at most.
+    private static func still() async -> Bool {
+        let began = Date()
+        var calm = began
+        while !Task.isCancelled {
+            let t = Date()
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            let now = Date()
+            if !quiet() || LaunchHandover.up { calm = now }
+            else if now.timeIntervalSince(t) > 0.2, now.timeIntervalSince(began) < 10 { calm = now }
+            if now.timeIntervalSince(calm) >= 2.5 { return !Task.isCancelled }
+        }
+        return false
+    }
     // Now playing, his most opened (and open flat Start's hero), then the other hubs a tile opens, then his pages, then the home a
     // fold to landscape will show: built for real, off screen, a part at a time (OffscreenWarm). What a tap on Start opens
     // comes before the pages a row in it opens: the first hub made at its tap moved at 798 ms forty seconds in, 326 to 517 ms
     // after (run 267, walk-start-portrait 40.9). (An ImageRenderer makes nothing of a page that lives in a scroll view.)
     static func run(pane: Bool) async {
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
         #if canImport(UIKit)
-        guard await rest(), HomeLeave.shared.chosen == nil else { return }
+        guard await still(), HomeLeave.shared.chosen == nil else { return }
+        HitchLog.shared.note("warm begins, Start still for 2.5 s")
         // No library preload and no effects warm any more (run 176: neither shortened what it was for — the first fold kept
         // its stall, start-edit kept its Metal pipeline compile, 357 of 396 samples — and both ran in the first seconds of
         // every film, where the early taps land: range-custom-portrait's first tap came at 1.0 s, beside "warm libraries
@@ -1047,6 +1062,9 @@ private struct PanoramaTitle: View {
             .accessibilityAddTraits(.isHeader)
     }
 }
+
+// How far a title's tallest letters rise over its baseline, for what stands over it (NameFlight).
+enum TitleInk { @MainActor static func top(_ size: CGFloat) -> CGFloat { HomePanorama.metrics(size).glyphTop } }
 
 extension HomePanorama {
     // The title face's ascender and x-height at a size, measured once per size.

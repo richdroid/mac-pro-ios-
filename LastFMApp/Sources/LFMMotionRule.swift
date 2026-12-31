@@ -37,8 +37,8 @@ struct Bezier: Equatable, Sendable {
 // Out: the page he tapped grows to 1.1 in 120 ms and is gone; the tapped name alone, about its left foot, tips back to 80
 // degrees, grows to 1.5 and drops, in 152 ms; both on cubic-bezier(0.3825, 0.0025, 0.8775, -0.1075), both seen until their
 // last moment (snap-out). In, 350 ms each and together: the page from half its size on cubic-bezier(0.33, 0.18, 0.11, 1);
-// the title's place from 225 px below on cubic-bezier(0.24, 1, 0.11, 1) (WJ: 0.24, 1.15, 0.11, 1.1575, which carries it past
-// its place and back: see placeCurve);
+// the title's place from 225 px below on cubic-bezier(0.24, 1.15, 0.11, 1.1575), which carries it a little past and back
+// (where Back stands over it, no further than the room under Back: see held);
 // the title's letters, about their left middle, from 80 degrees and 1.5 to flat on cubic-bezier(0, 0.62, 0.8225, 0.9625);
 // all seen from their first moment (snap-in).
 //
@@ -59,10 +59,7 @@ enum Continuum {
     static let screen = 400.0
     static let outCurve = Bezier(0.3825, 0.0025, 0.8775, -0.1075)
     static let pageCurve = Bezier(0.33, 0.18, 0.11, 1)
-    // WJ's curve with its two heights brought down to 1, over the same time and never ahead of it. As written it carried the
-    // title 7 % of its way past its place (29 points open upright), and what stands there is Back: the name went up over the
-    // button and came down again (run 267, tap-twice-portrait 39.70 to 39.90). WinJS's page had nothing above its title.
-    static let placeCurve = Bezier(0.24, 1, 0.11, 1)
+    static let placeCurve = Bezier(0.24, 1.15, 0.11, 1.1575)
     static let lettersCurve = Bezier(0, 0.62, 0.8225, 0.9625)
 
     // A name on the glass: its width and height against rest, and how far below its place it stands (points).
@@ -76,10 +73,26 @@ enum Continuum {
         return Pose(sx: s, sy: s * c, dy: drop * width / screen * p * s * c)
     }
     // The title `t` seconds after it began to come.
-    static func coming(_ t: Double, width: Double) -> Pose {
+    // `held`: the rise past its place kept under this many points (none: the source's, whole). It starts past at the source's
+    // own speed and is eased off as it nears the limit, so the way it lands is the same, only lower.
+    static func coming(_ t: Double, width: Double, held: Double = .infinity) -> Pose {
         let p = lettersCurve.at(t / inTime), place = placeCurve.at(t / inTime)
         let s = grown + (1 - grown) * p
-        return Pose(sx: s, sy: s * cosd(tip * (1 - p)), dy: rise * width / screen * (1 - place))
+        var dy = rise * width / screen * (1 - place)
+        if dy < 0, held.isFinite { dy = held > 0 ? -held * (1 - exp(dy / held)) : 0 }
+        return Pose(sx: s, sy: s * cosd(tip * (1 - p)), dy: dy)
+    }
+    // How far the tops of the title's letters go over where they come to rest; `reach`: from the title's middle to those tops.
+    static func past(width: Double, reach: Double, held: Double = .infinity) -> Double {
+        stride(from: 0.0, through: inTime, by: 1.0 / 240).map { let p = coming($0, width: width, held: held); return (p.sy - 1) * reach - p.dy }.max() ?? 0
+    }
+    // What to hold the rise to where only `room` points are free over the letters (upright Back stands there: whole, the title went
+    // up over the button and came down again, run 267, tap-twice-portrait 39.70 to 39.90). Room enough: not held at all.
+    static func held(room: Double?, width: Double, reach: Double) -> Double {
+        guard let room, past(width: width, reach: reach) > room else { return .infinity }
+        var lo = 0.0, hi = 4 * width
+        for _ in 0..<16 { let m = (lo + hi) / 2; if past(width: width, reach: reach, held: m) <= room { lo = m } else { hi = m } }
+        return lo
     }
     // The page he tapped, and the page that comes: their size against rest.
     static func pageLeaving(_ t: Double) -> Double { 1 + (pageGrows - 1) * outCurve.at(t / pageOut) }

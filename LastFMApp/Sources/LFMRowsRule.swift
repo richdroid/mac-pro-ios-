@@ -10,6 +10,8 @@ enum PivotRule {
 // better (Microsoft's own least for a tile's text). A cover with next to no colour, or none light enough to be seen as one, gets
 // a neutral dark, lighter than the grey of a song that is over.
 enum NowTileRule {
+    // A song after another of the same record, both playing (or neither): the cover stands, never turned round to itself.
+    static func stands(was: String, now: String, wasPlaying: Bool, playing: Bool, pictured: Bool) -> Bool { pictured && was == now && wasPlaying == playing }
     static let neutral = (0.27, 0.27, 0.29)
     static func light(_ c: (Double, Double, Double)) -> Double {
         func l(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }

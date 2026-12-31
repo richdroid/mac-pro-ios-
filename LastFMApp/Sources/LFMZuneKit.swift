@@ -715,6 +715,7 @@ struct WPPaging: ScrollTargetBehavior {
                 if Self.still { calm = Date(); began = Date() }
                 else if Date().timeIntervalSince(t) > 0.2, Date().timeIntervalSince(began) < 10 { calm = Date() }
             }
+            self?.settled = !Task.isCancelled
             var stalled: [String: Int] = [:]
             while !Task.isCancelled, let self {
                 for (k, v) in stalled { if v <= 0 { stalled[k] = nil } else { stalled[k] = v - 1 } }
@@ -740,7 +741,9 @@ struct WPPaging: ScrollTargetBehavior {
             }
         }
     }
-    func stop() { holders = max(0, holders - 1); if holders == 0 { task?.cancel(); task = nil } }
+    func stop() { holders = max(0, holders - 1); if holders == 0 { task?.cancel(); task = nil; settled = false } }
+    // Start has come in and stood still for those 2500 ms: until then nothing on it turns, a new song's tile neither.
+    @ObservationIgnored private(set) var settled = false
 }
 enum UIAccessibilityReduceMotion {
     @MainActor static var on: Bool {
@@ -847,7 +850,11 @@ struct LiveTile<Front: View, Back: View>: View {
         }
         .clipShape(Rectangle())
         .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
-        .onAppear { clock.join(id, box, stamp) }
+        .onAppear {
+            clock.join(id, box, stamp)
+            // The build's stills of every tile's back at once (-tileBacks YES).
+            if UserDefaults.standard.bool(forKey: "tileBacks") { face = 1; angle = 180; drop = 2 }
+        }
         .onDisappear { clock.leave(id, stamp) }
         .onChange(of: clock.turn(id).count) { _, _ in turn() }
         .accessibilityElement(children: .combine)
@@ -922,12 +929,9 @@ struct LiveTile<Front: View, Back: View>: View {
                 // its mosaic: run 135 gate, the bars and a ghost "769" read through the words). No picture yet: the solid ground.
                 if let b = w8Face?.backdrop {
                     BackCover(ref: b)
-                    // Light enough that it is still seen to be a picture; under the words never less than 0.6 (white on a white
-                    // cover is 4.5:1 at 0.56).
-                    if flat { Color.black.opacity(0.6) } else {
-                        LinearGradient(stops: [.init(color: .black.opacity(0.2), location: 0), .init(color: .black.opacity(0.6), location: 0.24), .init(color: .black.opacity(0.68), location: 1)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
+                    // One even darkness, no ramp anywhere: light enough that it is still seen to be a picture, dark enough for its
+                    // words wherever they stand (white on a white cover is 4.5:1 at 0.56).
+                    Color.black.opacity(0.6)
                 } else {
                     (ground == .clear ? Z.magenta : ground).mix(with: .black, by: 0.45)
                 }

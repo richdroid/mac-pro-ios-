@@ -1972,7 +1972,8 @@ struct W8PairPicker: View {
 // A trial, for the films alone (-keepUnder YES; off everywhere else): the first frame of a swipe back is long because the system
 // takes the page underneath out of the window while another is open, and puts it back, laid out and drawn again whole, in the frame
 // the swipe begins (_UINavigationParallaxTransition _animateOrCreatePropertyAnimatorForTransition: in
-// nearly every sample of the stall, edge-back-portrait). Here that page waits hidden in the window instead, so the swipe only moves it.
+// nearly every reading of the stall, edge-back-portrait: the app's own stall log (LFMStalls), taken by the app itself in the
+// simulator on the build machine). Here that page waits hidden in the window instead, so the swipe only moves it.
 @MainActor enum UnderPage {
     static let on = UserDefaults.standard.bool(forKey: "keepUnder")
     private static var box: UIView?

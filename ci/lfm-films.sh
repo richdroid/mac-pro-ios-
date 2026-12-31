@@ -5,6 +5,21 @@
 # repeats, and films that showed what another shows (home-swipe, home-now, home-pan beside home-wrap, home-peek-drag, tap-track,
 # pan-name, home-open-pan-nobg). What each film is for: /tmp/rot183-claims.md and warden-checklist.md.
 
+# Presses by a thumb that rolls 8, 14 and 24 pt before it lifts: on a row and on Back, on the heart, on a tile. Does the first one answer?
+# $1: the posture's end of the name, $2 the display, $3 where Back is.
+films_rolled() {
+  STEPS="rollaim=8,row1,0.4,0.75:7 shot:2 roll=8,$3:1 shot:2 rollaim=14,row1,0.4,0.75:1 shot:2 roll=14,$3:1 shot:2 rollaim=24,row1,0.4,0.75:1 shot:2 roll=24,$3:1 shot:2" film rolled-row$1 $2 34 -tab 1 -kind 0
+  STEPS="rollaim=8,heart,0.55,0.35:7 shot:1 rollaim=14,heart,0.55,0.35:2 shot:1 rollaim=24,heart,0.55,0.35:2 shot:1" film rolled-heart$1 $2 20 -tab 0 -pose track
+  STEPS="rollaim=8,tile-now,0.3,0.34:7 shot:2 roll=8,$3:1 shot:2 rollaim=14,tile-now,0.3,0.34:1 shot:2 roll=14,$3:1 shot:2 rollaim=24,tile-now,0.3,0.34:1 shot:2" film rolled-tile$1 $2 30 -hub home
+}
+
+# Songs in twos off one record, each two off another: on Start's tile, then on now playing's own page. Same record, the
+# cover stands still. $1: the posture's end of the name, $2 the display.
+films_record() {
+  STEPS="shot:6 shot:5 shot:5 shot:5" film record-tile$1 $2 32 -hub home -mockAdvance 7 -mockRecord YES -nowSize wide
+  STEPS="shot:6 shot:5 shot:5 shot:5" film record-page$1 $2 32 -hub nowPlaying -mockAdvance 7 -mockRecord YES
+}
+
 # A tile tapped 1, 2 and 5 s after Start is drawn at a launch, the first thing touched (a tap at a place, not at a name: the wait for
 # a name to stand still would be a second and a half of the time being measured). First with no kept picture of Start, as after
 # an update, then on the kept one. $1: the posture's end of the name, $2 the display, $3 the tile's place.
@@ -143,10 +158,15 @@ films_upright() {
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film now-tile-portrait 3 44 -hub home -mockAdvance 9
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film now-tile-medium-portrait 3 38 -hub home -nowSize medium
   STEPS="shot:6 aim=tile-now,0.45,0.5:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-friends,0.5,0.7:2 shot:3 tap=0.06,0.04:2 shot:2 aim=tile-week,0.8,0.7:2 shot:3 tap=0.06,0.04:2 shot:3" film walk-start-portrait 3 44 -hub home
+  # Every tile turned to its words, for its stills: what each back stands on, and whether it reads there.
+  STEPS="shot:6 shot:2" film home-backs-portrait 3 10 -hub home -tileBacks YES -nowSize medium -tilesStill YES
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
   # The same with the page underneath left in the window, unseen, while another stands over it (UnderPage), beside the one above.
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-keep-portrait 3 16 -hub charts -keepUnder YES
+  STEPS="aim=row1,0.4,0.75:7 shot:3 edge:1 shot:1 shot:3" film back-swipe-slow-portrait 3 20 -tab 1 -kind 0
   films_first_tap -portrait 3 0.13,0.645
+  films_rolled -portrait 3 0.06,0.04
+  films_record -portrait 3
   STEPS="shot:3 shot:2 shot:4" film collage-pick-portrait 3 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
   # Dates he chooses (run 198: after the chart the script pressed Back, which left Charts for Home, and tapped a tile there):
   # "from" opened, a day chosen, done; the chart of those days; "any time" again from Charts, and their report.
@@ -308,6 +328,9 @@ films_folded() {
   STEPS="slow:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 shot:1 push:2 shot:2" film scroll-foot 1 24 -tab 1
   STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10 shot:10" film launch-home 1 44 -hub home
   films_first_tap "" 1 0.7575,0.7425
+  STEPS="shot:6 shot:2" film home-backs 1 10 -hub home -tileBacks YES -nowSize medium -tilesStill YES
+  films_rolled "" 1 0.895,0.29
+  films_record "" 1
   STEPS="shot:8 relaunch:2 shot:1 shot:2 shot:4" film launch-warm 1 30 -tab 0
   STEPS="shot:3 shot:2 shot:4" film collage-pick 1 14 -tab 1 -kind 0 -pose collage -pickerDemo YES
   # The library's order by the phone's own ListPicker (it was iOS's menu): opened, the second (by name) chosen, the list in it.
@@ -365,6 +388,9 @@ films_open() {
   # seen ("first frame: home as last seen" and "picture kept 951x669" in launch-launch-home-open.txt).
   STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10" film launch-home-open 3 36 -hub home
   films_first_tap -open 3 0.5647,0.573
+  STEPS="shot:6 shot:2" film home-backs-open 3 10 -hub home -tileBacks YES -nowSize medium -tilesStill YES
+  films_rolled -open 3 0.948,0.22
+  films_record -open 3
   # The now playing tile rising to each new song (12-24).
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film now-tile-open 3 44 -hub home -mockAdvance 9 -nowSize wide
   # The same with every picture four seconds late: the first section changes once a song, picture, ground and words together.

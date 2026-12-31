@@ -433,6 +433,12 @@ film_once() {
         if [ -z "$xy" ]; then xy=$(echo "${arg#*,}" | tr , ' '); [ "$xy" = "$an" ] && xy="0.4 0.75"; echo "::warning::AIM MISSING $name $an, tapped $xy"; echo "AIM MISSING $name $an" >> dist/lands.txt
         else echo "aim $name $an at $xy"; echo "AIM $name $an $xy" >> dist/lands.txt; fi
         $D "$DEVICE" touch $xy $([ $cmd = aimpress ] && echo 0.35 || echo 0.05) || echo "tap failed";;
+      # A press by a thumb that rolls: roll=POINTS,X,Y, down and up a tenth of a second apart, POINTS further up the screen; rollaim=POINTS,NAME
+      # the same on a thing the app names.
+      roll|rollaim) local rp=${arg%%,*} rx ry rh=${POSE_SIZE##*x}
+        if [ $cmd = rollaim ]; then xy=$(aim_at $name "${arg#*,}"); else xy=$(echo "${arg#*,}" | tr , ' '); fi
+        rx=${xy% *}; ry=${xy#* }
+        $D "$DEVICE" drag $rx $ry $rx $(awk "BEGIN{print $ry - $rp / ${rh:-951}}") 0.1 || echo "roll failed";;
       # A place pressed 0.35 s and let go.
       press) $D "$DEVICE" touch ${arg%,*} ${arg#*,} 0.35 || echo "press failed";;
       # A hold on a thing the app names (as aim): aimhold=NAME,X,Y. A drag from one named thing to another, each held a beat by
