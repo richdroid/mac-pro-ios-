@@ -431,7 +431,8 @@ struct RingingCard: View {
                     // old one goes, so the card is never without one (gate, 11-20: two blank frames between "Snoozed
                     // until" and "Stopping…").
                     ZStack {
-                        Text(title).minimumScaleFactor(0.85)
+                        // (out of reach it is long: on Alarms, folded, at the largest text size, it was cut to "Can’t reach the Chu…")
+                        Text(title).minimumScaleFactor(deaf ? 0.65 : 0.85)
                             .id(deaf ? title : working ?? (was ? "s" : "r"))
                             .transition(.ringWord)
                     }
@@ -476,7 +477,7 @@ struct RingingCard: View {
                     Button { model.ringOff() } label: {
                         // (out of reach the title stays what it is, so the key says what the press is doing)
                         ZStack {
-                            if stopping { Text("Stopping…").minimumScaleFactor(0.8).transition(.ringWord) } else { Label("Stop", systemImage: "stop.fill").transition(.ringWord) }
+                            if stopping { Text("Stopping…").minimumScaleFactor(0.6).padding(.horizontal, 12).transition(.ringWord) } else { Label("Stop", systemImage: "stop.fill").transition(.ringWord) }
                         }
                             .lineLimit(1).foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: slab ? 50 : 56)

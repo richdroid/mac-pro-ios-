@@ -49,12 +49,14 @@ big() { xcrun simctl ui "$DEVICE" content_size extra-extra-extra-large; sleep 4;
 card() {
   local AT; AT=$(curl -s "$H/aringrun/ctl?new_his" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))')
   open_ -address $H/aringrun -tab 0 -notifyAsked YES; sleep $(( AT + 9 - $(date +%s) )); T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-page-$POSE.png > /dev/null 2>&1
-  tap Close; sleep 3; pics reach; big reach
+  # (opened again after the largest text: the card keeps the taller size it had there until the ring ends)
+  tap Close; sleep 3; pics reach; big reach; open_ -address $H/aringrun -tab 0 -notifyAsked YES; sleep 14; tap Close; sleep 3; pics reach
   N=card-$POSE; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
   curl -s "$H/aringrun/ctl?down" > /dev/null; say "out of reach"; sleep 45; end_; pics away; big away
   tap Stop; local AT2=$(date +%s); sleep 1; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-pressed-$POSE.png > /dev/null 2>&1; sleep 12; pics trying; big trying
   sleep $(( AT2 + 312 - $(date +%s) )); pics givenup; big givenup
-  tap Alarms || tap alarms; sleep 3; pics alarms; tap Stop; sleep 6; pics alarmspressed; big alarmspressed
+  # (upright the tab bar's names can't be tapped by name, 12-31: its place, as drawn)
+  tap Alarms || { [ $P = up ] && T 60 $D "$DEVICE" --display inner touch 0.5 0.947 0.08 && say "touched Alarms"; }; sleep 3; pics alarms; tap Stop; sleep 6; pics alarmspressed; big alarmspressed
   curl -s "$H/aringrun/ctl?up" > /dev/null; sleep 12; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-back-$POSE.png > /dev/null 2>&1; curl -s "$H/aringrun/ctl?stop" > /dev/null; sleep 6
   cp /tmp/ring-stand.log dist/; (cd dist && zip -q ../card-$POSE.zip card-*$POSE*.png ring-stand.log); gh release upload alarm-1230 card-$POSE.zip dist/$N.mp4 --clobber
 }
