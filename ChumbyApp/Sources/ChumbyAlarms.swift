@@ -439,8 +439,7 @@ struct RingingCard: View {
             let title = deaf ? "Can’t reach the Chumby"
                 : waiting ?? (was ? s.until.map { "Snoozed until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Snoozed" : "Ringing")
             // (never that it has stopped, or hasn't, which nobody knows; "Didn't stop" only when the Chumby had answered)
-            let rest = stopping ? "Or stop it\non the Chumby." : model.ringGaveUp ? "Couldn’t stop it.\nTry again." : failed != nil ? "Didn’t stop.\nTry again."
-                : was ? s.until.map { "Snoozed until\n" + seenText($0) } ?? "Snoozed" : (s.at ?? s.seen).map { "Rang at\n" + seenText($0) } ?? ""   // (the alarm's own time, as the page and the iPhone's alarm say it; film, 12-31: "Rang at 11:02" of the 11:01)
+            let rest = RingOne.note(stopping: stopping, snoozing: snoozing, gaveUp: model.ringGaveUp, failed: failed) ?? (was ? s.until.map { "Snoozed until\n" + seenText($0) } ?? "Snoozed" : (s.at ?? s.seen).map { "Rang at\n" + seenText($0) } ?? "")   // (the alarm's own time, as the page and the iPhone's alarm say it; film, 12-31: "Rang at 11:02" of the 11:01)
             VStack(spacing: slab ? 10 : 14) {
                 (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8)) : AnyLayout(VStackLayout(spacing: 3))) {
                     // The title cross-fades in place, as the ringing page's line does: the new word is on its way up as the
@@ -507,7 +506,7 @@ struct RingingCard: View {
                             // reads right after pressing was 1.4 to 1 on the light card; 12-31)
                             .glassEffect(.regular.tint(ChumbyPalette.orange.opacity(stopping ? 0.45 : 1)).interactive(), in: Capsule())
                     }
-                    .buttonStyle(.plain).opacity(snoozing ? 0.45 : 1).animation(.easeOut(duration: 0.2), value: press)
+                    .buttonStyle(.plain).opacity(snoozing && !deaf ? 0.45 : 1).animation(.easeOut(duration: 0.2), value: press)
                 }
                 .font(.custom("Trebuchet MS", size: 20).weight(.bold))
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { keysWide = $0 }
