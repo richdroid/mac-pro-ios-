@@ -43,6 +43,50 @@ awayagain() { # which build, display, posture: the Mac going away and coming bac
 }
 # Typing in a sign-in sheet: the box keeps his finger and the keyboard stays (the sheet took it for a turn, 12-31).
 claudetyping() { PORT=9083 PRE=9 GAP=3 film claude-typing$2 $1 4 "tap claude.code;!typing abc" -tab 2 -openLink macproapp://claude/signin -signInStage code; PORT=9001; }
+# turned WANT: open flat (wide) or upright (tall), until a picture of the open display has that shape: a turn doesn't always take.
+turned() {
+  local IFS=$' \t\n' i z
+  for i in 1 2 3 4 5; do
+    xcrun simctl io "$DEVICE" screenshot --display=3 /tmp/turn.png > /dev/null 2>&1
+    z=($(sips -g pixelWidth -g pixelHeight /tmp/turn.png | awk '/pixel/{print $2}'))
+    [ $1 = tall ] && [ "${z[0]:-0}" -lt "${z[1]:-0}" ] && return 0
+    [ $1 = wide ] && [ "${z[0]:-0}" -gt "${z[1]:-0}" ] && return 0
+    if [ $1 = tall ]; then $D "$DEVICE" rotate 1; else $D "$DEVICE" rotate 3; fi; sleep 5
+  done
+  echo "the phone could not be turned $1" | tee -a dist/PROBLEMS.txt; return 1
+}
+# turntyping NAME PORT STEPS FIELD ARGS: open flat a box is typed in, then with the keyboard up the phone is turned upright,
+# turned flat again, folded and opened, one letter more typed after each: how the sheet or page is laid out as it stands
+# (still -moved), and whether what was typed is still there (still -typed). Ends open upright.
+turntyping() {
+  local IFS=$' \t\n' n=$1 p=$2 open=$3 f=$4 k t d r1 r3; shift 4
+  turned wide; clearsmooth
+  xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/macpro-$n-open.mp4 > /dev/null 2>&1 & r3=$!
+  xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/macpro-$n-folded.mp4 > /dev/null 2>&1 & r1=$!
+  sleep 3
+  xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$p -swipeLog YES "$@" > /dev/null; sleep 10
+  ( IFS=';'; for t in $open; do
+      if [ "${t#!}" != "$t" ]; then eval "${t#!}"; else eval "$D \"$DEVICE\" $t"; fi || { echo "touch failed in $n: $t"; echo "   on screen instead: $(onscreen)"; } | tee -a dist/PROBLEMS.txt
+      sleep 3
+    done )
+  for k in 0-flat 1-upright 2-flat 3-folded 4-opened; do
+    d=3
+    case $k in
+      1-*) turned tall ;;
+      2-*) turned wide ;;
+      3-*) $D "$DEVICE" pose closed; d=1 ;;
+      4-*) $D "$DEVICE" pose open ;;
+    esac
+    sleep 5; echo "$n $k at $(date +%T)"
+    xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-$k-moved.png > /dev/null 2>&1
+    [ $k = 0-flat ] || $D "$DEVICE" tap "$f" > /dev/null 2>&1 || { echo "touch failed in $n $k: no $f"; echo "   on screen instead: $(onscreen)"; } | tee -a dist/PROBLEMS.txt
+    sleep 2; typing x || echo "typing failed in $n $k" | tee -a dist/PROBLEMS.txt
+    sleep 1; xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-$k-typed.png > /dev/null 2>&1
+  done
+  kill -INT $r3 $r1; wait $r3 $r1
+  xcrun simctl terminate "$DEVICE" $MAC || true
+  smooth $n; turned tall
+}
 uprightagain() {
   local d=$1 x=-portrait
   date; echo "upright again"
@@ -51,7 +95,11 @@ uprightagain() {
   cold; PORT=9337 PRE=2 film late-health$x $d 13 "" -tab 5 -openLink macproapp://health
   PORT=9001
   installfilms $d $x
-  [ -d "$BEFORE" ] && swapin "$BEFORE" && { shot warm364$x $d 20 -tab 0; awayagain was- $d $x; PORT=9083 PRE=9 GAP=3 film was-claude-typing$x $d 4 "tap claude.code;!typing abc" -tab 2 -openLink macproapp://claude/signin -signInStage code; } || echo "no build of 364 to compare with" | tee -a dist/PROBLEMS.txt
+  # With the keyboard up: both sheets, and a page with a box (every page's two panes go by PaneReader, shared by the apps).
+  turntyping turn-apple 9142 "tap apple.signin;tap apple.email" apple.email -tab 1
+  turntyping turn-claude 9083 "tap claude.code" claude.code -tab 2 -openLink macproapp://claude/signin -signInStage code
+  turntyping turn-page 9001 "!seek 0.3 add.link;!seek 0.3 add.link.field" add.link.field -tab 1
+  [ -d "$BEFORE" ] && swapin "$BEFORE" && { shot warm364$x $d 20 -tab 0; awayagain was- $d $x; PORT=9083 PRE=9 GAP=3 film was-claude-typing$x $d 4 "tap claude.code;!typing abc" -tab 2 -openLink macproapp://claude/signin -signInStage code; turntyping was-turn-apple 9142 "tap apple.signin;tap apple.email" apple.email -tab 1; } || echo "no build of 364 to compare with" | tee -a dist/PROBLEMS.txt
 }
 jailfilms() {
   local d=$1 x=$2 F="-tab 5 -openLink macproapp://control/fans -findBack YES" H p whole=false
