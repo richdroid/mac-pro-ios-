@@ -370,6 +370,11 @@ extension View {
     func sleepDim(_ on: Bool) -> some View {
         modifier(TurnOpacity(p: on ? 0.35 : 1)).settledAnimation(PictureTurn.curve, value: on, evenQuiet: true).keysStill(on).accessibilityHidden(on)
     }
+    // The TV out of reach: dimmed as the cover comes over the picture, and lit as it goes, on the turn's curve. A bare opacity lit
+    // the pad and the keys a frame, and once a third of a second, over a picture still black and saying the TV can't be reached.
+    func outDim(_ out: Bool) -> some View {
+        modifier(TurnOpacity(p: out ? RemoteTab.dim : 1)).settledAnimation(PictureTurn.curve, value: out, evenQuiet: true).keysStill(out)
+    }
 }
 
 // Whether the tab a view is on is the one in front: what must stop when he leaves a tab (the TV's live picture, the
@@ -1800,12 +1805,12 @@ private struct ScreenPicture: View {
                         // With no art either, the TV's glyph under the light, never an empty box (gate 3, first arrival).
                         // With no art either, the app's purple under the light: never an empty box, and never the TV glyph for a
                         // picture that is only on its way (gate A on r7, "never a glyph").
-                        else if art == nil { TitleCard(title: "").overlay { LoadingRing(radius: TVLook.card) } }
+                        else if art == nil { TitleCard(title: "").overlay { if !covered { LoadingRing(radius: TVLook.card) } } }
                         else if let u = art.flatMap(URL.init(string:)) {
                             // What's on, sharp on its blur, while the TV's picture comes: the half-dark blur alone read as an
                             // empty box (audit of 5b7b503). The light runs round the picture's edge, as it does round every
                             // card that's loading and round a flick's start (tv-iphone.md ruling 9), not a spinner.
-                            PosterOnBlur(url: u).overlay { LoadingRing(radius: TVLook.card) }
+                            PosterOnBlur(url: u).overlay { if !covered { LoadingRing(radius: TVLook.card) } }
                         } else { NoPicture() }
                     }
                     .animation(.easeOut(duration: 0.3), value: live.stalled)
@@ -1840,6 +1845,8 @@ private struct ScreenPicture: View {
             if !Task.isCancelled, live.showing { liveIn = true }
         }
     }
+    // Out of reach, the black is over all of this: nothing runs under it, and "Loading" isn't read out beside "Can’t reach the TV".
+    private var covered: Bool { TVModel.tvOut(model) }
     // The live picture has been up long enough to have faded in over the still.
     @State private var liveIn = false
     // For 3 s after this picture comes up or the stream drops, the stream's last frame stays rather than a newer still.
@@ -2145,8 +2152,8 @@ struct RemoteTab: View {
             .settledAnimation(PictureTurn.curve, value: barKey, evenQuiet: true)
             .frame(height: Self.barSlot)
             // A throw's own words and their key stay lit and live over a TV out of reach: they are about that.
-            .opacity(model.flickHandoff ? 0 : unreachable && !ownWords ? Self.dim : 1)
-            .keysStill(unreachable && !ownWords)
+            .opacity(model.flickHandoff ? 0 : 1)
+            .outDim(unreachable && !ownWords)
             .settledAnimation(.easeOut(duration: 0.2), value: model.starting?.played)
         }
     }
@@ -2199,7 +2206,8 @@ struct RemoteTab: View {
                             }
                             // Out of reach, said in words where he is looking (whole-app review 12-11: a black box with a
                             // glyph and every key grey said nothing). Asleep or off, the wake key says the rest.
-                            if unreachable {
+                            // Gone with the glyph, before the picture under them is there to be read through them.
+                            if unreachable { Group {
                                 // One phrase for out of reach everywhere, in his terms (12-16 reviews: four wordings, two of them plumbing); the
                                 // reason is Settings › Connection's.
                                 Text(TVModel.unreachedWord)
@@ -2217,7 +2225,7 @@ struct RemoteTab: View {
                                     }
                                     .buttonStyle(.plain)
                                 }
-                            }
+                            }.modifier(AfterBlack()) }
                         }
                         // Out of the way of a note: the note is laid over the picture's middle, where these are, and the
                         // glyph showed through "The TV is still on PlayStation 5" (gate A on r32, M2).
@@ -2276,7 +2284,7 @@ struct RemoteTab: View {
                 .animation(.easeOut(duration: 0.2), value: waking)
             }
             .buttonStyle(.plain).glassEffect(.regular.interactive(!unreachable), in: Circle()).accessibilityLabel("Wake the TV")
-            .opacity(unreachable ? Self.dim : 1).keysStill(unreachable)
+            .outDim(unreachable)
             .transition(.padTurn)
         } else if away != nil, !unreachable {
             TelevisionKey().transition(.padTurn)
@@ -2337,7 +2345,7 @@ struct RemoteTab: View {
     }
     // The pad, dimmed while the TV can't be reached. Asleep, its keys step back and the wake button sits in the empty ring.
     var pad: some View {
-        DPad(bare: asleep || away != nil).opacity(unreachable ? Self.dim : 1).keysStill(unreachable || asleep || away != nil)
+        DPad(bare: asleep || away != nil).outDim(unreachable).keysStill(asleep || away != nil)
             .overlay { wake }
             .settledAnimation(PictureTurn.curve, value: asleep || away != nil, evenQuiet: true)
     }
@@ -2357,7 +2365,7 @@ struct RemoteTab: View {
     }
     @ViewBuilder var music: some View {
         if musicShown, let m = model.nowMusic {
-            Transport(playing: .some(model.songShownPlaying(m))).opacity(unreachable ? Self.dim : 1).keysStill(unreachable).transition(.opacity)
+            Transport(playing: .some(model.songShownPlaying(m))).outDim(unreachable).transition(.opacity)
         }
     }
     // What hangs under the picture, with its spacing: the bar's place, always there. The picture never changes size as
@@ -2383,7 +2391,7 @@ struct RemoteTab: View {
         // Power pressed with the TV on: dimmed in their places from the press, as they will be once it sleeps, and back
         // with the note if it doesn't. The pause key and the bar stood bright under "Turning off…" (gate A on r31 and r32).
         .sleepDim(turningOff)
-        .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1).keysStill(unreachable)
+        .opacity(model.flickHandoff ? 0 : 1).outDim(unreachable)
     }
     // Asked off by Power and not asleep yet.
     var turningOff: Bool { model.powerAsk?.want == .off }
@@ -2408,7 +2416,7 @@ struct RemoteTab: View {
             Spacer(minLength: 0)
             if apps, model.status?.apps?.isEmpty == false {
                 AppTiles(maxRows: 2, least: AppTiles.widest)
-                    .opacity(unreachable ? Self.dim : 1).keysStill(unreachable || lay)
+                    .outDim(unreachable).keysStill(lay)
                         // Typing, they go with the pad (gate on 3ddc7a8: tiles showed through the keyboard open flat).
                     .modifier(AwayWhileTyping())
                     .columnRole(.aligned)
@@ -2435,7 +2443,7 @@ struct RemoteTab: View {
                 Group {
                     padRow(grid).frame(maxHeight: .infinity)
                     // Out of reach they dim with the pad, as in one column: open flat they stood lit under a dark picture.
-                    keys(grid, transport: false).opacity(unreachable ? Self.dim : 1).keysStill(unreachable)
+                    keys(grid, transport: false).outDim(unreachable)
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flatPad = $0; logFlat("pad") }
                 #if os(iOS)
@@ -2741,7 +2749,7 @@ struct RemoteTab: View {
                 if rest.appsRows > 0 {
                     AppTiles(maxRows: rest.appsRows, least: AppTiles.narrowest, width: rest.appsWidth)
                         .frame(width: rest.apps.width)
-                        .opacity(unreachable ? Self.dim : 1).keysStill(unreachable)
+                        .outDim(unreachable)
                         .position(x: rest.apps.midX, y: rest.apps.midY)
                 }
             }
@@ -2756,7 +2764,7 @@ struct RemoteTab: View {
             }
             // Typing, the keys by the pad step away with it (opacity only, frames unchanged).
             .modifier(AwayWhileTyping())
-            .opacity(unreachable ? Self.dim : 1).keysStill(unreachable)
+            .outDim(unreachable)
             .modifier(UnderEpisodes())
             .modifier(KeysArrive(gate: keysGate))
             // Typing, the keys still wanted (left, right, OK, Back, Done) in the pad's place, at the top of it: under the
