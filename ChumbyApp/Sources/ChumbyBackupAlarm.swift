@@ -203,6 +203,16 @@ final class ChumbyBackupAlarm: ObservableObject {
     // A ring of the plan is due about now: the open app asks the Chumby for it at once (ChumbyModel.watchRing).
     var due: Bool { let now = Date(); return wanted?.contains { now >= $0.at && now < $0.at.addingTimeInterval(20) } ?? false }
     // What iOS refused in this pass, and why nothing was done when nothing was.
+    private var passes = 0
+    // A pass that couldn't plan anything (the Chumby not read since launch): iOS's list is still told true, a few seconds on, when no
+    // pass has come to set the lost one again. "Next: ..." would stand otherwise, for as long as the Chumby is out of reach.
+    private func tellSoon() {
+        let p = passes
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if let self, self.passes == p { self.setNext(settled: true) }
+        }
+    }
     private var failures: [String] = [], refused: [Date] = []
     private var lastTold = ("", Date.distantPast)
     private var tail: Task<Void, Never>?
@@ -576,7 +586,7 @@ final class ChumbyBackupAlarm: ObservableObject {
     }
 
     private func apply() async {
-        failures = []; refused = []
+        failures = []; refused = []; passes += 1
         guard !ChumbyNotify.shared.staged else { return }
         // Full-screen alarm off: the ring's own lane empties, one sounding too (commit, BackupPlan.shownOff), then anything
         // AlarmManager lists that isn't planned goes, before anything else can return early.
@@ -586,12 +596,12 @@ final class ChumbyBackupAlarm: ObservableObject {
             await commit(BackupPlan.Result(entries: [], cancel: entries, add: []), keepSounding: true)
             await commit(BackupPlan.Result(entries: [], cancel: early, add: []), lane: .early, keepSounding: true)
             for i in Self.againSlots { await commit(BackupPlan.Result(entries: [], cancel: again(i), add: []), lane: .again(i), keepSounding: true) }
-            refreshStatus()
+            refreshStatus(); setNext(settled: true)
             if showing { await applyShown() }
             report(note: "switched off in settings")
             return
         }
-        guard let all = wanted else { refreshStatus(); report(note: "no rings read yet (the Chumby hasn't been read since launch)"); return }
+        guard let all = wanted else { refreshStatus(); tellSoon(); report(note: "no rings read yet (the Chumby hasn't been read since launch)"); return }
         let done = Self.handledRings
         let wanted = all.filter { !done.contains($0.at.timeIntervalSince1970) }
         var auth = Kit.state
@@ -599,7 +609,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         // only with him in the app: a prompt asked from a background refresh could hang the queue
         if auth == .notDetermined, !wanted.isEmpty, Self.inFront { auth = await Kit.request() }
         refreshStatus()
-        guard auth == .authorized else { report(note: "alarms not allowed: \(auth.rawValue)"); return }
+        guard auth == .authorized else { setNext(settled: true); report(note: "alarms not allowed: \(auth.rawValue)"); return }
         let listed = Kit.listed, gone = BackupPlan.lost(entries + early + againAll, listed: listed, now: Date()).count
         if gone > 0 { RingTrace.note("iOS no longer had \(gone) of the iPhone's alarms: set again") }
         await commit(BackupPlan.reconcile(kept: entries, wanted: wanted, delay: delay, now: Date(), listed: listed), keepSounding: true)
