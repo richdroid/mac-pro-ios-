@@ -74,6 +74,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor, screen }) => {
       if (on) put('Harbour Lights', SHOW, [+on[1], +on[2]], +(P.get('at') || 0.34));
       if (P.has('song')) song(+P.get('song'));
       if (P.has('tv')) { E.cold = true; E.gone = P.get('tv') === 'on' ? 0 : P.get('tv') === 'off' ? now - 1e6 : now; E.took = P.get('tv') !== 'going'; if (E.gone) E.start = null; }
+      if (P.has('pic')) E.pic = +P.get('pic');
       if (P.has('hang')) { E.cold = true; E.hang = P.get('hang') !== '0'; if (!E.hang) (E.hung || []).splice(0).forEach(x => x.destroy()); }
       if (P.has('late')) { E.late = P.get('late') !== '0'; if (!E.late) (E.held || []).splice(0).forEach(f => f()); }
       const w = /^S(\d+)E(\d+)$/.exec(P.get('watched') || '');
@@ -85,8 +86,10 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor, screen }) => {
     if (path === '/api/tv/screen-live' && now >= E.dead && !E.hang) {
       log('screen asked'); s.on('close', () => log('screen let go'));
       if (!E.cold) return false;
-      setTimeout(() => { if (!s.destroyed) screen(q, s); }, 700); return true;
+      setTimeout(() => { if (!s.destroyed) screen(q, s); }, E.pic ?? 700); return true;
     }
+    // A still after a return takes 2.3 s, as the Mac's does over the TV's Wi-Fi.
+    if (path === '/api/tv/shot' && E.cold && !E.gone && !E.hang && now >= E.dead) { log('still asked'); q.url = '/api/tv/shot?after=1'; setTimeout(() => { if (!s.destroyed) screen(q, s); }, 2300); return true; }
     if (now < E.dead && path !== '/api/tv/applied') { s.destroy(); return true; }
     if (E.hang) { if (q.method === 'POST') read(() => {}); (E.hung = E.hung || []).push(s); return true; }
     if (E.gone) {

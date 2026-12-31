@@ -324,9 +324,36 @@ def returns():  # the home screen on the Remote; the TV out and back, the Mac si
         f.screen('out')
         if 'episode' in who: get('/set?play=S2E9')
         get(come); f.say(who, 'is back'); time.sleep(7); f.screen('back')
+    slowpic(f)
     try: f.say('the TV’s live screen:', ' | '.join(f'{float(l.split(" ", 1)[0]) - f.t0:.2f} {l.split(" ", 1)[1]}' for l in open('/tmp/tv-evening.log').read().splitlines() if ' screen ' in l or ' set ' in l))
     except OSError: pass
     f.end()
+def pics(f, rx, after=0.0):  # the app's own lines about its picture since then: when, and what
+    try: t = open(f.box + 'swipe-log.txt').read()
+    except OSError: return []
+    return [(float(m[1]), m[2]) for m in re.finditer(r'(?m) pic (\d+\.\d+) (.*)$', t) if float(m[1]) >= after and re.search(rx, m[2])]
+def slowpic(f):  # back with the first picture 2.5 s away: the page turns all the same; and a dimmed key pressed in the moment before it does
+    for n in range(4):
+        get('/set?tv=off'); f.say('the TV goes'); f.wait('Can.t reach the TV', 60); time.sleep(3); e = f.find('^Home$'); t = time.time()
+        get(f'/set?pic={"2500" if n else "700"}&tv=on'); f.say('back, its first picture', '2.5 s away' if n else '0.7 s away')
+        while n > 1 and e and time.time() - t < 6 and not pics(f, 'turn hold', t): time.sleep(.01)
+        if n > 1 and e:
+            at = time.time(); f.touch(e[0]); time.sleep(3); keys = [l.strip() for l in open('/tmp/tv-evening.log') if ' key ' in l and float(l.split(' ', 1)[0]) >= t]
+            down = [h for h in pics(f, 'the TV is back', t)[:1]]; f.say(f'dimmed Home touched from {at - f.t0:.2f}, the page turned at {down[0][0] - f.t0:.2f}' if down else 'the page did NOT turn', '| the TV took', keys or 'NOTHING')
+        time.sleep(4); f.screen('back')
+    every = [float(l.split(' ', 1)[0]) for l in open('/tmp/tv-evening.log') if ' set ' in l and ('"tv":"on"' in l or '"hang":"0"' in l)]
+    f.say('from the TV back to the page turning, seconds:', [round(x[0][0] - t, 2) if x else 'never' for t in every for x in [pics(f, 'the TV is back', t)]])
+    kept = pics(f, 'back on the kept picture|back with no picture'); f.say(f'on the kept picture {len(kept)} of {len(every)} times:', ' | '.join(f'{t - f.t0:.2f} {w}' for t, w in pics(f, 'back on the kept|back with no picture|the kept picture stood')) or 'never'); get('/set?pic=700')
+def follows():  # the show's page while the TV goes on by itself: left alone, its list open, its card in his hand; then the two that are his choice
+    get('/reset'); get('/set?play=S2E9'); f = Film('34-follows'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2); f.screen('the page on S2 E9')
+    def over(ep, why): get('/set?left=2'); f.say(f'the TV goes on to {ep} in 7 s:', why)
+    over('S2 E10', 'nobody touches the page'); time.sleep(13); f.screen('on S2 E10?')
+    f.tap('^Episodes$', rest=2.5); f.scroll(up=False); f.screen('the list open, further down it'); over('S2 E11', 'the list open'); time.sleep(13); f.screen('the list where he left it?')
+    f.tap('^Close episodes', rest=0); time.sleep(3); f.screen('closed: on S2 E11?'); f.scroll()
+    x, y = big(f); over('S2 E12', 'the card in his hand'); time.sleep(3); f.say('takes the card'); hub('path', x, y, '9', x, f'{float(y) + .012:.4f}', '.4', '1'); f.say('put back'); time.sleep(3); f.screen('on S2 E12?')
+    w = threading.Thread(target=lambda: hub('path', '.5', '.75', '-1', '.5', '.55', '8', '0')); over('S2 E13', 'a finger dragging the page'); time.sleep(3); w.start(); w.join(); f.say('let go'); time.sleep(3); f.screen('on S2 E13?'); f.scroll()
+    f.tap('^Episodes$', rest=2.5); f.tap('^(9|10|11|12|14|15)\\. ', rest=3, top=.3, foot=.9); f.screen('another episode picked'); over('S2 E14', 'another picked, not played'); time.sleep(13); f.screen('still the one he picked?')
+    f.tap('^(Back|Watch)$', rest=3, foot=.2); f.tap('^' + NEXT, rest=3, top=.2); f.scroll(up=False); f.tap('^720p', rest=2, top=.2, foot=.9); f.screen('opened afresh, another stream ticked'); over('S2 E15', 'another stream ticked'); time.sleep(13); f.screen('still S2 E14?'); f.end()
 def standing(f, since):  # where the app's own watch found its main thread, at the longest spell without a turn since then
     try: t = open(f.box + 'stacks.txt').read()
     except OSError: return 0, ''
@@ -475,7 +502,7 @@ def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open a
         f.scroll(up=False); f.scroll(up=False); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
     f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.scroll(up=False); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
-ALL = dict(freeze=freeze, hammer=hammer, first=first, returns=returns, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
+ALL = dict(freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
 for p in PARTS or [k for k in ALL if k not in ('freeze', 'hammer', 'first')]:
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)
