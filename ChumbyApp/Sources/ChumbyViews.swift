@@ -356,11 +356,17 @@ extension View {
 // the switch centres on both lines and the note stays left of it (designer, 11-11).
 struct TwoLine: View {
     let title: String, note: String
-    init(_ title: String, _ note: String) { self.title = title; self.note = note }
+    // Said in the note's place where that would take a second line, so a note that comes and goes never moves the rows under it.
+    let short: String?
+    init(_ title: String, _ note: String, short: String? = nil) { self.title = title; self.note = note; self.short = short }
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-            Text(note).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let short {
+                ViewThatFits(in: .horizontal) { Text(note).lineLimit(1); Text(short).fixedSize(horizontal: false, vertical: true) }.font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text(note).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

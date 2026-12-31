@@ -37,10 +37,9 @@ private enum Kit {
     // The ones sounding now (12-11: never cancelled by a plan, only by a Stop or Snooze).
     static var alerting: Set<UUID> { Set(((try? AlarmManager.shared.alarms) ?? []).filter { $0.state == .alerting }.map(\.id)) }
     // Told each time iOS's alarms change (one begins to sound, is stopped, goes), while the app runs.
-    static func watch(_ heard: @escaping @MainActor (Set<UUID>) -> Void) async {
+    static func watch(_ heard: @escaping @MainActor (Set<UUID>, [UUID]) -> Void) async {
         for await all in AlarmManager.shared.alarmUpdates {
-            let up = Set(all.filter { $0.state == .alerting }.map(\.id))
-            await heard(up)
+            await heard(Set(all.filter { $0.state == .alerting }.map(\.id)), all.map(\.id))
         }
     }
     // The ring's own alarm (BackupPlan.shownRings): iOS's alarm, shown through Focus on the Lock Screen and in the Dynamic
@@ -102,7 +101,7 @@ private enum Kit {
     static var ids: [UUID] { [] }
     static var listed: [UUID]? { nil }
     static var alerting: Set<UUID> { [] }
-    static func watch(_ heard: @escaping @MainActor (Set<UUID>) -> Void) async {}
+    static func watch(_ heard: @escaping @MainActor (Set<UUID>, [UUID]) -> Void) async {}
     static func schedule(_ e: BackupPlan.Entry) async throws {}
     static func scheduleShown(_ e: BackupPlan.Entry) async throws {}
     #endif
@@ -216,7 +215,7 @@ final class ChumbyBackupAlarm: ObservableObject {
             if let self, self.passes == p { self.setNext(settled: true) }
         }
     }
-    private var failures: [String] = [], refused: [Date] = []
+    private var failures: [String] = [], refused: [Date] = [], lostWord = ""
     private var lastTold = ("", Date.distantPast)
     private var tail: Task<Void, Never>?
 
@@ -271,7 +270,15 @@ final class ChumbyBackupAlarm: ObservableObject {
     private func watch() {
         guard !watching, !ChumbyNotify.shared.staged else { return }
         watching = true
-        Task { await Kit.watch { [weak self] ids in guard let self else { return }; let up = RingOne.sounding(ids, taken: self.taken); self.sounds(!up.isEmpty); if up.count > 1 { self.oneUp() } } }
+        Task { await Kit.watch { [weak self] ids, listed in guard let self else { return }; let up = RingOne.sounding(ids, taken: self.taken); self.sounds(!up.isEmpty); if up.count > 1 { self.oneUp() }; self.missed(listed) } }
+    }
+    // iOS's list, as it changes with the app open, lacks one this app holds: set again now, not at the next reading. (Once in
+    // five seconds: should iOS refuse, each try changes nothing and the readings try on.)
+    private var missedAt = Date.distantPast
+    private func missed(_ listed: [UUID]) {
+        guard enabled, !BackupPlan.lost(entries + early + againAll, listed: listed, now: Date()).isEmpty, Date().timeIntervalSince(missedAt) > 5 else { return }
+        missedAt = Date()
+        queue { [self] in await apply() }
     }
     // Two rings' alarms sounding together: the last to begin stays (BackupPlan.oneUp).
     private func oneUp() { queue { [self] in await leaveOne(); report() } }
@@ -627,7 +634,6 @@ final class ChumbyBackupAlarm: ObservableObject {
         refreshStatus()
         guard auth == .authorized else { setNext(settled: true); report(note: "alarms not allowed: \(auth.rawValue)"); return }
         let listed = Kit.listed, gone = BackupPlan.lost(entries + early + againAll, listed: listed, now: Date()).count
-        if gone > 0 { RingTrace.note("iOS no longer had \(gone) of the iPhone's alarms: set again") }
         await commit(BackupPlan.reconcile(kept: entries, wanted: wanted, delay: delay, now: Date(), listed: listed), keepSounding: true)
         await commit(BackupPlan.reconcile(kept: early, wanted: BackupPlan.earlyRings(wanted), delay: 0, now: Date(), listed: listed), lane: .early, keepSounding: true)
         for i in Self.againSlots {
@@ -646,6 +652,10 @@ final class ChumbyBackupAlarm: ObservableObject {
             if !later.isEmpty { await commit(BackupPlan.yielding(again(i), to: later, now: Date()), lane: .again(i)) }
         }
         await leaveOne()
+        // (said once iOS has taken them: it said "set again" every 6 s while iOS refused each time, 12-30)
+        let word = gone == 0 ? "" : failures.isEmpty ? "iOS no longer had \(gone) of the iPhone's alarms: set again" : "iOS no longer had \(gone) of the iPhone's alarms, and refused \(failures.count)"
+        if !word.isEmpty, word != lostWord || failures.isEmpty { RingTrace.note(word) }
+        lostWord = word
         sounds(soundsNow)
         // And once more with this pass's own alarms set: anything the lists don't plan goes (BackupPlan.unplanned).
         sweep()
@@ -860,7 +870,7 @@ struct BackupAlarmSettings: View {
                 // back from Settings having allowed it: the link goes at once
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in ChumbyBackupAlarm.shared.refreshStatus() }
                 #endif
-            Toggle(isOn: $enabled) { TwoLine("Backup alarm", said) }
+            Toggle(isOn: $enabled) { TwoLine("Backup alarm", said, short: enabled && backup.missing != nil ? "Not set. Turn this off and on." : nil) }
                 .padding(.trailing, 2)
                 .onChange(of: enabled) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
             if enabled {
