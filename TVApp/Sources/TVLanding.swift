@@ -259,6 +259,15 @@ enum ScreenRule {
     static func waits(screen: Bool, black: Bool, fromScreen: Bool, out: Bool, showing: Bool) -> Bool {
         screen && !black && (!fromScreen || out) && !showing
     }
+    // The most a reading is held for its picture, counted from the first one that wanted it: a ceiling, never a wait. Opening, every
+    // page waits on that reading, so it is held for less; not when it is the one that has the TV back.
+    static func hold(opening: Bool, back: Bool) -> Double { opening && !back ? 0.6 : 1.2 }
+    // What there is to show of the TV back from out of reach: its live screen, or once the time is up the last picture kept of it,
+    // marked as old; never black, never nothing. Not a still of now: that takes the Mac over two seconds, on the live screen's own Wi-Fi.
+    enum Seen: Equatable { case wait, present, kept }
+    static func seen(live: Bool, spent: Double, most: Double) -> Seen { live ? .present : spent >= most ? .kept : .wait }
+    // How soon the Remote in front looks again: with the TV out, soon, so what he sees come back is the TV and not the next look at it.
+    static func look(out: Bool) -> Double { out ? 0.4 : 1 }
 }
 
 // The source an episode played from, found again in the next one's list: the same release from the same add-on, else the

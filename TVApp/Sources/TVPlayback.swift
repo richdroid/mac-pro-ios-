@@ -554,6 +554,13 @@ private struct KeysStillKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues { var keysStill: Bool { get { self[KeysStillKey.self] } set { self[KeysStillKey.self] = newValue } } }
 extension View {
     func keysStill(_ on: Bool) -> some View { allowsHitTesting(!on).transformEnvironment(\.keysStill) { $0 = $0 || on } }
+    // The same for a TV out of reach, but for the moment before the page turns back: it has answered, and a press is taken.
+    func keysOut(_ out: Bool) -> some View { modifier(KeysOut(out: out)) }
+}
+private struct KeysOut: ViewModifier {
+    @Environment(TVModel.self) private var model
+    let out: Bool
+    func body(content: Content) -> some View { content.allowsHitTesting(!out || model.backSoon).transformEnvironment(\.keysStill) { $0 = $0 || out } }
 }
 struct GlassButton: View {
     @Environment(TVModel.self) var model

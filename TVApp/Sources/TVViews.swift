@@ -373,7 +373,7 @@ extension View {
     // The TV out of reach: dimmed as the cover comes over the picture, and lit as it goes, on the turn's curve. A bare opacity lit
     // the pad and the keys a frame, and once a third of a second, over a picture still black and saying the TV can't be reached.
     func outDim(_ out: Bool) -> some View {
-        modifier(TurnOpacity(p: out ? RemoteTab.dim : 1)).settledAnimation(PictureTurn.curve, value: out, evenQuiet: true).keysStill(out)
+        modifier(TurnOpacity(p: out ? RemoteTab.dim : 1)).settledAnimation(PictureTurn.curve, value: out, evenQuiet: true).keysOut(out)
     }
 }
 
@@ -1780,7 +1780,8 @@ private struct ScreenPicture: View {
         // While the model holds a new reading for its picture (TVModel.turning), what's here stays as it is, at full strength,
         // until the turn lands over it: never dimmed as old, never dropped for a still (gate A on r10, A: the old picture
         // dimmed a frame before the new one, idle to episode 33.442 s, home to song 57.140 s).
-        let freeze = model.turning
+        // Not under the cover of a TV that is out: what comes up from under it is marked as old, if it is, from its first frame.
+        let freeze = model.turning && !covered
         let held = !live.showing && (live.heldAt.map { $0 > store.at || preferHeld } == true || (freeze && live.heldAt != nil))
         ZStack {
             // The still stays under the live picture until that has faded fully in over it, so the change is one picture
@@ -1792,7 +1793,7 @@ private struct ScreenPicture: View {
                         Image(tv: m).resizable().scaledToFit().opacity(old ? 0.5 : 1)
                             // The light only once the picture has been up a moment: in the half second before a new still
                             // lands (a film ending), it sat stuck at its corner rather than running (Remote gate 3).
-                            .overlay { if old && !live.stalled && ctx.date.timeIntervalSince(shownAt) > 1.5 { LoadingRing(radius: TVLook.card).transition(.opacity) } }
+                            .overlay { if old && !covered && !live.stalled && ctx.date.timeIntervalSince(shownAt) > 1.5 { LoadingRing(radius: TVLook.card).transition(.opacity) } }
                             .animation(.easeOut(duration: 0.3), value: old)
                     }
                 } else {
@@ -1821,7 +1822,7 @@ private struct ScreenPicture: View {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let old = held && !freeze && live.heldAt.map { isOld($0, ctx.date) } == true
                 LiveMirrorLayer(mirror: live).modifier(TurnOpacity(p: live.showing || held ? (old ? 0.5 : 1) : 0))
-                    .overlay { if old && !live.stalled { LoadingRing(radius: TVLook.card).transition(.opacity) } }
+                    .overlay { if old && !covered && !live.stalled { LoadingRing(radius: TVLook.card).transition(.opacity) } }
                     .animation(.easeOut(duration: 0.3), value: old)
             }
         }
@@ -2035,7 +2036,7 @@ private struct PlayGlyph: View, Animatable {
 struct OutPresses: View {
     @Environment(TVModel.self) var model
     var body: some View {
-        if TVModel.tvOut(model) { Color.clear.contentShape(Rectangle()).onTapGesture { model.pressedWhileOut() }.accessibilityHidden(true) }
+        if TVModel.tvOut(model), !model.backSoon { Color.clear.contentShape(Rectangle()).onTapGesture { model.pressedWhileOut() }.accessibilityHidden(true) }
     }
 }
 struct RemoteTab: View {

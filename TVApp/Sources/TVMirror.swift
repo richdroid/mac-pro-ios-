@@ -3,6 +3,7 @@ import AVFoundation
 import CoreMedia
 import SwiftUI
 import UIKit
+import VideoToolbox
 
 // The TV's screen, live: the Mac streams it as H.264 (screenrecord's own Annex-B, 640 by 360), and the phone shows each
 // picture as it comes, evenly paced, a fraction of a second behind the TV. When there's no stream to be had, the still pictures
@@ -76,13 +77,20 @@ final class LiveMirror: ObservableObject {
         generation += 1
         if showing { heldAt = Date(); showing = false }
     }
-    // The TV has gone, and the picture is covered: its last frame is let go, on the layer too, so that nothing from before is
-    // there to show when it comes back.
-    func forget() {
-        guard !showing else { return }
-        heldAt = nil
+    // The TV has gone, and the picture is covered: its last frame is taken off the layer, so that nothing from before can pass
+    // for the first picture of the TV back. Handed over with its time, as a picture kept from then.
+    func takeLast() -> (picture: CGImage, at: Date)? {
+        guard !showing else { return nil }
+        var last: (picture: CGImage, at: Date)?
+        if let at = heldAt, let b = layer.sampleBufferRenderer.displayedPixelBuffer() {
+            var i: CGImage?
+            VTCreateCGImageFromCVPixelBuffer(b, options: nil, imageOut: &i)
+            last = i.map { ($0, at) }
+        }
+        if heldAt != nil { heldAt = nil }
         if stalled { stalled = false }
         layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+        return last
     }
     // A key was pressed on the TV. A still TV sends nothing, so silence alone can't say the stream has died, but a press
     // answers within a fifth of a second (measured 2026-11-05, half a second for the first after a pause). Nothing within

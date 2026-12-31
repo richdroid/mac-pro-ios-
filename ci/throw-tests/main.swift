@@ -453,6 +453,12 @@ do {
     check(!waits(true, false, true, false, false), "a well TV, home to home: nothing waits")
     check(waits(true, false, false, false, false), "a film to the home screen: waits, as before")
     check(!waits(false, false, true, true, false) && !waits(true, true, true, true, false), "back on a film, or asleep: no screen to wait for")
+    // How long, and what for.
+    let seen = ScreenRule.seen, most = ScreenRule.hold(opening: false, back: true)
+    check(most == 1.2 && ScreenRule.hold(opening: true, back: true) == 1.2 && ScreenRule.hold(opening: true, back: false) == 0.6, "1.2 s at most, 0.6 s on opening unless the TV is back with it")
+    check(seen(true, 0, most) == .present && seen(true, 9, most) == .present, "the live screen in hand: at once, no waiting out the time")
+    check([0, 0.6, 1.19].allSatisfy { seen(false, $0, most) == .wait } && seen(false, 1.2, most) == .kept, "none by then: the kept picture, never a longer wait")
+    check(ScreenRule.look(out: true) <= 0.4 && ScreenRule.look(out: false) == 1, "out of reach it is looked for more often than a TV that is there")
 }
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
