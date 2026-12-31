@@ -676,7 +676,7 @@ import CoreHaptics
         // Its list isn't in hand: the lip has the episode from the press on, and the list is waited for a moment; then the Mac picks.
         model.beginStart(.init(title: item.title, art: item.art, line: ShelfSend.episodeLine(item)), target: FlickTarget(item: item, source: .stremio), flick: receipt["id"] as? String)
         // "Sending…" for as long as the list may take, unless the TV is the one that is silent (watchReach).
-        model.startPhase("start")
+        if !TVModel.tvOut(model) { model.startPhase("start") }
         let lineage = model.startingTarget?.lineage, asked = Date()
         let find = Task { await StreamCache.shared.streams(type: r.type, imdb: r.imdb, video: v) }
         Task { @MainActor in
@@ -734,7 +734,7 @@ import CoreHaptics
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: UInt64(OutRule.sayKnown * 1_000_000_000))
                     guard TVModel.tvOut(model), !model.pressEnded(since: sentOn) else { return }
-                    let why = model.reachable ? TVModel.downWord("tv-offline") : TVModel.unreachedWord
+                    let why = TVModel.unreachedWord
                     HandFeel.failed(why); model.whenLanded { model.say(why) }
                 }
             } else { model.watchPress(order0.0) }

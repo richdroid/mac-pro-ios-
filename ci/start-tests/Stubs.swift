@@ -113,7 +113,10 @@ enum TVBridge {
     enum Resend { case press, join }
     static weak var current: TVModel?
     static let unreachedWord = "Can’t reach the TV", lostWord = "That didn’t reach the TV", coveredWord = "Something else is on"
-    var starting: Starting?, startingTarget: FlickTarget?, startingAvoid: Set<String> = [], shelfStart: Task<Void, Never>?, resend: ((Resend) -> Void)?
+    // `cleared`: how often the start was let go, a frame of it or for good.
+    var cleared = 0
+    var starting: Starting? { didSet { if starting == nil, oldValue != nil { cleared += 1 } } }
+    var startingTarget: FlickTarget?, startingAvoid: Set<String> = [], shelfStart: Task<Void, Never>?, resend: ((Resend) -> Void)?
     var startFlick: String?, calledOff = false
     var status: TVStatus?, staleStatus = false, reachable = true, endedLost = false, startOpen = false, away = false, mirrorLive = true
     var heardAs: (imdb: String, video: String?, mark: String)?, failure: (id: UUID, at: Date)?, tvReadAt = Date.distantPast
@@ -126,7 +129,7 @@ enum TVBridge {
     func holdPlay(_ on: Bool) {}
     func setMirror(_ on: Bool) {}
     static func tvOut(_ m: TVModel) -> Bool { !m.reachable }
-    var thrownArt: (title: String, line: String?, art: String)?, startGot = false
+    var thrownArt: (title: String, line: String?, art: String)?, startGot = false, sendOut: UUID?
     func startArt(_ s: Starting) -> String { s.art }
     // What is said of a TV that isn't there has its own rule and its own tests (OutRule, ci/throw-tests).
     func watchReach(_ lineage: UUID, title: String) {}

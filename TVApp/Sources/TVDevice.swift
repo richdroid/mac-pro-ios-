@@ -154,7 +154,7 @@ struct DeviceTab: View {
                 if failed, !model.reachable || model.status?.online == false, let at = store.lastAnswer {
                     Text("Last seen \(Text(at, style: .time))")
                 } else {
-                    Text(!failed ? screenWords : model.reachable ? "Can’t reach the TV" : "No reading yet")
+                    Text(!failed ? screenWords : model.reachable ? TVModel.unreachedWord : "No reading yet")
                 }
             }
             .font(.footnote.weight(.medium)).padding(.horizontal, 11).padding(.vertical, 5).tvCard(14).padding(.top, 6)

@@ -203,7 +203,7 @@ struct MusicTab: View {
         VStack(spacing: 10) {
             // A TV out of reach has not said it is playing nothing.
             let away = TVModel.tvOut(model)
-            Text(away ? "Can’t reach the TV right now" : videoOn ? "A video is on the TV" : "No music playing").font(.title3.weight(.semibold))
+            Text(away ? TVModel.unreachedWord : videoOn ? "A video is on the TV" : "No music playing").font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
             Text(away ? "What it’s playing shows here once it answers." : videoOn ? "Its controls are on the Remote." : showsRecent ? "Tap something you played lately, or find a song in Search." : "Find a song, album or artist in Search.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)

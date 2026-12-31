@@ -407,6 +407,25 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         check(words(TVStatus(starting: .init(imdb: "tt7654320"))) == TVModel.unreachedWord, "H6: the Mac is starting it: followed, not judged")
         check(words(TVStatus(lastStart: .init(result: "That stream didn’t start.", token: "s0", at: Date().timeIntervalSince1970 * 1000 + 500))) == "Didn’t start", "H6: it had it, and it ended: didn't start")
         check(words(TVStatus(online: false)) == TVModel.unreachedWord, "H6: the Mac answers and the TV doesn't: still so")
+        for out in [true, false] {
+            let m = world(), t = FlickTarget(item: heat, source: .stremio); TVBridge.tv = TVStatus()
+            var st = TVModel.Starting(title: "Heat", token: "s0"); st.failed = true; st.againWhy = TVModel.unreachedWord; st.note = st.againWhy
+            m.status = TVBridge.tv; m.startingTarget = t; m.sendOut = out ? t.lineage : nil; m.starting = st; m.failure = (UUID(), Date()); m.tvReadAt = Date().addingTimeInterval(1)
+            m.settleFailure(m.status!)
+            check(m.starting?.note == (out ? TVModel.unreachedWord : TVModel.lostWord), "H6: its line \(out ? "still out: nothing is said to have become of it" : "back: it didn't reach the TV")")
+            check(!m.endedLost, "H6: and what the Mac had is still asked about by \"Try again\"")
+        }
+        do {
+            let m = world(); var st = TVModel.Starting(title: "Heat", token: "s0"); st.failed = true; st.againWhy = TVModel.unreachedWord
+            m.starting = st; m.resend = { [weak m] _ in m?.beginStart(.init(title: "Heat", token: "s0"), target: FlickTarget(item: heat, source: .stremio), flick: nil) }
+            m.tryAgain()
+            check(m.cleared == 0 && m.starting?.failed == false, "\"Try again\": the new start takes the failed one's place, with nothing shown between them")
+            m.starting = st; m.resend = { _ in }; m.tryAgain()
+            check(m.starting == nil, "\"Try again\" with nothing to start: the words go")
+            m.reachable = false; m.beginStart(.init(title: "Heat", token: "s0"), target: FlickTarget(item: heat, source: .stremio), flick: nil)
+            check(m.starting?.phase == "reaching", "thrown at a TV known to be out: \"Reaching\" from the first frame")
+            m.clearStart(); m.reachable = true
+        }
         check(words(TVStatus(), why: "Lost touch with the TV") == "Lost touch with the TV", "H6: only the words that have stopped being true change")
     }
     #else

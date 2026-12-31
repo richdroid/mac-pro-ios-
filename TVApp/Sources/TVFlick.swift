@@ -726,6 +726,8 @@ extension TVModel {
                 return AgainRule.endedBeforeAct(ago: ago, endedAt: at, act: act.timeIntervalSince1970, now: Date().timeIntervalSince1970, pressed: pressed)
             }
             clock.mark("request")
+            sendOut = lineage
+            defer { if self.sendOut == lineage { self.sendOut = nil } }
             while true {
                 if Task.isCancelled { return }
                 // Said to have failed while its line was still out (watchReach): that line may yet be answered, and nothing more

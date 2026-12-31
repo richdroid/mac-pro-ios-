@@ -416,7 +416,7 @@ struct TitlePage: View {
                 // key is the one thing to do about it (FailWords). What the page said of an earlier throw goes too.
                 // Tailscale is named only when it is the reason: the Mac's address is on the tailnet and this phone has no
                 // way onto it now. At home with the Mac down it was wrong advice (warden, 12-23).
-                if let w = FailWords.page(unreached: why == TVModel.unreachedWord, tailscaleMissing: Tailnet.missing) { st.say(w) }
+                if let w = FailWords.page(unreached: why == TVModel.unreachedWord && model.starting?.unheard == true, tailscaleMissing: Tailnet.missing) { st.say(w) }
                 else if st.note != nil { withAnimation(.easeOut(duration: 0.2)) { st.note = nil } }
                 st.failedAt = Date()
                 return
@@ -548,8 +548,7 @@ struct TitlePage: View {
         switch s?.againWhy {
         case nil, TVModel.coveredWord: return "Didn’t start"
         case TVModel.lostWord: return "Didn’t reach the TV"
-        case TVModel.unreachedWord: return "Can’t reach the TV"
-        // The lip's own reason: "The TV isn’t answering" there and "Can’t reach the TV" here was two answers to one throw.
+        // The lip's own reason.
         case let why?: return why
         }
     }
@@ -1119,8 +1118,8 @@ struct TitlePage: View {
                          : st.isSeries && st.meta == nil ? "Finding episodes…" : st.video == nil ? "Choose an episode" : "Finding streams…")
                         .font(.system(size: 17, weight: failed ? .semibold : .regular)).foregroundStyle(failed ? .primary : .secondary)
                     if failed {
-                        Text(noEpisodes ? (st.episodesEmpty ? "No episodes are listed for this show." : "Can’t reach the TV right now.")
-                             : st.streamsUnreachable ? "Can’t reach the TV right now." : "None of your add-ons has this one.").font(.system(size: 15)).foregroundStyle(.secondary)
+                        Text(noEpisodes ? (st.episodesEmpty ? "No episodes are listed for this show." : TVModel.unreachedWord)
+                             : st.streamsUnreachable ? TVModel.unreachedWord : "None of your add-ons has this one.").font(.system(size: 15)).foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 8)

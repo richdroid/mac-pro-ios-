@@ -392,6 +392,9 @@ final class TVModel {
         // Its wide picture is fetched now, for the Remote to have it by the time he looks.
         if let u = URL(string: startArt(s)), !ImageStore.shared.ready(u) { Task { await ImageStore.shared.prepare(u) } }
         landedToken = nil; heardAs = nil; unheardEnd = nil; endedLost = false
+        // Known to be out of reach: "Reaching the TV…" from the first frame, never "Sending…" for one of them.
+        var s = s
+        if s.phase == nil, Self.tvOut(self) { s.phase = "reaching" }
         watchReach(target.lineage, title: s.title)
         whenLanded { [self] in withAnimation(.easeOut(duration: 0.2)) { starting = s } }
     }
@@ -708,7 +711,8 @@ final class TVModel {
         case "tv-slow": return "The TV was too slow"
         case "tv-refused": return "The TV didn’t take that"
         case nil: return "Lost touch with the TV"
-        default: return "The TV isn’t answering"
+        // One state, one wording, whoever found it out: the lip, a throw, a press, the page.
+        default: return unreachedWord
         }
     }
     // And a start the TV gave up because another app came up over it twice (a store's update sheet, a prompt): the Mac
@@ -764,6 +768,8 @@ final class TVModel {
     // its place, with the same key, at the first reading that shows it (gate B on r34, H6).
     private func settleFailure(_ s: TVStatus) {
         guard let st = starting, st.failed, !st.played, let f = failure, s.online else { return }
+        // Its line is still out: what becomes of the throw is not known yet, and it may land after all.
+        guard st.unheard || sendOut == nil || sendOut != startingTarget?.lineage else { return }
         // A start since the throw that ended badly may be this one; one that ended well and isn't on the TV as this film is
         // another's, or has been left.
         let ended = (s.lastStart?.at).map { $0 / 1000 >= st.since.timeIntervalSince1970 && !["ok", "playing"].contains(s.lastStart?.result ?? "") } ?? false
@@ -774,7 +780,7 @@ final class TVModel {
         case .didNotStart: word = "Didn’t start"
         }
         // The Mac has said how things stand: "Try again" is a throw of its own from here, with nothing left to ask.
-        endedLost = true
+        if st.unheard { endedLost = true }
         HandLog.note("the TV answers again: \(word)")
         withAnimation(.easeOut(duration: 0.25)) { starting?.note = word; starting?.againWhy = word }
     }
@@ -803,12 +809,16 @@ final class TVModel {
         HandLog.note("the Mac is starting it after all (\(on.phase ?? "start")): the words go, the start is followed again")
         u.again()
     }
-    // The same send once more, as it was.
+    // The same send once more, as it was. The new start takes the failed one's place in one step: cleared first, the lip showed
+    // what is on the TV for a moment between the two.
     func tryAgain() {
-        let again = resend
-        clearStart()
-        again?(.press)
+        shelfStart?.cancel(); shelfStart = nil; startOpen = false; landingDue = nil; landWait = nil
+        resend?(.press)
+        // Nothing to start after all.
+        if starting?.failed == true { clearStart() }
     }
+    // The throw whose line to the Mac is still out.
+    @ObservationIgnored var sendOut: UUID?
     // Ended by him: the lip pulled down, Stop held. The Mac may still be starting it for a moment (the stop on its way, or
     // lost): it stays down, and no reading brings it back (gate B on r33, N9).
     func callOff() { unheardEnd = nil; calledOff = true; clearStart() }
@@ -909,6 +919,7 @@ final class TVModel {
     func togglePlay(shown: Bool?) {
         // Known to be gone: the words stand already, and the press is answered as on a dimmed key.
         if Self.tvOut(self) { pressedWhileOut() }
+        between = false
         guard let p = shown else { askPlay(nil); key("play"); return }
         // With the TV in doubt the key goes and the glyph stays: "paused" over a film that plays on is a lie, and the next press
         // would then send the opposite. The light goes round the key instead: taken, and not yet answered. A reading turns the
@@ -1004,7 +1015,7 @@ final class TVModel {
                 HandLog.note(String(format: "no word from the TV %.2f s after %@ (%@)", since, name, against ? "a reading since says so" : "silence"))
                 self.playHeld = nil; self.playAsked = nil; self.skipping = nil; self.openingApp = nil
                 SeekQueue.shared.unanswered()
-                self.say("The TV isn’t answering"); Haptic.fire(.warn)
+                self.say(Self.unreachedWord); Haptic.fire(.warn)
                 return
             }
         }
@@ -1100,7 +1111,7 @@ final class TVModel {
     @ObservationIgnored private var heardAt = Date.distantPast
     private func heardSince(_ d: Date) -> Bool { tvReadAt > d && Date().timeIntervalSince(tvReadAt) < 6 }
     // A press whose hold ran out while the phone was away (Wake pressed, the phone pocketed): the clock says it is over the
-    // moment the app is back, before a single reading, and "Can’t reach the TV right now" was said on nothing (gate B on r33,
+    // moment the app is back, before a single reading, and "Can’t reach the TV" was said on nothing (gate B on r33,
     // N4). The TV's first word since is waited for, 8 s at most; with none it is let go without one: how the TV is, or that
     // it can't be reached, is what the page itself says from then on.
     private func firstWordSinceReturn(_ pressed: Date) async {
@@ -1111,7 +1122,7 @@ final class TVModel {
     // that. Nothing more where the lip is saying so already.
     private func noteUnanswered(_ known: String?) {
         Haptic.fire(.warn)
-        if let known { say(known) } else if reachable, status?.online != false { say("Can’t reach the TV right now") }
+        if let known { say(known) } else if reachable, status?.online != false { say(Self.unreachedWord) }
     }
     // A reading held for its picture is on its way in: let it land before saying what the TV did.
     private func turnLanded() async {
@@ -1278,6 +1289,21 @@ final class TVModel {
         #if canImport(UIKit)
         UIAccessibility.post(notification: .announcement, argument: want == .off ? "The TV is asleep" : want == .here ? "The TV is on Google TV" : "The TV is on")
         #endif
+    }
+    // An episode has run out and the next one comes on by itself a few seconds later: the keys stand as they are over that gap,
+    // where they turned to ⏵ and back. Until something plays or he presses, and no longer than its last minute stands on the lip.
+    private(set) var between = false
+    @ObservationIgnored private var betweenTask: Task<Void, Never>?
+    var videoPlaying: Bool? { status?.session.map { $0.playing || between } }
+    private func noteBetween(_ s: TVStatus) {
+        let was = status?.session, now = s.session
+        let ran = !staleStatus && was?.playing == true && playHeld?.playing != false
+        let ended = now.map { EndRule.between(episode: $0.seasonEpisode != nil, playing: $0.playing, at: $0.position ?? 0, length: $0.duration ?? 0) && (ran || between) && Self.onWords($0) == was.map(Self.onWords) } ?? false
+        guard ended != between else { return }
+        between = ended; betweenTask?.cancel()
+        guard ended else { return }
+        HandLog.note("an episode has run out: its keys stand until the next")
+        betweenTask = Task { [weak self] in try? await Task.sleep(nanoseconds: UInt64(LeftRule.stands * 1_000_000_000)); if !Task.isCancelled { self?.between = false } }
     }
     // What a play key should say: the press, while it's held, else what the TV reports.
     func shownPlaying(_ reported: Bool?) -> Bool? { playHeld?.playing ?? reported }
@@ -1935,6 +1961,7 @@ final class TVModel {
                 NextUp.turnAt = Date()
                 PicLog.note("reading lands \(Self.faceKey(s))\(staleStatus ? " (first since opening)" : "")\(turnPass ? " from its turn" : "")")
             }
+            noteBetween(s)
             status = s
             // No longer the kept reading, in the same breath as the reading itself: everything the kept reading decides on
             // screen (the kept picture, its dimming, the song's keys) turns with the wall below, from one start. Flipped at the
@@ -2081,6 +2108,8 @@ final class TVModel {
         }
     }
     func say(_ t: String) {
+        // The lip and the page say that already: never a second time over them.
+        if t == Self.unreachedWord, Self.tvOut(self) { HandLog.note("not said twice: " + t); return }
         toast = t
         // In the build's logs: every note there is, with its moment (a TV that is well gets none).
         HandLog.note("note said: " + t)

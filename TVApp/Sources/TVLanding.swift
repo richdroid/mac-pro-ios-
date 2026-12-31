@@ -289,6 +289,11 @@ enum LeftRule {
     }
 }
 
+// An episode stopped at its very end, with another to come: not a pause.
+enum EndRule {
+    static func between(episode: Bool, playing: Bool, at: Double, length: Double) -> Bool { episode && !playing && length > 0 && at >= length - 1500 }
+}
+
 // Which of a show's episodes he has watched, from what is known on this phone: where Stremio's Continue watching says he is
 // (everything before it), and what the TV was seen to play. An episode passed over by a throw, or by a change seen on the TV
 // as it was made, was not watched, and nor was the one left part-way for it: a throw of E11 ticked E10, which he had never

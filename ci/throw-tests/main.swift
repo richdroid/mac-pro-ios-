@@ -434,5 +434,12 @@ do {
     check(L.words(left: 0, past: 6) == "1 min left" && L.words(left: 0, past: 20) == nil, "ended: it stands until the next line, and not for ever")
     check(stride(from: 0.0, through: 7200, by: 0.5).allSatisfy { !(L.words(left: $0, past: 0) ?? "").contains(":") }, "no clock at any moment")
 }
+// An episode's end, the next about to come on by itself (EndRule): not a pause.
+do {
+    let e = EndRule.between
+    check(e(true, false, 2_700_000, 2_700_000) && e(true, false, 2_699_000, 2_700_000), "stopped at its end: its keys stand")
+    check(!e(true, false, 2_690_000, 2_700_000), "paused ten seconds from the end: a pause")
+    check(!e(true, true, 2_700_000, 2_700_000) && !e(false, false, 6_000_000, 6_000_000) && !e(true, false, 0, 0), "playing, a film, or no length known: as the TV says")
+}
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

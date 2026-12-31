@@ -353,7 +353,7 @@ struct ManageAppsView: View {
                     }
                 } }
             } else if store.failed {
-                ContentUnavailableView("Can’t reach the TV", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again."))
+                ContentUnavailableView(TVModel.unreachedWord, systemImage: "wifi.exclamationmark", description: Text("Pull down to try again."))
             } else {
                 // The app's one waiting shape, not a spinner.
                 ForEach(0..<4, id: \.self) { i in PlaceholderRow(delay: Double(i) * 0.12).listRowBackground(Color.clear).listRowSeparator(.hidden) }
@@ -419,7 +419,7 @@ struct ManageSettingsView: View {
     }
     @ViewBuilder var waitingOrFailed: some View {
         if store.failed {
-            ContentUnavailableView("Can’t reach the TV", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again."))
+            ContentUnavailableView(TVModel.unreachedWord, systemImage: "wifi.exclamationmark", description: Text("Pull down to try again."))
         } else {
             // The app's one waiting shape, its rows breathing, not a spinner of this page's own.
             VStack(spacing: 10) { ForEach(0..<4, id: \.self) { i in PlaceholderRow(delay: Double(i) * 0.12) } }

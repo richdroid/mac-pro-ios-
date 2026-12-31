@@ -2201,7 +2201,7 @@ struct RemoteTab: View {
                             if unreachable {
                                 // One phrase for out of reach everywhere, in his terms (12-16 reviews: four wordings, two of them plumbing); the
                                 // reason is Settings › Connection's.
-                                Text("Can’t reach the TV right now")
+                                Text(TVModel.unreachedWord)
                                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
                                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85).padding(.horizontal, 12)
                                 // The one way on (12-16 reviews: a dead end): Settings, where Connection leads. Only while the Mac
@@ -3384,7 +3384,7 @@ private struct StartingPicture: View {
         .opacity(start.played ? 0 : 1)
         .settledAnimation(.easeOut(duration: 0.3), value: start.played)
         .allowsHitTesting(false)
-        .accessibilityLabel(start.failed ? "\(start.title) didn’t start" : "\(start.title) is starting")
+        .accessibilityLabel(start.failed ? start.againWhy.map { "\(start.title). \($0)" } ?? "\(start.title) didn’t start" : "\(start.title) is starting")
     }
 }
 // Under the picture while a start takes long: one quiet line after eight seconds. If it failed, one way on.
@@ -3697,7 +3697,7 @@ struct Transport: View {
         // Dimmed with the row, it doesn't glow; with the TV out of reach it's grey, not a teal key that looks live
         // (later list 11-26).
         let videoIdle = idle && !song
-        let shows: Bool? = ended ? false : song ? playing ?? nil : (failed ? (model.status?.session?.playing ?? false) : starting != nil ? true : model.status?.session?.playing)
+        let shows: Bool? = ended ? false : song ? playing ?? nil : (failed ? (model.status?.session?.playing ?? false) : starting != nil ? true : model.videoPlaying)
         return PlayKey(playing: shows, tint: unreachable ? Color(white: 0.62) : TVLook.accent, size: playSize,
                        glow: glow && !(connecting || unreachable || (!song && failed)))
             // Idle, ⏯ is live only when there is a song of Mint's to carry on with; with none it would send a bare play
@@ -4389,7 +4389,7 @@ struct DiscoverColumn: View {
         if rows.isEmpty {
             Group {
                 if store.loading || (!store.rows.isEmpty && !computeRows().isEmpty) { VStack(alignment: .leading, spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf(headed: true) } } }
-                else if store.failed { ContentUnavailableView("Can’t reach the TV", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                else if store.failed { ContentUnavailableView(TVModel.unreachedWord, systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
                 else { ContentUnavailableView.search }
             }
             .frame(maxWidth: .infinity)

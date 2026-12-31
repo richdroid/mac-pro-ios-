@@ -37,7 +37,7 @@ struct TVNow: Equatable {
         // What the phone last knew stands until a reading says otherwise: never "Connecting…" over a known state (9.7).
         // Its play key waits for a fresh reading, as the Remote's does, so the two never disagree (gate 3, folded rfilm).
         // The Mac answers and the TV doesn't: said here as the Remote's picture says it, not the app last in front.
-        if !model.staleStatus, !s.online { return TVNow(kind: .away, title: "Can’t reach the TV", line: nil, art: nil, playing: nil) }
+        if !model.staleStatus, !s.online { return TVNow(kind: .away, title: TVModel.unreachedWord, line: nil, art: nil, playing: nil) }
         // Power pressed by the Remote's name: what was asked for, until the TV agrees (TVModel.powerAsk).
         if let p = model.powerAsk, let w = p.words { return TVNow(kind: p.want == .here ? .away : .home, title: w, line: nil, art: nil, playing: nil) }
         // One black TV, one name and one glyph, whichever way it went black (the box asleep, or the television off over
@@ -55,7 +55,7 @@ struct TVNow: Equatable {
         }
         if model.videoIsCurrent, let p = s.session, !p.showName.isEmpty {
             return TVNow(kind: .video, title: p.showName, line: p.seasonEpisode.map { "S\($0.season) E\($0.episode)" } ?? p.channel,
-                         art: cover(p, model), playing: model.staleStatus ? nil : p.playing)
+                         art: cover(p, model), playing: model.staleStatus ? nil : model.videoPlaying)
         }
         // Opening on a kept song that was on, before the TV's first answer: its name and artist over its kept cover, as a
         // kept episode has its words, never the cover under a blank home face (gate A on r18, note 5). The picture shows the
@@ -164,7 +164,7 @@ struct Lip: View {
                                 .transition(.barTurn)
                         }
                         else if !model.reachable, landed == nil, !starting {
-                            Text("Can’t reach the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
+                            Text(TVModel.unreachedWord).font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
                                 .transition(.barTurn)
                         }
                         // One view for every one of these words, whose words alone change: a start's steps, "Playing" as it lands,
@@ -310,7 +310,7 @@ private struct LipLine: View {
         // The time whole, always: the episode's line gives way first (gate 5, item 11: folded it read "1:…").
         let time = clocked ? clock(model.status?.session, at: at) : nil
         // A start's steps held 1.5 s each so each can be read (HeldWord); a failure, never.
-        let said = landed != nil && !starting ? "Sending…" : now.line ?? ""
+        let said = landed != nil && !starting ? TVModel.tvOut(model) ? "Reaching the TV…" : "Sending…" : now.line ?? ""
         let word = clocked || said.isEmpty ? said : WordHolds.shared.word(said, key: "lip \(model.starting?.token ?? "") \(model.starting?.title ?? "")",
                                                                           hold: (starting || landed != nil) && model.starting?.failed != true ? 1.5 : 0, now: at)
         let _ = showing ? LipSays.note(word + (time.map { (word.isEmpty ? "" : " · ") + $0 } ?? "")) : ()
