@@ -2443,9 +2443,6 @@ do {
         var lanes: [[BackupPlan.Entry]] = []
         // `covered`: something else on the screen keeps the page from coming up (RingPresenter)
         var t = 0.0, front = false, came: Double?, sounds = true, pressing = false, pressedAt: Double?, reach = true, covered = false, heard: Double?
-        // `lag`: how long after its time iOS draws the alarm; `bare`: seconds with the app in front and nothing on it to stop the ring with
-        var lag = 0.0, upAt = 0.0, bare = 0
-        var drawn: Bool { up != nil && t >= upAt + lag }
         var rule = RingOne.Page(), page = false, begun = false, up: UUID?, gone: Date?, both = 0, heardAt: [Double] = []
         init() {
             let leads: [TimeInterval] = [90, 300] + BackupPlan.againLeads
@@ -2470,7 +2467,7 @@ do {
             guard sounds, heard != nil || page else { return }
             let here = front && RingOne.here(came: came.map { ring.addingTimeInterval($0) } ?? .distantPast, now: clock), word = heard.map { ring.addingTimeInterval($0) }
             let his = RingOne.his(here: here, heard: word, pressed: pressing ? pressedAt.map { ring.addingTimeInterval($0) } : nil, now: clock)
-            page = rule.sounding(up: page, begins: !begun, front: front, his: his, alarmUp: up != nil, drawn: drawn, alarmGone: gone, pressing: pressing, now: clock)
+            page = rule.sounding(up: page, begins: !begun, front: front, his: his, alarmUp: up != nil, alarmGone: gone, pressing: pressing, now: clock)
             if front { begun = true }
             if RingOne.holds(front: front, page: page && !covered, here: here, heard: word, now: clock), let r = RingOne.held(lanes, now: clock) {
                 lanes = r.map(\.entries); up = nil
@@ -2479,11 +2476,9 @@ do {
         mutating func run(to end: Double) {
             while t < end {
                 t += 1
-                if let e = lanes.flatMap({ $0 }).first(where: { $0.fireAt == clock }) { up = e.id; upAt = t; heardAt.append(t); ask() }
-                else if up != nil, t == upAt + lag { ask() }
+                if let e = lanes.flatMap({ $0 }).first(where: { $0.fireAt == clock }) { up = e.id; heardAt.append(t); ask() }
                 if Int(t) % 2 == 0 { look() }
-                if page && front && !covered && drawn { both += 1 }
-                if front && begun && sounds && !page && !drawn { bare += 1 }
+                if page && front && !covered && up != nil { both += 1 }
             }
         }
     }
@@ -2511,19 +2506,9 @@ do {
     expect(s.page, "an app left open shows its page")
     s.run(to: 95)
     expect(s.heardAt == [90] && !s.page && s.both == 0, "and the alarm sounds at 90 s all the same, in the page's place")
-    // iOS says its alarm is up and draws it 35 s later: the page and its Stop are there until then, the Chumby in reach or not.
-    for cut in [Double?.none, 60, 88] {
-        s = Sim(); s.lag = 35; s.front = true; s.came = -600; s.run(to: cut ?? 89)
-        if cut != nil { s.reach = false }
-        s.run(to: 124)
-        expect(s.page && s.up != nil && s.bare == 0, "the alarm begun and not drawn: the page stays (cut \(cut ?? 0))")
-        s.run(to: 126)
-        expect(!s.page && s.drawn && s.both == 0 && s.bare == 0, "drawn: the page goes in that second")
-        s.run(to: 200); expect(!s.page, "and stays away while it is up")
-    }
-    // Its Stop pressed in that time: the alarm waits for the answer, and ends with the ring.
-    s = Sim(); s.lag = 35; s.front = true; s.came = -600; s.run(to: 100); s.press(); s.run(to: 130)
-    expect(s.page && s.up == nil && s.heardAt == [90], "Stop on the page with the alarm begun: the alarm goes with it")
+    // Out of reach, Home's card keeps its Stop while that ring, or an alarm for it, can still sound (12-31).
+    expect(RingOne.stopKept(seen: at(2026, 11, 12, 14), now: at(2026, 11, 12, 14).addingTimeInterval(20)) && RingOne.stopKept(seen: at(2026, 11, 12, 14), now: at(2026, 11, 12, 14).addingTimeInterval(3600)), "the last repeat, an hour in, still has its Stop")
+    expect(!RingOne.stopKept(seen: at(2026, 11, 12, 14), now: at(2026, 11, 12, 14).addingTimeInterval(4000)) && !RingOne.stopKept(seen: nil, now: at(2026, 11, 12, 14)), "a ring heard of longer ago has none")
     // Locked or ended while the page held it: it rings within the minute.
     s = Sim(); s.run(to: 60); s.open(); s.run(to: 100); s.leave(); s.run(to: 170)
     expect(s.heardAt.count == 1 && s.heardAt[0] <= 160, "the phone put down: the alarm within a minute")

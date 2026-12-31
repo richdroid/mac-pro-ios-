@@ -407,27 +407,35 @@ struct RingingCard: View {
         [r.name.hasPrefix(Alarm.calendarPrefix) ? String(r.name.dropFirst(Alarm.calendarPrefix.count)) : r.name, r.sound].filter { !$0.isEmpty }.joined(separator: " · ")
     }
     @ViewBuilder var content: some View {
-        if let s = shown, s.away {
-            // An old reading: what it was doing when last heard from, and no buttons that can't reach it.
+        if let s = shown, s.away, !RingOne.stopKept(seen: s.seen, now: Date()) {
+            // An old reading: what it was doing when last heard from, and no key for a ring long over.
             VStack(spacing: 3) {
                 Text("Was \(s.ring.snoozed ? "snoozing" : "ringing")\(s.seen.map { " at " + seenText($0) } ?? "")").font(.custom("Trebuchet MS", size: 22).weight(.bold))
                 Text([name(s.ring), model.reachInline].filter { !$0.isEmpty }.joined(separator: " · ")).font(.custom("Trebuchet MS", size: 16)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(slab ? 12 : 16).frame(maxWidth: .infinity, minHeight: slab ? minHeight : nil)
         } else if let s = shown {
-            let snoozed = s.ring.snoozed, failed = model.failed("ring")
+            // Nothing answers, and it can still be ringing (12-31): Stop stays, in its place, and is tried for minutes as the
+            // page's is. Snooze goes (landing late, it would quiet a ring at a time nobody chose) and its room says the rest, so
+            // the card keeps its size and Stop is never moved from under a thumb.
+            let deaf = s.away, was = s.ring.snoozed, snoozed = was && !deaf, failed = model.failed("ring"), working = model.ringWorking
+            let title = deaf ? (failed == nil ? working : nil) ?? "Can’t reach the Chumby"
+                : working ?? (was ? s.until.map { "Snoozed until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Snoozed" : "Ringing")
+            let rest = failed == nil ? "Was \(was ? "snoozing" : "ringing")\(s.seen.map { "\nat " + seenText($0) } ?? "")"
+                : working != nil ? "Still trying.\nStop it there." : "Didn’t stop.\nTry again."
             VStack(spacing: slab ? 10 : 14) {
                 (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8)) : AnyLayout(VStackLayout(spacing: 3))) {
                     // The title cross-fades in place, as the ringing page's line does: the new word is on its way up as the
                     // old one goes, so the card is never without one (gate, 11-20: two blank frames between "Snoozed
                     // until" and "Stopping…").
                     ZStack {
-                        Text(model.ringWorking ?? (snoozed ? s.until.map { "Snoozed until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Snoozed" : "Ringing"))
-                            .id(model.ringWorking ?? (snoozed ? "s" : "r"))
+                        Text(title).minimumScaleFactor(0.85)
+                            .id(deaf ? title : working ?? (was ? "s" : "r"))
                             .transition(.ringWord)
                     }
                     .font(.custom("Trebuchet MS", size: slab ? 20 : 24).weight(.bold)).lineLimit(1).layoutPriority(1)
-                    if slab, let failed {
+                    if slab, deaf {
+                    } else if slab, let failed {
                         // (why the press didn't land, in the name's place: the card keeps its size)
                         Text(failed).font(.custom("Trebuchet MS", size: 14).weight(.medium)).foregroundStyle(ChumbyPalette.warn(scheme == .dark)).lineLimit(1).minimumScaleFactor(0.75)
                     } else {
@@ -444,20 +452,24 @@ struct RingingCard: View {
                 HStack(spacing: 0) {
                     Button { model.ringSnooze() } label: {
                         Label("Snooze", systemImage: "water.waves").labelStyle(.titleAndIcon).lineLimit(1).fixedSize()
-                            .opacity(snoozed ? 0 : 1)
-                            .animation(.easeOut(duration: 0.07), value: snoozed)
+                            .opacity(snoozed || deaf ? 0 : 1)
+                            .animation(.easeOut(duration: 0.07), value: snoozed || deaf)
                             .frame(minWidth: 0, maxWidth: .infinity, minHeight: slab ? 50 : 56)
                             .clipped()
                             .contentShape(Capsule())
                             .glassEffect(.regular.interactive(), in: Capsule())
                             // The glass goes with the word, so it never narrows as an empty blob.
-                            .opacity(snoozed ? 0 : 1)
-                            .animation(.easeOut(duration: 0.1), value: snoozed)
+                            .opacity(snoozed || deaf ? 0 : 1)
+                            .animation(.easeOut(duration: 0.1), value: snoozed || deaf)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).accessibilityHidden(deaf)
+                    .overlay {
+                        Text(rest).font(.custom("Trebuchet MS", size: 15)).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
+                            .opacity(deaf ? 1 : 0).animation(.easeOut(duration: 0.15), value: deaf).accessibilityHidden(!deaf)
+                    }
                     .frame(minWidth: snoozed ? 0 : snoozeMin, maxWidth: snoozed ? 0 : .infinity)
                     .padding(.trailing, snoozed ? 0 : 14)
-                    .allowsHitTesting(!snoozed && model.ringWorking == nil).accessibilityHidden(snoozed)
+                    .allowsHitTesting(!snoozed && !deaf && working == nil).accessibilityHidden(snoozed)
                     // The same capsule as Snooze's, in the app's orange: the system's prominent style padded it taller.
                     Button { model.ringOff() } label: {
                         Label("Stop", systemImage: "stop.fill").lineLimit(1).foregroundStyle(.white)
@@ -465,14 +477,14 @@ struct RingingCard: View {
                             .contentShape(Capsule())
                             .glassEffect(.regular.tint(ChumbyPalette.orange).interactive(), in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).opacity(deaf && working != nil ? 0.45 : 1)
                 }
                 .font(.custom("Trebuchet MS", size: 20).weight(.bold))
                 // Pressed and not yet confirmed: both keys dim and rest, so the press is seen to have landed (as on the card).
                 // Stop still takes a press while a Snooze is on its way (a Snooze hit by mistake half asleep must never
                 // lock Stop out for the fourteen seconds the Chumby is given); the desk sends it at once.
-                .opacity(model.ringWorking != nil ? 0.45 : 1).allowsHitTesting(!model.ringStopping)
-                if !slab, let failed { FailNote(text: failed) }
+                .opacity(working != nil && !deaf ? 0.45 : 1).allowsHitTesting(!model.ringStopping)
+                if !slab, !deaf, let failed { FailNote(text: failed) }
             }
             .padding(.horizontal, 16).padding(.vertical, slab ? 10 : 16)
             .frame(maxWidth: .infinity, minHeight: slab ? minHeight : nil)

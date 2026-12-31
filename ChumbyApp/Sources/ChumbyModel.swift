@@ -110,12 +110,14 @@ final class ChumbyModel: ObservableObject {
     // A press on the iPhone's alarm with the app in front, and nothing on the screen that says how it goes (the page gone, another
     // tab, or Home with only when the Chumby was last heard): said as a notice, over the app. Again at a second press.
     func ringCannotReach(stop: Bool) {
-        let told = ringScreen || (tab == 0 && !unreachable && sys.ringing != nil)
+        let told = ringScreen || (tab == 0 && sys.ringing != nil && (!unreachable || ringStopKept))
         if Self.onScreen, running, !told { Task { await ChumbyNotify.shared.sayCannot(stop: stop) } }
         guard ringWorking != nil, ringCannot == nil else { return }
         withAnimation(.easeOut(duration: 0.2)) { ringCannot = RingSend.cant(stop: stop) }
         Haptic.fire(.warn)
     }
+    // Nothing answers, and the ring last heard of can still be on: Home's card keeps its Stop (RingOne.stopKept).
+    var ringStopKept: Bool { RingOne.stopKept(seen: seenAt, now: Date()) }
     // A press from another door (the iPhone's own alarm, the Lock Screen's card, the notification, Siri) shows in the open app
     // as the app's own do: "Stopping…", and no page asking for it again (12-29).
     private var pressElsewhere = false
@@ -151,7 +153,7 @@ final class ChumbyModel: ObservableObject {
         let here = front && RingOne.here(came: ringCameAt, now: now)
         let pressed = [RingDesk.pressing?.at, ringWorking != nil ? ringPressedAt : nil].compactMap { $0 }.max()
         let his = RingOne.his(here: here, heard: heard, pressed: pressed, now: now)
-        let page = ringPageRule.sounding(up: ringScreen, begins: begins, front: front, his: his, alarmUp: alarm.up, drawn: alarm.up && !Self.active, alarmGone: alarm.gone, pressing: pressing, now: now)
+        let page = ringPageRule.sounding(up: ringScreen, begins: begins, front: front, his: his, alarmUp: alarm.up, alarmGone: alarm.gone, pressing: pressing, now: now)
         if page != ringScreen {
             ringScreen = page
             // The page has the ring: "Alarm ringing" isn't left beside it (kept, with its sound, if nobody is here).
@@ -170,23 +172,8 @@ final class ChumbyModel: ObservableObject {
         return true
         #endif
     }
-    // The app in front with nothing of iOS's over it (RingOne.standsBack).
-    private static var active: Bool {
-        #if canImport(UIKit)
-        return UIApplication.shared.applicationState == .active
-        #else
-        return true
-        #endif
-    }
     // The iPhone's own alarm began to sound, or went.
     func phoneAlarmChanged() { ringAsk() }
-    // Something of iOS's came over the app, or left it. Noted through a ring: beside "iPhone alarm up" it is the moment his
-    // alarm was really there (RingTrace).
-    func coveredChanged() {
-        guard sys.ringing != nil else { return }
-        RingTrace.note(Self.active ? "app active" : "app covered")
-        ringAsk()
-    }
     // A key of the app's pressed: said before he is, so no page comes up to ask for the press just made, and the iPhone's
     // alarm, if it is up, waits for the answer (12-30: Stop on Home's card with it up brought the page up under his thumb).
     private func ringPressedHere(stop: Bool) {
