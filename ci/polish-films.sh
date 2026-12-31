@@ -37,6 +37,10 @@ film() { N=$1-$POSE; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --code
 # name, scene, tab, pose, seconds: one picture
 still() { open_ -address $H/$2 -tab $3 -pose $4 "${@:6}"; sleep $5; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$1-$POSE${M:+-$M}.png > /dev/null 2>&1; say "still $1-$POSE${M:+-$M}"; }
 tap() { T 40 $D "$DEVICE" tap "$1" > /dev/null 2>&1 && say "tapped $1" || { say "no $1 to tap"; return 1; }; }
+inner() { [ $POSE = folded ] && echo outer || echo inner; }
+# the first thing on the screen whose name starts so (and is a ROLE), pressed by its whole name
+press() { local L; T 60 $D "$DEVICE" --display $(inner) spots > /tmp/spots.txt 2>&1; L=$(grep -m1 -oE "${2:-[A-Za-z]+} \"$1[^\"]*\"" /tmp/spots.txt | cut -d'"' -f2)
+  [ -n "$L" ] || { say "nothing named $1"; cut -c1-90 /tmp/spots.txt; return 1; }; T 40 $D "$DEVICE" tap "$L" > /dev/null 2>&1; say "pressed $L"; }
 # a question asked from a page, and its box
 ask() { still $1-before $2 $3 $4 ${7:-9}; tap "$5"; sleep 1.5; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$1-$POSE.png > /dev/null 2>&1; say "asked $1"; }
 push() { printf '%s' "$1" > /tmp/p.json; xcrun simctl push "$DEVICE" $APP /tmp/p.json; }
@@ -84,6 +88,20 @@ for P in "$@"; do
   film typing live 4 typing 22
   # B2. The nap's switch on a slow Chumby, and refused.
   film nap livenap 2 napswitch 26; curl -s $H/reset > /dev/null; film napfail livenapfail 2 napswitch 22; curl -s $H/reset > /dev/null
+  # B2. The other controls on a Chumby 3 s slow, then on one that refuses everything: Skip and Undo, the night hold, the channel, an alarm's
+  # switch; and Sounds' Stop, three seconds late and never. (The stand's log says when each press reached it.)
+  if [ $P != flat ]; then
+    for S in late3ctl$P fail; do
+      N=controls-${S%ctl*}-$P; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
+      open_ -address $H/$S -tab 0; sleep 9; press 'Skip the '; sleep 9; press 'Undo the skip'; sleep 9
+      T 60 $D "$DEVICE" --display $(inner) longpress Day 1.5 > /dev/null 2>&1; say "held Day"; sleep 9; press 'Channel, '; sleep 2; press 'News'; sleep 9
+      open_ -address $H/$S -tab 2; sleep 9; press 'On' CheckBox; sleep 9; end_
+    done
+    for S in stopslow stopnever; do
+      N=$S-$P; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
+      open_ -address $H/$S -tab 3; sleep 9; press 'Stop'; sleep 14; end_
+    done
+  fi
   # B5. The editors, light and dark. B4. The questions.
   for M in light dark; do
     xcrun simctl ui "$DEVICE" appearance $M
@@ -94,6 +112,8 @@ for P in "$@"; do
     still shifts live 2 shifts 14 -mac $H/macshifts; still shiftsfail live 2 shifts 14 -mac $H/macshiftsfail
   done; M=; xcrun simctl ui "$DEVICE" appearance light
   ask restart live 4 - "Restart widgets"; ask reboot live 4 - "Reboot the Chumby"; ask delete live 2 editor "Delete alarm"
+  # (the streams' own question: the list is in its Edit for six seconds, three after the launch)
+  open_ -address $H/live -tab 3 -pose streamsedit; sleep 4; press 'Remove '; sleep 1.5; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/remove-$POSE.png > /dev/null 2>&1; say "asked remove"
   # B7. A pinned article's notice, touched: with the app open on Home, and with the app ended. (The question iOS asks first is
   # answered at the place it is drawn at, known from the alarm films.)
   if [ $P != flat ]; then
