@@ -374,6 +374,25 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         Thrower.sendStream(m, item: heat, stream: uhd, list: list, velocity: .zero, picked: true); await m.shelfStart?.value
         check(TVBridge.sends.first?.body["token"] as? String == "s2", "a 4K row he picks goes as he picked it")
     }
+    // It plays by the Mac's word before a reading names it: what the Remote shows then is never the film that was on before.
+    #if !OLD
+    do {
+        let m = world(.init(playing: true, description: ["Low Tide"], position: 938_000, duration: 2_700_000))
+        var waited = 0, old = 0
+        let eyes = Task { @MainActor in
+            while !Task.isCancelled {
+                if m.starting?.played == true, m.status?.session?.showName == "Low Tide" { waited += 1; if !m.beforeNamed { old += 1 } }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
+        Task { @MainActor in try? await Task.sleep(nanoseconds: 1_400_000_000); TVBridge.tv.session = film(playing: true) }
+        await run(m) { _, say in say("got"); say("player"); say("playing"); return ["ok": true, "token": "s0"] }
+        for _ in 0..<200 where m.starting != nil { try? await Task.sleep(nanoseconds: 20_000_000); await m.load() }
+        eyes.cancel()
+        check(waited > 5 && old == 0, "played by the Mac's word, the reading still on the film before: that film is not shown (\(waited) looks, \(old) of them wrong)")
+        check(!m.beforeNamed && m.starting == nil && out(m) == "landed", "and once a reading names it, the reading is shown (\(out(m)))")
+    }
+    #endif
     // H6. The failure's words, changed by the first reading that comes after them.
     #if !OLD
     do {

@@ -94,10 +94,11 @@ struct MusicProgress: View {
                 .font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(.secondary)
                 .padding(.top, -5)
             }
+            // The time that is drawn, not the one the last reading had.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Position")
+            .accessibilityValue("\(MusicNowControls.clock(now)) of \(MusicNowControls.clock(music.duration))")
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Position")
-        .accessibilityValue("\(MusicNowControls.clock(music.position)) of \(MusicNowControls.clock(music.duration))")
     }
 }
 

@@ -1387,6 +1387,9 @@ struct MirrorView: View {
     // A playing film is black on any capture of the screen, so its poster stands in, sat on a blurred copy of itself.
     // So does one just flicked, until the TV says it's playing.
     var film: URL? {
+        // A throw has its own picture here from the moment it is in hand, under the start's: what is uncovered when it plays is
+        // the same picture, and never what was on before it.
+        if let st = model.starting, !st.failed, let u = URL(string: model.startArt(st)), st.played ? model.beforeNamed : ImageStore.shared.ready(u) { return u }
         // Mint's song: its cover, sharp on its blur, never the dark box the capture of Mint's screen often was (audit of
         // 5b7b503).
         // Opening, before a fresh reading: the song the kept reading had on (keptSongOn, the terms its name and keys stand
@@ -1420,7 +1423,9 @@ struct MirrorView: View {
     static func showPicture(_ s: TVStatus.Session, _ series: NextUp.Series?, wide: Bool = false) -> String? {
         let key = showKey(s) + (wide ? "|still" : "")
         if let series, series.title.isEmpty == false, s.isShow(series.title) || TVStatus.Session.sameName(s.showName, series.title) {
-            let still = NextUp.cached(series.imdb)?.episodes.first(where: { $0.id == series.current })?.thumb
+            // By the reading's own number: the looked-up show can still be on the episode before for a moment, and that one's
+            // still was then drawn, and kept, as this one's.
+            let still = NextUp.cached(series.imdb)?.episodes.first(where: { e in s.seasonEpisode.map { n in EpisodeRule.number(e.id).map { $0 == (n.season, n.episode) } ?? false } ?? (e.id == series.current) })?.thumb
             let pic = still.flatMap { $0.isEmpty ? nil : $0 } ?? (series.art.isEmpty || wide ? nil : series.art)
             if let pic {
                 if UserDefaults.standard.string(forKey: key) != pic { UserDefaults.standard.set(pic, forKey: key) }
@@ -2118,7 +2123,7 @@ struct RemoteTab: View {
             ZStack {
                 if let st = model.starting, !st.played, st.failed {
                     StartingNote()
-                } else if model.videoIsCurrent, model.starting == nil || model.starting?.played == true, let s = model.status?.session {
+                } else if model.videoIsCurrent, model.starting == nil || model.starting?.played == true, !model.beforeNamed, let s = model.status?.session {
                     // One bar per thing on: a change of what's on crossfades the old bar and times into the new on the turn's
                     // curve, with the words and the picture, rather than the new times and knob snapping in under the old
                     // show's words and art in the turn's first frame (gate brief r11, A: upright 26.273 s, folded 14.157 s).
@@ -3388,16 +3393,18 @@ struct StartingNote: View {
     var body: some View {
         if let s = model.starting, !s.played {
             if s.failed {
+                // The picture above says it already while the TV is out of reach.
+                let says = s.againWhy.map { TVModel.tvOut(model) ? "Try again" : "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")
                 // Never reached the Mac: the stream isn't at fault, so the way on is the same send again.
                 Button { model.tick(); if s.againWhy != nil { model.tryAgain() } else { model.chooseAnother() } } label: {
-                    // The picture above says it already while the TV is out of reach.
-                    Text(s.againWhy.map { TVModel.tvOut(model) ? "Try again" : "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")).font(.subheadline.weight(.semibold))
+                    Text(says).font(.subheadline.weight(.semibold))
                         // Two lines beside the pad (folded on its side), where one is cut.
                         .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
                         .padding(.horizontal, 18).frame(height: 44)
                 }
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
-                .transition(.barTurn)
+                // Other words, another key: the old one out before the new, never the two printed over each other.
+                .id(says).transition(.barTurn)
             } else {
                 // What the TV is doing, from the first moment, in the Mac's own steps: a start takes 4 to 20 s, and a poster
                 // with a light round it and no word read as nothing happening (Richard, 2026-11-10: "tv app is still slow").

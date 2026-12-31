@@ -115,13 +115,14 @@ final class BrowseStore: ObservableObject {
         lastMiss = now
         return now.timeIntervalSince(missSince!) >= TVModel.unreachableAfter
     }
+    // Not for the build's sample Mac, whose scenes each expect to start from nothing, unless the film is of what was kept.
+    private static var keeps: Bool { !["127.0.0.1", "localhost"].contains(where: { TVBridge.address.contains($0) }) || UserDefaults.standard.bool(forKey: "keepRows") }
     private static func keptFile(_ name: String) -> URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("tv-rows-\(name).json")
     }
     init(_ source: MediaSource, base: String? = nil, found: String? = nil, kept: String? = nil) {
         self.source = source; self.base = base; self.found = found; self.kept = kept
-        // Not for the build's sample Mac, whose scenes each expect to start from nothing.
-        guard let kept, let file = Self.keptFile(kept), !["127.0.0.1", "localhost"].contains(where: { TVBridge.address.contains($0) }) else { return }
+        guard let kept, let file = Self.keptFile(kept), Self.keeps else { return }
         let folds = base != nil
         Task { [weak self] in
             let disk: (rows: [MediaRow], at: Date?)? = await Task.detached(priority: .userInitiated) {
@@ -138,7 +139,7 @@ final class BrowseStore: ObservableObject {
         }
     }
     private func keep(_ data: Data?) {
-        guard let kept, let data, let file = Self.keptFile(kept), !["127.0.0.1", "localhost"].contains(where: { TVBridge.address.contains($0) }) else { return }
+        guard let kept, let data, let file = Self.keptFile(kept), Self.keeps else { return }
         Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }
     }
     func endpoint(_ q: String) -> String {

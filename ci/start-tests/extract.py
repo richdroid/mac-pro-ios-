@@ -50,6 +50,7 @@ for f in ['    func isOnTV(_', '    func isOn(imdb', '    func isPlayingOnTV(_',
           '    func sameUnheard(_', '    private func rejoinIfStarting(_', '    func tryAgain()', '    func callOff()', '    func endQuietly()', '    func playsNow(_', '    func clearStart()']: print(cut(model, f))
 for f in ['    func isOtherStream(_', '    private func settleFailure(_', '    private func failureStands()', '    func hasPlayed(_', '    func startForgotten()']: print(cut(model, f, True))
 if 'func isEpisodeBefore(' in model: print(cut(model, '    private func isEpisodeBefore('))
+print(cut(model, '    var beforeNamed: Bool', True))
 # What a reading does to a start (in the middle of publish).
 print('    func followStart(_ s: TVStatus) {\n' + between(model, '            // A start this phone sent, followed through', '            // Kept for the next launch, written off') + '    }')
 print('}\n@MainActor enum Thrower {')

@@ -626,6 +626,13 @@ final class TVModel {
         guard let se = sess.seasonEpisode else { return false }
         return EpisodeRule.line(line, is: se)
     }
+    // It plays by the Mac's word and the reading in hand is still of what was on before: nothing of that reading is shown
+    // meanwhile. The Remote went back to the last episode's picture, with its clock, under the new one's name, until the next
+    // reading came: half a second, and near three with a slow one.
+    var beforeNamed: Bool {
+        guard let st = starting, st.played, !st.failed, let s = status else { return false }
+        return !names(s, st)
+    }
     // Called at the end of each reading put in place, after everything else it set: the reading that names a played start
     // ends it there, so the chip's turn (isOnTV on this reading), the lip's change to the title and the landing haptic are
     // the same update (gate A on r29, item 3: the haptic came 0.76 s before the chip and lip said so).
@@ -1308,6 +1315,12 @@ final class TVModel {
     func barMusic(_ m: TVStatus.Music) -> TVStatus.Music {
         // A song skipped: the bar at its start and still, until the TV names the next (skipping).
         if skipping != nil { return TVStatus.Music(title: m.title, artist: m.artist, album: m.album, art: m.art, playing: false, position: 0, duration: m.duration, sampledAt: m.sampledAt) }
+        // Play or pause pressed: the clock goes by the press until the TV has answered it, as a film's does. It ran on under a
+        // paused key, and stepped back when the reading came.
+        if let h = playHeld, h.playing != m.playing, !staleStatus {
+            let at = h.at.timeIntervalSince1970 * 1000
+            return TVStatus.Music(title: m.title, artist: m.artist, album: m.album, art: m.art, playing: h.playing, position: m.playing ? max(0, m.position + at - m.sampledAt) : m.position, duration: m.duration, sampledAt: at)
+        }
         guard staleStatus, m.playing else { return m }
         return TVStatus.Music(title: m.title, artist: m.artist, album: m.album, art: m.art, playing: false, position: m.position, duration: m.duration, sampledAt: m.sampledAt)
     }

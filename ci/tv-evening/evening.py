@@ -37,8 +37,12 @@ class Film:
         a = ['xcrun', 'simctl', 'launch'] + (['--terminate-running-process'] if fresh else []) + [U, APP] + ['-address', BASE, '-tab', str(tab), '-handLog', 'YES', '-flickFeel', 'YES', *more]
         s.box = sh('xcrun', 'simctl', 'get_app_container', U, APP, 'data').stdout.strip() + '/Library/Caches/'
         if fresh and os.path.exists(s.box + 'hand-log.txt'): os.remove(s.box + 'hand-log.txt')
-        r = sh(*a)
-        if r.returncode: s.say('launch said', r.stderr.strip()[-200:])
+        # Once the app came up without a word of what it was started with, on its own saved tab and address: looked at, and started again.
+        for go in range(3):
+            r = sh(*a); time.sleep(.5)
+            if r.returncode: s.say('launch said', r.stderr.strip()[-200:])
+            if not fresh or '-address' in sh('ps', '-ww', '-o', 'args=', '-p', r.stdout.strip().split(' ')[-1] or '1').stdout: break
+            s.say('started without its arguments, started again')
         was, s.pid = getattr(s, 'pid', ''), r.stdout.strip().split(' ')[-1]; s.kept = fresh or was == s.pid
         if not s.kept: s.say(f'NOT the same app: {was} was gone, {s.pid} opened afresh')
     def ask(s, order='', wait=8):
@@ -48,7 +52,11 @@ class Film:
         while time.time() < end:
             if os.path.exists(f): t = open(f).read(); os.remove(f); return [l.split('\t') for l in t.splitlines()]
             time.sleep(.02)
-        s.say('NOT answered: the app is busy or gone'); return []
+        s.say('NOT answered: the app is busy or gone'); s.stuck(); return []
+    def stuck(s):  # what its main thread is doing, on this machine: twice a film at most, and not while it is still starting
+        s.looks = getattr(s, 'looks', 0)
+        if s.looks < 2 and time.time() - s.t0 > 20 and s.pid.isdigit():
+            s.looks += 1; sh('sample', s.pid, '1', '-mayDie', '-file', f'{OUT}/{s.name}-stuck{s.looks}.txt'); s.say('its threads are in', f'{s.name}-stuck{s.looks}.txt')
     def type(s, words): s.say('types', words); return s.ask('type ' + words, 20)
     def all(s): return [e for e in s.ask() if len(e) >= 6 and not e[0].startswith('#')]
     def find(s, rx, seen=None, top=0.0, foot=1.0):
@@ -200,7 +208,9 @@ def out():  # Music with the TV out of reach
     for i in range(12): time.sleep(4); f.screen(f'out, look {i + 1}')
     time.sleep(6); f.screen('back in reach'); f.end()
 SAYS = r"isn.t answering|Can.t reach|Reaching the TV|didn.t get|Didn.t start"
-def said(f, why, most=4): f.wait(SAYS, most); f.screen(why)
+def said(f, why, most=4):  # the words, or the app's own note of having said them: those on the Remote's picture are read out, not found
+    if not f.wait(SAYS, most) and os.path.exists(f.box + 'hand-log.txt'): f.say('  the last it noted:', (re.findall(r'(?m)^.*(?:note said|no word from).*$', open(f.box + 'hand-log.txt').read()) or ['nothing'])[-1])
+    f.screen(why)
 def follow(f, rx, secs, step=.1):  # every change of what those words say, as often as the app answers
     was, end = None, time.time() + secs
     while time.time() < end:
@@ -208,11 +218,14 @@ def follow(f, rx, secs, step=.1):  # every change of what those words say, as of
         if now != was: f.say('reads', now); was = now
         time.sleep(step)
 def prime(tab=3):  # opened once with the TV there and an episode on, and closed: what he last had
-    get('/reset'); get('/set?play=S2E9'); sh('xcrun', 'simctl', 'launch', '--terminate-running-process', U, APP, '-address', BASE, '-tab', str(tab), '-handLog', 'YES'); time.sleep(16)
+    get('/reset'); get('/set?play=S2E9'); sh('xcrun', 'simctl', 'launch', '--terminate-running-process', U, APP, '-address', BASE, '-tab', str(tab), '-handLog', 'YES', '-keepRows', 'YES')
+    time.sleep(30)
     sh('xcrun', 'simctl', 'terminate', U, APP); time.sleep(1)
 def throws(f):  # with the TV not there: a card on the shelf, the show's own card, an episode's row, the Remote, Music
     e = f.wait(NEXT, 25); time.sleep(5); f.screen('Watch, opened with the TV gone')
-    if e: e = f.find('^' + NEXT, top=.2)[0]; f.flick(e[2], e[3]); said(f, 'a card thrown from the shelf'); time.sleep(5); f.screen('and after')
+    e = f.find('^' + NEXT, top=.2)
+    if not e: return f.say('NOT there: no card to throw')
+    f.flick(e[0][2], e[0][3]); said(f, 'a card thrown from the shelf'); time.sleep(5); f.screen('and after')
     f.tap('^' + NEXT, rest=3, top=.2); f.screen('the show'); f.flick(*big(f)); said(f, 'its card thrown'); time.sleep(5); f.screen('and after')
     f.tap('^Episodes$', rest=2); at = row(f, '^10. Low Water, Part Two')
     if at: f.flick(*at, dy=.4); said(f, 'an episode thrown from its row'); time.sleep(5); f.screen('and after')
@@ -221,7 +234,7 @@ def throws(f):  # with the TV not there: a card on the shelf, the show's own car
     f.tab('Music', 3); f.screen('Music'); e = f.find('Sample Album')
     if e: f.flick(e[0][2], e[0][3]); said(f, 'an album thrown'); time.sleep(4); f.screen('and after')
 def off():  # the TV off the network since before he opened the app, the Mac up; then back
-    prime(); get('/set?tv=off'); f = Film('14-off'); f.launch(3); throws(f)
+    prime(); get('/set?tv=off'); f = Film('14-off'); f.launch(3, '-keepRows', 'YES'); throws(f)
     get('/set?tv=on'); f.say('the TV is back'); f.tab('Remote', 0); f.wait('^(Pause|Play)$', 12); time.sleep(3); f.screen('the Remote, back')
     f.say('ten seconds with nothing pressed'); time.sleep(10); f.screen('nothing has started by itself'); starts(f, 0)
     f.tap('^Next episode', rest=.2); f.wait('Sending|Starting|Opening|Loading', 3); f.wait('S2 E10', 14); time.sleep(3); f.screen('and the next episode plays'); starts(f, 1)
@@ -229,13 +242,15 @@ def off():  # the TV off the network since before he opened the app, the Mac up;
     if not f.find('^(Back|Watch)$', foot=.2): f.tap('^' + NEXT, rest=3, top=.2)
     f.flick(*big(f)); said(f, 'thrown, and said to have failed'); time.sleep(3)
     get('/set?tv=on'); f.say('the TV is back'); time.sleep(8); f.screen('nothing starts by itself'); starts(f, 1); f.tap('^Try again', most=3, rest=.2); f.screen('Try again pressed'); f.wait('^Pause$', 14); time.sleep(4); f.screen('and it plays'); starts(f, 2)
-    get('/set?tv=going'); f.say('the TV goes, and he throws at once'); f.tap('^Close episodes', most=1); f.flick(*big(f)); f.wait('isn.t answering|Can.t reach', 12); f.screen('said to have failed'); get('/set?tv=on'); f.say('the TV is back while that throw is still out'); follow(f, SAYS + '|^TV: |Try again', 20); f.screen('it landed after all: Playing, and no failure left'); starts(f, 3); f.end()
+    f.tab('Watch', 1); f.tab('Watch', 2); e = f.find('^The Night Ferry', top=.2); f.say('' if e else 'NOT there: The Night Ferry'); get('/set?tv=going'); f.say('the TV goes, and he throws another at once')
+    if e: f.flick(e[0][2], e[0][3])
+    f.wait('isn.t answering|Can.t reach', 12); f.screen('said to have failed'); get('/set?tv=on'); f.say('the TV is back while that throw is still out'); follow(f, SAYS + '|^TV: |Try again', 20); f.screen('it landed after all: Playing, and no failure left'); starts(f, 3); f.end()
 def starts(f, n):  # what the stand-in was really made to start in this film
     try: got = [l.split(' ', 1) for l in open('/tmp/tv-evening.log').read().splitlines() if ' a start begins' in l]
     except OSError: got = []
     f.say(f'the TV has started {len(got)} by the phone, {n} expected' + ('' if len(got) == n else ': NOT RIGHT'), got[-3:])
 def silent():  # the Mac itself silent since before he opened it: thrown at once, and again once that is known
-    prime(); get('/set?hang=1'); f = Film('15-silent'); f.launch(3); e = f.wait(NEXT, 25); time.sleep(3); f.screen('Watch, opened on silence')
+    prime(); get('/set?hang=1'); f = Film('15-silent'); f.launch(3, '-keepRows', 'YES'); e = f.wait(NEXT, 25); time.sleep(3); f.screen('Watch, opened on silence')
     e = f.find('^' + NEXT, top=.2)
     if e: f.flick(e[0][2], e[0][3]); said(f, 'thrown before anything is known'); follow(f, SAYS + '|Sending|^TV', 9); f.screen('and after')
     time.sleep(14); f.screen('known to be silent'); throws(f); get('/set?hang=0'); f.say('the Mac is back'); f.tab('Remote', 0); f.wait('^(Pause|Play)$', 15); time.sleep(3); f.screen('the Remote, back'); f.end()
@@ -244,7 +259,8 @@ def gone():  # the TV goes with an episode on: pause and next in the half minute
     get('/set?tv=going'); f.say('the TV is gone'); f.tap('^Pause$', rest=0); said(f, 'pause pressed'); follow(f, SAYS + '|^Pause$|^Play$', 2.5)
     f.tap('^Forward 10', rest=0, most=2); said(f, 'a skip pressed'); time.sleep(1.5)
     f.tap('^Home$', rest=0, most=2); said(f, 'Home pressed'); follow(f, SAYS + '|^Pause$|^Play$|^Position', 22); f.screen('known by now')
-    f.tap('^Next episode', most=2, rest=1.5); f.screen('Next pressed while it is dim'); get('/set?tv=on'); f.say('the TV is back'); time.sleep(8); f.screen('back')
+    for k in ('^Menu$', '^Up$'): f.tap(k, most=2, rest=2); f.screen('a dimmed key: ' + k)
+    f.tap('^(Next episode|Next$)', most=2, rest=1.5); f.screen('Next pressed while it is dim'); get('/set?tv=on'); f.say('the TV is back'); time.sleep(8); f.screen('back')
     get('/set?tv=going'); f.say('the TV is gone again'); f.tap('^Next episode', rest=0); said(f, 'Next episode pressed'); follow(f, SAYS + '|Sending|^Pause$|^Play$|Try again', 12); f.screen('and after'); f.end()
 def gonemusic():  # the same on Music
     get('/reset'); get('/set?song=0'); f = Film('17-gonemusic'); f.launch(2); f.wait('^Pause$', 25); time.sleep(6); f.screen('Music, a song on')
@@ -258,7 +274,7 @@ def nextep():  # an episode from a source he chose; the next from the Remote; on
     get('/set?fail=9'); f.tap('^Next episode, S2 E11', rest=0); f.wait('Didn.t start|Try again|Choose another|None of those', 40); time.sleep(1.5); f.screen('it did not start')
     get('/set?fail=0'); f.tap('Try again|Choose another', most=2, rest=3); f.screen('the way on'); f.wait('Next episode, S2 E12', 14); time.sleep(2); f.screen('after that')
     f.tab('Watch', 2); get('/set?play=S2E11&at=0.2'); time.sleep(3); get('/set?left=70'); f.say('70 s from its end'); follow(f, '^TV|min left|0:', 84, .05); f.screen('gone on by itself')
-    f.tab('Remote', 1); f.tap('^Start over', rest=1.2); f.tap('^Start over', rest=0); follow(f, '^TV: |^Start over', 10); f.screen('Previous twice: the episode before'); f.end()
+    f.tab('Remote', 1); f.tab('Remote', 1); f.tap('^Start over', rest=1.2); f.tap('^Start over', rest=0); follow(f, '^TV: |^Start over', 10); f.screen('Previous twice: the episode before'); f.end()
 def ticks():  # three episodes watched at the TV with the phone away; then Next pressed ten minutes into one
     get('/reset'); f = Film('19-ticks'); f.launch(3); f.wait('S2 E9', 25); time.sleep(3)
     leave(f, 2); get('/set?watched=S2E12'); f.say('the TV has gone on to S2 E12'); time.sleep(62)

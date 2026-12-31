@@ -93,7 +93,6 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       });
       if (path === '/api/tv/music-queue' || path === '/api/tv/music-detail') return json({ ok: false }, 300);
       if (path === '/api/tv/prepare') return read(() => json({ ok: true, awake: false, fresh: false }));
-      if (path === '/api/tv/stremio' && !P.get('q')) return no(1700);
       if (path === '/api/tv/streams' || path === '/api/tv/shot') return no(1700);
       if (q.method === 'POST' && path !== '/api/tv/applied') return read(() => no(1700));
     }

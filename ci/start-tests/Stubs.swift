@@ -19,6 +19,7 @@ struct MediaItem: Hashable {
 }
 struct StremioStream: Hashable {
     var token: String, name = "", description = "", quality: String? = "1080p", dubbed: Bool? = nil, stalled: Bool? = nil, gb: Double? = nil, huge: Bool? = nil, place: Int? = nil
+    var source: SourceRule.Source { SourceRule.Source(addon: name, quality: quality ?? "", file: description) }
     var isPick: Bool { token.isEmpty }
 }
 struct StremioEpisode: Hashable { let id: String, season: Int, episode: Int, name: String, thumb: String }
@@ -38,7 +39,9 @@ struct MediaRow { var title: String, items: [MediaItem] }
     var series: Series?
     func forget() {}
 }
-@MainActor enum PlayedStream { static var files: [String: String] = [:]; static func set(_ k: String, _ f: String) { files[k] = f }; static func file(_ k: String) -> String? { files[k] } }
+@MainActor enum PlayedStream { static var files: [String: String] = [:]; static func set(_ k: String, _ f: String) { files[k] = f }; static func file(_ k: String) -> String? { files[k] }; static func setSource(_ k: String, _ s: SourceRule.Source) {} }
+@MainActor final class ImageStore { static let shared = ImageStore(); func ready(_ u: URL) -> Bool { true }; func prepare(_ u: URL) async {} }
+@MainActor final class WatchedMarks { static let shared = WatchedMarks(); func sent(_ imdb: String, video: String?) {} }
 @MainActor enum TriedStreams { static var last: [String]? }
 @MainActor final class HeardBox { var yes = false; var stepped = false; var unheard = false; var noMac = false; var asked = 0; var ever = false }
 @MainActor enum HandLog { static var lines: [String] = []; static func note(_ s: String) { lines.append(s) } }
@@ -122,6 +125,11 @@ enum TVBridge {
     func standIn(_ a: String) {}
     func holdPlay(_ on: Bool) {}
     func setMirror(_ on: Bool) {}
+    static func tvOut(_ m: TVModel) -> Bool { !m.reachable }
+    var thrownArt: (title: String, line: String?, art: String)?, startGot = false
+    func startArt(_ s: Starting) -> String { s.art }
+    // What is said of a TV that isn't there has its own rule and its own tests (OutRule, ci/throw-tests).
+    func watchReach(_ lineage: UUID, title: String) {}
     func wasAway(since d: Date) -> Bool { away }
     // A reading taken now says when: a film left alone keeps the time the test gave it.
     func load() async {
