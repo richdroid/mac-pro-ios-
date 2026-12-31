@@ -13,7 +13,7 @@ jobs:
   ring:
     env:
       PART: ${{ fromJSON('{"alarm-1231-page":"page","alarm-1231-gone":"gone","alarm-1231-gonef":"gone","alarm-1231-line":"switch","alarm-1231-polish":"polish","alarm-1231-card":"card"}')[github.ref_name] }}
-      SCENES: ${{ fromJSON('{"alarm-1231-page":"p-up v-up v-folded p-folded","alarm-1231-gone":"i-up u-up p-up n-up v-up o-up kr-up kx-up ks-up sn-up t-up nt-up x-up h-up","alarm-1231-gonef":"i-folded p-folded n-folded v-folded o-folded kr-folded kx-folded ks-folded sn-folded t-folded nt-folded x-folded h-folded","alarm-1231-line":"s-up s-folded c-up","alarm-1231-polish":"up folded flat","alarm-1231-card":"folded up flat"}')[github.ref_name] }}
+      SCENES: ${{ fromJSON('{"alarm-1231-page":"p-up v-up v-folded p-folded","alarm-1231-gone":"i-up u-up p-up n-up v-up o-up kr-up kx-up ks-up sn-up t-up nt-up x-up h-up","alarm-1231-gonef":"i-folded p-folded n-folded v-folded o-folded kr-folded kx-folded ks-folded sn-folded t-folded nt-folded x-folded h-folded kr-up sn-up","alarm-1231-line":"s-up s-folded c-up","alarm-1231-polish":"up folded flat","alarm-1231-card":"folded up flat"}')[github.ref_name] }}
     runs-on: xcode-27
     timeout-minutes: 240
     steps:

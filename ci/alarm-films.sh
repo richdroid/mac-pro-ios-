@@ -92,6 +92,8 @@ spot() { T 60 $D "$DEVICE" --display $(shown) spots > dist/$N-spots.txt 2>&1; gr
 # A real touch on it, held $2 s (what `tap` does is the accessibility press, which touches nothing). Stop on Home's card and the slider
 # are at places known from the films, folded and upright.
 finger() { local at=""; [ "$1" = 'Button "Stop"' ] && case $POSE in up) at="0.668 0.763";; folded) at="0.6 0.85";; esac
+  # (Snooze beside it: read off the tree, it was touched a quarter of the screen too high, 12-31)
+  [ "$1" = 'Button "Snooze"' ] && case $POSE in up) at="0.31 0.763";; folded) at="0.2 0.85";; esac
   [ -n "$at" ] || at=$(spot "$1" ${3:-1}); [ -n "$at" ] || { say "no $1 on the screen"; return 1; }; set -- "$1" "${2:-0.08}" $at; touch_ $3 $4 $2; say "finger on $1 at $3 $4, $2 s"; }
 # (30 s wasn't always enough on a busy machine: the finger was taken away before it had touched, and "one touch" was still written.
 # The display is told, which saves it looking at pictures of both first.)
