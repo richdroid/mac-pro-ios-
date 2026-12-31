@@ -50,6 +50,7 @@ final class ArtStore: @unchecked Sendable {
     private var palettes: [String: Palette] = [:]
     private var tones: [String: [UInt8]] = [:]
     private var tonesDue = false
+    private var gone: Set<String> = []
     private var itunes: [String: String] = [:]   // key → artwork URL, or "" when the store has none
     private var links: [String: String] = [:]    // key → the album on Apple Music
     private var itunesNext = Date.distantPast
@@ -85,6 +86,11 @@ final class ArtStore: @unchecked Sendable {
     func none(_ ref: ArtRef) -> Bool {
         ref.isPhoto || LastFM.shared.mock || lock.withLock { itunes[ref.key]?.isEmpty ?? false }
     }
+    // The covers asked for since the app opened that did not come. A page opened from a row whose cover is lost starts on the
+    // same colour as the row: each view found out for itself, so the cover flew in grey and then turned (run 277, tap-bare
+    // 34.88 to 35.12). It is still asked for again, and forgotten here when it comes.
+    func lost(_ ref: ArtRef) -> Bool { lock.withLock { gone.contains(ref.key) } }
+    func lost(_ ref: ArtRef, _ is_: Bool) { lock.withLock { if is_ { _ = gone.insert(ref.key) } else { gone.remove(ref.key) } } }
     // Only what's in memory: for a view's first frame, so a cover seen before is there at once, never faded in again.
     func cached(_ ref: ArtRef, px: Int) -> CGImage? { images.object(forKey: "\(ref.key)@\(px)" as NSString)?.image }
     // The largest other size of it already decoded (the sizes the app draws covers at), for a first frame.
@@ -567,7 +573,9 @@ struct ArtView: View {
         // Its first frame from any size of this picture already decoded (a row's small cover), never the stand-in: an
         // artist page opened on a pink disc that the real cover replaced a moment later (gate on build 83). The full size
         // fades in over it once it's here.
-        _image = State(initialValue: ArtStore.shared.cached(ref, px: px) ?? ArtStore.shared.cachedNear(ref, px: px))
+        let known = ArtStore.shared.cached(ref, px: px) ?? ArtStore.shared.cachedNear(ref, px: px)
+        _image = State(initialValue: known)
+        _lost = State(initialValue: known == nil && ArtStore.shared.lost(ref) ? ref : nil)
     }
     var body: some View {
         ZStack {
@@ -601,6 +609,7 @@ struct ArtView: View {
             ArtWait.end(wait)
             // (The wait outlived the view, or its picture is another by now: that one's own task sets it.)
             if Task.isCancelled { return }
+            ArtStore.shared.lost(ref, got == nil)
             if let i = got { if lost != nil { lost = nil }; swap(to: i, from: had) }
             else {
                 if had != nil { shown?(false) }
