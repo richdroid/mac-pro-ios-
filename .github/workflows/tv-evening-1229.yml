@@ -26,8 +26,6 @@ jobs:
           cp ci/tv-evening/Eyes.swift TVApp/Sources/Eyes.swift
           grep -c 'onAppear { BackFinder.start();' TVApp/Sources/TVViews.swift
           sed -i '' 's/onAppear { BackFinder.start();/onAppear { Eyes.start(); BackFinder.start();/' TVApp/Sources/TVViews.swift
-          grep -c 'symbolEffect(.bounce, value: model.outPresses)' TVApp/Sources/TVViews.swift || true
-          sed -i '' 's/symbolEffect(.bounce, value: model.outPresses)/symbolEffect(.bounce, value: UserDefaults.standard.bool(forKey: "noBounce") ? 0 : model.outPresses)/' TVApp/Sources/TVViews.swift
           xcodegen generate
       - name: Build for the simulator
         run: |
@@ -35,15 +33,15 @@ jobs:
           mkdir -p dist
           xcodebuild -project MacPro.xcodeproj -scheme TV -configuration Release -sdk iphonesimulator \
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a dist/build.log | tail -1
-      # "[freeze]" in the title: only the dimmed keys with the TV out (evening.py freeze), on this build, on it with the glyph's
-      # bounce off ("-noBounce YES", put in here and never in the app's own source), and on the build that went before.
+      # "[freeze]" in the title: first the first press on a dimmed key with the TV out (evening.py first), ten openings of this build
+      # and ten of the one before, whose glyph has the system's bounce; then the parts and postures the title names, "[pose none]" for none.
       - name: The build that went before
         if: ${{ contains(github.event.head_commit.message, '[freeze]') }}
         # Without it the two others are filmed all the same.
         continue-on-error: true
         timeout-minutes: 25
         env:
-          BEFORE: 6424bd66c93740aa13c26081b012cd7ff1cc018f
+          BEFORE: 50cb93d3d5106b60febb484f01550713a339461a
         run: |
           set -o pipefail
           git fetch -q --depth 1 origin "$BEFORE"
@@ -84,12 +82,11 @@ jobs:
           case "$SAID" in *'[freeze]'*)
             ( while :; do echo "== $(date +%s)"; ps -Aro pid,pcpu,stat,time,comm | head -16; sleep 2; done > dist/machine.log ) & M=$!
             $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; sleep 5
-            # The first look at an app's threads took minutes, for its symbols: got over with before a film needs one.
-            Q=$(xcrun simctl launch --terminate-running-process "$DEVICE" local.macpro.TV -address http://127.0.0.1:9002/evening -tab 0 | sed 's/.* //'); sleep 10; date; T 400 sample "$Q" 1 -mayDie -file /tmp/first.txt; date
-            Z() { mkdir -p dist/$1; echo "== $1: $2, asked $3"; FZ_ARGS="$2" FZ_ASK=$3 FZ_N=20 T 900 python3 ci/tv-evening/evening.py "$DEVICE" "$D" openup 3 dist/$1 hammer; }
-            Z a "" 1; Z b "-noBounce YES" 1; Z n "" 0
-            T 400 xcrun simctl install "$DEVICE" ../before/build-sim/Build/Products/Release-iphonesimulator/TV.app && Z c "" 1
-            kill $M 2>/dev/null; POSES=none ;;
+            Z() { mkdir -p dist/$1; echo "== $1"; FZ_N=10 T 900 python3 ci/tv-evening/evening.py "$DEVICE" "$D" openup 3 dist/$1 first; }
+            Z now
+            T 400 xcrun simctl install "$DEVICE" ../before/build-sim/Build/Products/Release-iphonesimulator/TV.app && Z before
+            T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/TV.app || POSES=none
+            kill $M 2>/dev/null ;;
           esac
           for P in openup closed open; do
             case $P in

@@ -325,6 +325,23 @@ def returns():  # the home screen on the Remote; the TV out and back, the Mac si
     try: f.say('the TV’s live screen:', ' | '.join(f'{float(l.split(" ", 1)[0]) - f.t0:.2f} {l.split(" ", 1)[1]}' for l in open('/tmp/tv-evening.log').read().splitlines() if ' screen ' in l or ' set ' in l))
     except OSError: pass
     f.end()
+def standing(f, since):  # where the app's own watch found its main thread, at the longest spell without a turn since then
+    try: t = open(f.box + 'stacks.txt').read()
+    except OSError: return 0, ''
+    got = [(float(m[2]), m[3]) for m in re.finditer(r'(?ms)^== (\S+) main without a turn for (\S+) s\n(.*?)(?=^== |\Z)', t) if float(m[1]) >= since]
+    return max(got, key=lambda g: g[0], default=(0, ''))
+def first():  # opened FZ_N times with the TV out, each time from nothing: the first press on a dimmed key, then a second
+    get('/reset'); get('/set?tv=off'); f = Film('33-first'); worst = []
+    for i in range(int(os.environ.get('FZ_N', '10'))):
+        # What drawing something for the first time leaves behind goes too, or only the first of them would be a first.
+        sh('xcrun', 'simctl', 'terminate', U, APP); box = sh('xcrun', 'simctl', 'get_app_container', U, APP, 'data').stdout.strip()
+        if box: sh('rm', '-rf', box + '/Library/Caches'); os.makedirs(box + '/Library/Caches', exist_ok=True)
+        f.launch(0); e = f.wait('^Home$', 25); f.wait('Can.t reach the TV', 30); time.sleep(2.5)
+        if not e: continue
+        for k in (1, 2):
+            t = time.time(); f.touch(e); time.sleep(2.5); long, where = standing(f, t); worst.append((i + 1, k, long))
+            f.say(f'opening {i + 1}, press {k}: the longest without a turn', f'{long:.2f} s, and it stood in\n{where}' if long else 'under 0.3 s')
+    f.say('without a turn for 0.3 s or more:', [w for w in worst if w[2]], 'of', len(worst), 'presses'); f.end()
 def hammer():  # the TV out, dimmed keys pressed FZ_N times; with FZ_ASK=1 the screen is read all through each press, as the film that froze did just after one
     n, asks = int(os.environ.get('FZ_N', '20')), os.environ.get('FZ_ASK') == '1'
     get('/reset'); get('/set?play=S2E9'); f = Film('31-hammer'); f.launch(0, '-beat', 'YES', *os.environ.get('FZ_ARGS', '').split()); f.wait('^Pause$', 25); time.sleep(5)
@@ -455,8 +472,8 @@ def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open a
         f.scroll(up=False); f.scroll(up=False); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
     f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.scroll(up=False); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
-ALL = dict(freeze=freeze, hammer=hammer, returns=returns, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
-for p in PARTS or [k for k in ALL if k not in ('freeze', 'hammer')]:
+ALL = dict(freeze=freeze, hammer=hammer, first=first, returns=returns, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
+for p in PARTS or [k for k in ALL if k not in ('freeze', 'hammer', 'first')]:
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)
     try: open(f'{OUT}/{p}-{POSE}-tv.log', 'w').write(open('/tmp/tv-evening.log').read())

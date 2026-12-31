@@ -11,6 +11,43 @@ private final class LastTurn: @unchecked Sendable {
     func set() { lock.lock(); at = Date().timeIntervalSince1970; lock.unlock() }
     func get() -> Double { lock.lock(); defer { lock.unlock() }; return at }
 }
+// Where a thread stands, read from inside the app: the calls it is in, innermost first. While it is held nothing here may ask for
+// memory (it may be holding the lock on it), so the addresses go into room set aside before.
+enum Stand {
+    static let deep = 90
+    static func calls(_ t: thread_t, into room: UnsafeMutablePointer<UInt>) -> Int {
+        guard thread_suspend(t) == KERN_SUCCESS else { return 0 }
+        defer { thread_resume(t) }
+        var n = 0, fp: UInt = 0
+        #if arch(arm64)
+        var s = arm_thread_state64_t(), c = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / 4)
+        let ok = withUnsafeMutablePointer(to: &s) { $0.withMemoryRebound(to: natural_t.self, capacity: Int(c)) { thread_get_state(t, thread_state_flavor_t(ARM_THREAD_STATE64), $0, &c) } }
+        guard ok == KERN_SUCCESS else { return 0 }
+        room[0] = UInt(s.__pc); room[1] = UInt(s.__lr); n = 2; fp = UInt(s.__fp)
+        #else
+        var s = x86_thread_state64_t(), c = mach_msg_type_number_t(MemoryLayout<x86_thread_state64_t>.size / 4)
+        let ok = withUnsafeMutablePointer(to: &s) { $0.withMemoryRebound(to: natural_t.self, capacity: Int(c)) { thread_get_state(t, thread_state_flavor_t(x86_THREAD_STATE64), $0, &c) } }
+        guard ok == KERN_SUCCESS else { return 0 }
+        room[0] = UInt(s.__rip); n = 1; fp = UInt(s.__rbp)
+        #endif
+        var pair: (UInt, UInt) = (0, 0)
+        while n < deep, fp != 0 {
+            var got: vm_size_t = 0
+            guard withUnsafeMutablePointer(to: &pair, { vm_read_overwrite(mach_task_self_, vm_address_t(fp), 16, vm_address_t(UInt(bitPattern: $0)), &got) }) == KERN_SUCCESS, pair.1 != 0 else { break }
+            room[n] = pair.1 & 0x7fffffffffff; n += 1
+            guard pair.0 > fp else { break }
+            fp = pair.0
+        }
+        return n
+    }
+    static func names(_ room: UnsafeMutablePointer<UInt>, _ n: Int) -> String {
+        (0..<n).map { i in
+            var d = Dl_info()
+            guard dladdr(UnsafeRawPointer(bitPattern: room[i]), &d) != 0 else { return "  ?" }
+            return "  " + (d.dli_fname.map { (String(cString: $0) as NSString).lastPathComponent } ?? "?") + " " + (d.dli_sname.map { String(cString: $0) } ?? "?")
+        }.joined(separator: "\n")
+    }
+}
 @MainActor enum Eyes {
     private static var dir: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0] }
     // "-eyesWipe YES": everything the app has saved goes, and the app with it, so each film starts from a phone that has just
@@ -34,6 +71,23 @@ private final class LastTurn: @unchecked Sendable {
         let main = pthread_mach_thread_np(pthread_self()), last = LastTurn()
         let t = Timer(timeInterval: 0.05, repeats: true) { _ in last.set() }
         RunLoop.main.add(t, forMode: .common)
+        // A main thread with no turn for 0.3 s: where it stands, then and every 0.3 s until it has one, in stacks.txt.
+        let to = dir.appendingPathComponent("stacks.txt")
+        FileManager.default.createFile(atPath: to.path, contents: nil)
+        if let stacks = try? FileHandle(forWritingTo: to) {
+            let watch = Thread {
+                let room = UnsafeMutablePointer<UInt>.allocate(capacity: Stand.deep)
+                while true {
+                    let late = Date().timeIntervalSince1970 - last.get()
+                    if late > 0.3 {
+                        let now = Date().timeIntervalSince1970, n = Stand.calls(main, into: room)
+                        stacks.write(Data(String(format: "== %.2f main without a turn for %.2f s\n", now, late).utf8 + Stand.names(room, n).utf8 + "\n".utf8))
+                    }
+                    Thread.sleep(forTimeInterval: late > 0.3 ? 0.3 : 0.05)
+                }
+            }
+            watch.qualityOfService = .userInteractive; watch.start()
+        }
         Thread.detachNewThread {
             while true {
                 let now = Date().timeIntervalSince1970
