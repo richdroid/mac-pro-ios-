@@ -7,27 +7,52 @@
 #   late-*           nothing on the page moves when its reading comes 3 s late
 places() { local c; c=$(caches) && [ -f "$c/film.txt" ] && mv "$c/film.txt" "dist/places-$1.txt"; }
 clearplaces() { local c; c=$(caches) && rm -f "$c/film.txt"; }
-# taptill LABEL: pressed over and over, up to 14 s, until it takes: the first moment it can be.
-taptill() { local IFS=$' \t\n' k; for k in $(seq 1 28); do $D "$DEVICE" tap "$1" > /dev/null 2>&1 && { echo "$1 took at try $k, $(date +%s)"; return 0; }; sleep 0.4; done; echo "$1 never took"; return 1; }
 swapin() { xcrun simctl install "$DEVICE" "$1" && xcrun simctl privacy "$DEVICE" grant media-library $MAC; }
-statuspair() { # which build, display, posture
-  local w=$1 d=$2 x=$3
-  PORT=9001 shot ${w}status$x $d 12 -tab 0
-  PORT=9336 PRE=2 film ${w}status-away$x $d 58 "!sleep 24;!xcrun simctl io $DEVICE screenshot --display=$d dist/macpro-${w}status-away-still$x.png" -tab 0
+# cold: what the pages kept of the Mac's last answers is thrown away, as on a first opening ever.
+cold() { local c; c=$(caches) && rm -rf "$c/feeds"; }
+# seekspot X NAME: scrolls until NAME (findSpot) is well on the screen, then touches it there. For a key inside a row that
+# is itself a button: by its name the tool pressed the row's middle (first run: Install opened the app's page).
+seekspot() {
+  local IFS=$' \t\n' k p
+  for k in $(seq 1 24); do
+    p=$(spot "$2"); [ -n "$p" ] && awk -v p="$p" 'BEGIN{split(p,a," "); exit !(a[2] > 0.12 && a[2] < 0.93)}' && { $D "$DEVICE" touch $p 0.08; echo "touched $2 at $p"; return 0; }
+    $D "$DEVICE" drag $1 0.8 $1 0.45 0.5; sleep 0.8
+  done
+  echo "no spot $2 on the screen"; return 1
+}
+# pressland LABEL: the row pressed over and over from the moment the page is there, up to 14 s; folded it is brought up first.
+pressland() {
+  local IFS=$' \t\n' k
+  for k in $(seq 1 28); do
+    $D "$DEVICE" tap "$1" > /dev/null 2>&1 && { echo "$1 took at try $k, $(date +%s)"; return 0; }
+    $D "$DEVICE" tree 2>/dev/null | grep -q 'The Mac sets the speed' && $D "$DEVICE" drag 0.3 0.8 0.3 0.4 0.4
+    sleep 0.4
+  done
+  echo "$1 never took"; return 1
+}
+# smooth NAME: the app's own log of the main thread's stalls over 40 ms (-swipeLog YES), beside the film.
+clearsmooth() { local c; c=$(caches) && rm -f "$c/swipe-log.txt" "$c/stalls.txt"; }
+smooth() { local c f; c=$(caches) && for f in swipe-log stalls; do [ -f "$c/$f.txt" ] && mv "$c/$f.txt" "dist/$f-$1.txt"; done; }
+awayagain() { # which build, display, posture: the Mac going away and coming back, three times, with what was redrawn
+  local n
+  for n in 1 2 3; do clearsmooth; PORT=9336 PRE=2 film ${1}status-away$n$3 $2 58 "" -tab 0 -swipeLog YES; smooth ${1}status-away$n$3; sleep 5; done
   PORT=9001
 }
 jailfilms() {
-  local d=$1 x=$2 F="-tab 5 -openLink macproapp://control/fans -findBack YES" H p
+  local d=$1 x=$2 F="-tab 5 -openLink macproapp://control/fans -findBack YES" H p whole=false
+  # Whole open upright; folded and open flat only what the first run found or missed (12-31).
+  [ "$x" = -portrait ] && whole=true
   date; echo "jail films $x"
   # M3: the fan at 0.3, 3 and 8 s, never, and the Mac gone; then a speed pressed the moment the fan lands.
-  for p in 9331 9332 9333 9334; do clearplaces; PORT=$p PRE=2 film fan-$p$x $d 16 "" $F; places fan-$p$x; done
-  clearplaces; PORT=9335 PRE=2 film fan-gone$x $d 44 "" $F; places fan-gone$x
-  PORT=9332 PRE=2 film fan-press$x $d 6 "!taptill Cooler" $F
+  for p in 9331 9332 9333 9334; do clearplaces; cold; PORT=$p PRE=2 film fan-$p$x $d 16 "" $F; places fan-$p$x; done
+  clearplaces; PORT=9335 PRE=2 film fan-gone$x $d 90 "" $F; places fan-gone$x
+  cold; PORT=9332 PRE=2 film fan-press$x $d 6 "!pressland 'Cooler, Never slower than 1,300 rpm'" $F
   # M3 and D-M1, D-M2: Status beside 364's; its figures changing for half a minute, with the frame log.
-  statuspair "" $d $x
-  PORT=9021 PRE=2 film status-live$x $d 30 "" -tab 0
-  # The arrow on Status's parts, and each part's row.
-  PORT=9001 PRE=9 GAP=3 film status-parts$x $d 3 "!seek 0.3 part.oclp;!seek 0.3 part.oclp" -tab 0
+  $whole && PORT=9001 shot status$x $d 12 -tab 0
+  awayagain "" $d $x
+  clearsmooth; PORT=9021 PRE=2 film status-live$x $d 30 "" -tab 0 -swipeLog YES; smooth status-live$x
+  PORT=9001
+  $whole && {
   # M4.
   PORT=9114 shot music-connecting$x $d 11 -tab 6
   PORT=9115 shot music-retrying$x $d 11 -tab 6
@@ -40,42 +65,56 @@ jailfilms() {
   PRE=10 GAP=3 film everything-part$x $d 4 "!seek 0.3 part.oclp;!seek 0.3 part.oclp" -tab 5 -openLink macproapp://health
   PORT=9092 PRE=10 GAP=1 film cycle-row$x $d 20 "tap cycle-start" -tab 5 -openLink macproapp://health
   PORT=9001
+  }
   # D-M4 and D-M5: every pushed page and tab, its name's height kept.
   clearplaces
-  for p in health control/fans control/storage control/startup control/updates control/actions control/links control/processes macos control/documents control/restart settings; do
+  $whole && for p in health control/fans control/storage control/startup control/updates control/actions control/links control/processes macos control/documents control/restart settings; do
     local c; c=$(caches) && echo "== $p" >> "$c/film.txt"
     shot page-${p//\//-}$x $d 10 -tab 5 -openLink macproapp://$p -findBack YES
   done
-  for H in 0 1 2 5 6; do local c; c=$(caches) && echo "== tab $H" >> "$c/film.txt"; shot tab$H$x $d 10 -tab $H -findBack YES; done
+  $whole && for H in 0 1 2 5 6; do local c; c=$(caches) && echo "== tab $H" >> "$c/film.txt"; shot tab$H$x $d 10 -tab $H -findBack YES; done
   for H in 1 6 24; do local c; c=$(caches) && echo "== history $H" >> "$c/film.txt"; shot history-${H}h$x $d 10 -tab 0 -openHistory cpu -historyHours $H -findBack YES; done
   places names$x
+  $whole && {
   PRE=9 GAP=2 film settings-foot$x $d 3 "drag 0.3 0.85 0.3 0.2 0.6;drag 0.3 0.85 0.3 0.2 0.6" -tab 9
   PRE=9 GAP=2 film control-foot$x $d 3 "drag 0.3 0.85 0.3 0.2 0.6;drag 0.3 0.85 0.3 0.2 0.6;drag 0.3 0.85 0.3 0.2 0.6" -tab 5
+  }
   # D-M7: a process opened in its row, and quit.
-  PRE=9 GAP=3 film processes$x $d 4 "!seek 0.3 procs.row.43;!answer 'Quit Music?' Cancel" -tab 0 -openLink macproapp://control/processes
+  PRE=9 GAP=3 film processes$x $d 4 "!seek 0.3 'Music, A built-in macOS app, 6%';!answer 'Quit Music?' Cancel" -tab 0 -openLink macproapp://control/processes
+  $whole && {
   # D-M2: Back by a touch where iOS put it.
   PRE=10 GAP=3 film back-fans$x $d 3 "!tapback" $F
   PRE=9 GAP=3 film back-history$x $d 3 "!tapback" -tab 0 -openHistory cpu -findBack YES
+  }
   # What had no picture: a speed by a tap and no box, the question boxes, alerts put away, the Screen, Claude.
-  PRE=9 GAP=4 film fan-taps$x $d 3 "tap Coolest;tap Automatic" $F
+  PRE=9 GAP=4 film fan-taps$x $d 3 "!seek 0.3 'Coolest, Never slower than 1,600 rpm';!seek 0.3 'Automatic, The Mac sets the speed'" $F
+  $whole && {
   PRE=9 GAP=3 film ask-link$x $d 3 "!seek 0.3 part.bridge;!seek 0.3 link.bridge;!seek 0.3 link.bridge.restart" -tab 5 -openLink macproapp://health
   PRE=9 GAP=3 film ask-app$x $d 3 "!seek 0.7 'Quit Music'" -tab 1 -pose apps
   PRE=9 GAP=3 film ask-login$x $d 3 "!seek 0.3 logins.delete.Google" -tab 5 -ciLogins Apple,Google
   PORT=9061 PRE=9 GAP=3 film ask-session$x $d 3 "tap music.end" -tab 6
   PORT=9001 shot alerts$x $d 10 -tab 0 -pose alerts
   PRE=9 film alerts-away$x $d 6 "" -tab 0 -pose alertsdismiss
+  }
+  PORT=9001
   # M10: the Screen, its first picture at the ordinary pace, a tap and a two-finger scroll's place; the stand-in's own
   # times are in mock.log.
-  PRE=2 film screen-open$x $d 16 "" -tab 0 -openScreen YES
+  # The first opening after an install, once; then again, the one he sees nearly every time: the tools stand where they
+  # stay from the first picture.
+  PRE=9 film screen-open$x $d 6 "tap 'Got it'" -tab 0 -openScreen YES
+  PRE=2 film screen-again$x $d 14 "!sleep 9;touch 0.5 0.85 0.08;drag 0.3 0.85 0.6 0.8 0.5" -tab 0 -openScreen YES
   # M11: the Files list, still, and after a scroll.
+  $whole && {
   shot files$x $d 10 -tab 5 -pose files
   PRE=9 GAP=2 film files-scrolled$x $d 3 "drag 0.3 0.7 0.3 0.45 0.6" -tab 5 -pose files
+  }
   # M12: each page with its reading 3 s late.
-  for p in health control/storage control/startup control/updates control/links control/processes control/documents macos; do PORT=9337 PRE=2 film late-${p//\//-}$x $d 13 "" -tab 5 -openLink macproapp://$p; done
-  for H in 1 2 5 6; do PORT=9337 PRE=2 film late-tab$H$x $d 13 "" -tab $H; done
+  for p in health control/storage control/startup control/updates control/links control/processes control/documents macos; do cold; PORT=9337 PRE=2 film late-${p//\//-}$x $d 13 "" -tab 5 -openLink macproapp://$p; done
+  for H in 1 2 5 6; do cold; PORT=9337 PRE=2 film late-tab$H$x $d 13 "" -tab $H; done
+  cold; PORT=9337 PRE=2 film late-history$x $d 13 "" -tab 0 -openHistory cpu
   PORT=9001
   # M7: the apps he added.
   installfilms $d "$x"
   # Status on 364, last, since the app is swapped.
-  [ -d "$BEFORE" ] && swapin "$BEFORE" && { shot warm364$x $d 20 -tab 0; statuspair was- $d $x; } || echo "no build of 364 to compare with" | tee -a dist/PROBLEMS.txt
+  [ -d "$BEFORE" ] && swapin "$BEFORE" && { shot warm364$x $d 20 -tab 0; { ! $whole || PORT=9001 shot was-status$x $d 12 -tab 0; }; awayagain was- $d $x; } || echo "no build of 364 to compare with" | tee -a dist/PROBLEMS.txt
 }

@@ -127,6 +127,9 @@ film() {
       if [ $rc != 0 ]; then
         { echo "touch failed in $n: $t"; echo "   on screen instead: $(onscreen)"; } | tee -a dist/PROBLEMS.txt
         xcrun simctl io "$DEVICE" screenshot --display=$d "dist/miss-$n-$k.png" > /dev/null 2>&1
+        # The jail's set: a step that finds nothing ends the film's steps and turns the run red (it ran on, and the films
+        # after the miss showed a page nobody had asked for).
+        [ "$MP_SET" = jail ] && { echo "::error::$n: nothing found for: $t"; break; }
       fi
       sleep ${GAP:-2.5}
     done )
@@ -386,7 +389,8 @@ open)
   { [ -n "$MP_SET" ] || landfilms 3 -open; [ $SET = land ]; } ||
   posture 3 -open 0.688 0.359 "Lease renewal.pdf" 0.15 0.60 0.16 0.84 0.071 0.6 0.25 ;;
 esac
-[ "$MP_SET" = installs ] || [ "$MP_SET" = jail ] && { date; exit 0; }
+[ "$MP_SET" = jail ] && { date; [ -s dist/PROBLEMS.txt ] && exit 1; exit 0; }
+[ "$MP_SET" = installs ] && { date; exit 0; }
 # Round 5: a posture change with a row open, both displays filmed: open flat with Receipts open in Files (then
 # Everything with Remote access chosen), folded, open again.
 foldfilm() {
