@@ -39,12 +39,15 @@ jobs:
       # bounce off ("-noBounce YES", put in here and never in the app's own source), and on the build that went before.
       - name: The build that went before
         if: ${{ contains(github.event.head_commit.message, '[freeze]') }}
+        # Without it the two others are filmed all the same.
+        continue-on-error: true
+        timeout-minutes: 25
         env:
-          BEFORE: 6424bd66
+          BEFORE: 6424bd66c93740aa13c26081b012cd7ff1cc018f
         run: |
           set -o pipefail
-          git fetch -q --depth 60 origin tv-evening-1229
-          git worktree add -q --detach ../before "$(git rev-parse "$BEFORE")"
+          git fetch -q --depth 1 origin "$BEFORE"
+          git worktree add -q --detach ../before FETCH_HEAD
           cp ci/tv-evening/Eyes.swift ../before/TVApp/Sources/Eyes.swift; cd ../before
           swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
           grep -c 'onAppear { BackFinder.start();' TVApp/Sources/TVViews.swift
