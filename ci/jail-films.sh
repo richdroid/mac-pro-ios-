@@ -41,10 +41,26 @@ awayagain() { # which build, display, posture: the Mac going away and coming bac
   for n in 1 2 3; do clearsmooth; fromnow; PORT=9336 PRE=2 film ${1}status-away$n$3 $2 58 "" -tab 0 -swipeLog YES; smooth ${1}status-away$n$3; sleep 5; done
   PORT=9001
 }
+# Typing in a sign-in sheet: the box keeps his finger and the keyboard stays (the sheet took it for a turn, 12-31).
+claudetyping() { PORT=9083 PRE=9 GAP=3 film claude-typing$2 $1 4 "tap claude.code;!typing abc" -tab 2 -openLink macproapp://claude/signin -signInStage code; PORT=9001; }
+uprightagain() {
+  local d=$1 x=-portrait
+  date; echo "upright again"
+  claudetyping $d $x
+  awayagain "" $d $x
+  cold; PORT=9337 PRE=2 film late-health$x $d 13 "" -tab 5 -openLink macproapp://health
+  PORT=9001
+  installfilms $d $x
+  [ -d "$BEFORE" ] && swapin "$BEFORE" && { shot warm364$x $d 20 -tab 0; awayagain was- $d $x; PORT=9083 PRE=9 GAP=3 film was-claude-typing$x $d 4 "tap claude.code;!typing abc" -tab 2 -openLink macproapp://claude/signin -signInStage code; } || echo "no build of 364 to compare with" | tee -a dist/PROBLEMS.txt
+}
 jailfilms() {
   local d=$1 x=$2 F="-tab 5 -openLink macproapp://control/fans -findBack YES" H p whole=false
-  # Whole open upright; folded and open flat only what the first run found or missed (12-31).
-  [ "$x" = -portrait ] && whole=true
+  # Whole open upright; folded and open flat only what the first run found or missed (12-31). Upright's whole was judged on
+  # 66b5bfe0; since then only what it found or missed (JAIL_UPRIGHT=whole for all of it again).
+  if [ "$x" = -portrait ]; then
+    [ "$JAIL_UPRIGHT" = whole ] || { uprightagain $d; return; }
+    whole=true
+  fi
   date; echo "jail films $x"
   # M3: the fan at 0.3, 3 and 8 s, never, and the Mac gone; then a speed pressed the moment the fan lands.
   for p in 9331 9332 9333 9334; do clearplaces; cold; PORT=$p PRE=2 film fan-$p$x $d 16 "" $F; places fan-$p$x; done
@@ -117,6 +133,7 @@ jailfilms() {
   for H in 1 2 5 6; do cold; PORT=9337 PRE=2 film late-tab$H$x $d 13 "" -tab $H; done
   cold; PORT=9337 PRE=2 film late-history$x $d 13 "" -tab 0 -openHistory cpu
   PORT=9001
+  claudetyping $d "$x"
   # M7: the apps he added.
   installfilms $d "$x"
   # Status on 364, last, since the app is swapped.
