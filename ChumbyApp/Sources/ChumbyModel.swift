@@ -139,7 +139,7 @@ final class ChumbyModel: ObservableObject {
         ringPressChanged()
         let pressing = RingDesk.pressing != nil || ringWorking != nil
         let his = RingOne.his(here: front && RingOne.here(came: ringCameAt, now: now), heard: heard, pressing: pressing, now: now)
-        let page = ringPageRule.sounding(up: ringScreen, begins: begins, front: front, his: his, alarmUp: alarm.up, alarmGone: alarm.gone, pressing: pressing, now: now)
+        let page = ringPageRule.sounding(up: ringScreen, begins: begins, front: front, his: his, alarmUp: alarm.up, drawn: alarm.up && !Self.active, alarmGone: alarm.gone, pressing: pressing, now: now)
         if page != ringScreen {
             ringScreen = page
             // The page has the ring: "Alarm ringing" isn't left beside it (kept, with its sound, if nobody is here).
@@ -158,8 +158,23 @@ final class ChumbyModel: ObservableObject {
         return true
         #endif
     }
+    // The app in front with nothing of iOS's over it (RingOne.standsBack).
+    private static var active: Bool {
+        #if canImport(UIKit)
+        return UIApplication.shared.applicationState == .active
+        #else
+        return true
+        #endif
+    }
     // The iPhone's own alarm began to sound, or went.
     func phoneAlarmChanged() { ringAsk() }
+    // Something of iOS's came over the app, or left it. Noted through a ring: beside "iPhone alarm up" it is the moment his
+    // alarm was really there (RingTrace).
+    func coveredChanged() {
+        guard sys.ringing != nil else { return }
+        RingTrace.note(Self.active ? "app active" : "app covered")
+        ringAsk()
+    }
     // A key of the app's pressed: said before he is, so no page comes up to ask for the press just made, and the iPhone's
     // alarm, if it is up, waits for the answer (12-30: Stop on Home's card with it up brought the page up under his thumb).
     private func ringPressedHere() {

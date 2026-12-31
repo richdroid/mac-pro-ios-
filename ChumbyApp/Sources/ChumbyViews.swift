@@ -759,6 +759,9 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.pressNote).receive(on: DispatchQueue.main)) { _ in model.ringPressChanged() }
         .onReceive(NotificationCenter.default.publisher(for: ChumbyBackupAlarm.upNote).receive(on: DispatchQueue.main)) { _ in model.phoneAlarmChanged() }
+        #if canImport(UIKit)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification).merge(with: NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)).receive(on: DispatchQueue.main)) { _ in model.coveredChanged() }
+        #endif
         // The Chumby says it holds a press for its panel (slow, or restarting): the page says so in place of "Stopping…".
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.waitingNote).receive(on: DispatchQueue.main)) { _ in model.ringWaiting() }
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.cannotNote).receive(on: DispatchQueue.main)) { n in model.ringCannotReach(stop: n.object as? String != RingDesk.Kind.snooze.rawValue) }

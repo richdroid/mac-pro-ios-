@@ -630,16 +630,19 @@ enum RingOne {
         if let g = alarmGone, now.timeIntervalSince(g) < settle { return false }
         return !alarmUp || his
     }
-    // Whether the page that is up gives way to the iPhone's alarm.
-    static func standsBack(his: Bool, alarmUp: Bool) -> Bool { alarmUp && !his }
+    // Whether the page that is up gives way to the iPhone's alarm: only once that alarm is seen to be there, not at iOS's word
+    // that it has begun. `drawn`: the app is no longer the active one, which the alarm over it does to it. iOS has said an alarm
+    // was up and drawn it, and let it sound, as much as 35 s later (12-31, iOS's own log): the page had gone at the word, and
+    // with it the only Stop on the screen. Never seen, the page stays, the alarm over it.
+    static func standsBack(his: Bool, alarmUp: Bool, drawn: Bool) -> Bool { alarmUp && drawn && !his }
     // The page, through a ring: asked at every reading that says it sounds, answers whether the page is up.
     struct Page {
         // It would have come up, or was up, and something else had the ring: it comes once that is gone and it still rings.
         private(set) var stoodBack = false
         // `up`: the page is up now; `begins`: this reading is the first to say it sounds; `front`: the app is in front.
-        mutating func sounding(up: Bool, begins: Bool, front: Bool, his: Bool, alarmUp: Bool, alarmGone: Date?, pressing: Bool, now: Date) -> Bool {
+        mutating func sounding(up: Bool, begins: Bool, front: Bool, his: Bool, alarmUp: Bool, drawn: Bool, alarmGone: Date?, pressing: Bool, now: Date) -> Bool {
             if up {
-                guard RingOne.standsBack(his: his, alarmUp: alarmUp) else { return true }
+                guard RingOne.standsBack(his: his, alarmUp: alarmUp, drawn: drawn) else { return true }
                 stoodBack = true
                 return false
             }
