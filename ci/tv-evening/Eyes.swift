@@ -5,6 +5,12 @@
 import SwiftUI
 import UIKit
 
+private final class LastTurn: @unchecked Sendable {
+    private let lock = NSLock()
+    private var at = Date().timeIntervalSince1970
+    func set() { lock.lock(); at = Date().timeIntervalSince1970; lock.unlock() }
+    func get() -> Double { lock.lock(); defer { lock.unlock() }; return at }
+}
 @MainActor enum Eyes {
     private static var dir: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0] }
     // "-eyesWipe YES": everything the app has saved goes, and the app with it, so each film starts from a phone that has just
@@ -18,8 +24,32 @@ import UIKit
         try? Data("wiped".utf8).write(to: dir.appendingPathComponent("eyes-wiped.txt"))
         _exit(0)
     }
+    // "-beat YES": a line every half second from a thread of its own, so a stall of the app is told from a stall of the
+    // machine: the clock, how long ago the main thread last had a turn, and the processor time used so far by the main
+    // thread and by all of them (a main thread that spins uses it, one that waits doesn't).
+    private static func beat() {
+        let url = dir.appendingPathComponent("beat.txt")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        guard let out = try? FileHandle(forWritingTo: url) else { return }
+        let main = pthread_mach_thread_np(pthread_self()), last = LastTurn()
+        let t = Timer(timeInterval: 0.05, repeats: true) { _ in last.set() }
+        RunLoop.main.add(t, forMode: .common)
+        Thread.detachNewThread {
+            while true {
+                let now = Date().timeIntervalSince1970
+                var info = thread_basic_info(), n = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size), all = rusage()
+                _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { thread_info(main, thread_flavor_t(THREAD_BASIC_INFO), $0, &n) } }
+                getrusage(RUSAGE_SELF, &all)
+                let mine = Double(info.user_time.seconds + info.system_time.seconds) + Double(info.user_time.microseconds + info.system_time.microseconds) / 1e6
+                let whole = Double(all.ru_utime.tv_sec + all.ru_stime.tv_sec) + Double(all.ru_utime.tv_usec + all.ru_stime.tv_usec) / 1e6
+                out.write(Data(String(format: "%.2f main %.2f s ago, used %.2f of %.2f\n", now, now - last.get(), mine, whole).utf8))
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
+    }
     static func start() {
         if UserDefaults.standard.bool(forKey: "eyesWipe") { wipe() }
+        if UserDefaults.standard.bool(forKey: "beat") { beat() }
         // As UI tests switch it on: without it SwiftUI keeps no tree of its elements.
         let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] ?? ""
         if let lib = dlopen(root + "/usr/lib/libAccessibility.dylib", RTLD_NOW), let f = dlsym(lib, "_AXSSetAutomationEnabled") {

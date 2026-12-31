@@ -262,6 +262,53 @@ def gone():  # the TV goes with an episode on: pause and next in the half minute
     for k in ('^Menu$', '^Up$'): f.tap(k, most=2, rest=2); f.screen('a dimmed key: ' + k)
     f.tap('^(Next episode|Next$)', most=2, rest=1.5); f.screen('Next pressed while it is dim'); get('/set?tv=on'); f.say('the TV is back'); time.sleep(8); f.screen('back')
     get('/set?tv=going'); f.say('the TV is gone again'); f.tap('^Next episode', rest=0); said(f, 'Next episode pressed'); follow(f, SAYS + '|Sending|^Pause$|^Play$|Try again', 12); f.screen('and after'); f.end()
+def threads(f, name, secs=2):  # what the app's threads are doing, on this machine
+    to = f'{OUT}/{name}.txt'
+    for how in (['sample', f.pid, str(secs), '-mayDie', '-file', to], ['sudo', '-n', 'sample', f.pid, str(secs), '-mayDie', '-file', to], ['sudo', '-n', 'spindump', f.pid, str(secs), '-file', to]):
+        try: r = sh(*how, t=90)
+        except subprocess.TimeoutExpired: continue
+        if os.path.exists(to) and 'Thread' in open(to, errors='replace').read(): return f.say('its threads are in', to)
+        f.say('no threads from', how[:3], (r.stdout + r.stderr).strip()[-200:])
+def beats(f):  # the app's own lines: (clock, seconds since its main thread had a turn, main's processor seconds, all of them)
+    try: t = open(f.box + 'beat.txt').read()
+    except OSError: return []
+    return [tuple(map(float, m)) for m in re.findall(r'(?m)^(\S+) main (\S+) s ago, used (\S+) of (\S+)$', t)]
+def freeze():  # the TV out and known to be: three dimmed keys, and what the app's main thread does after each. FZ_ARGS, FZ_LATE, FZ_QUIET
+    args, late, quiet = os.environ.get('FZ_ARGS', '').split(), float(os.environ.get('FZ_LATE', '7.5')), os.environ.get('FZ_QUIET') == '1'
+    get('/reset'); get('/set?play=S2E9'); f = Film('30-freeze'); f.launch(0, '-beat', 'YES', *args); f.wait('^Pause$', 25); time.sleep(6); f.screen('the Remote, an episode on')
+    at = {k: (f.find(rx) or [None])[0] for k, rx in (('Home', '^Home$'), ('Up', '^Up$'), ('Next', '^(Next episode|Next$)'))}; f.say('the keys stand at', {k: e and e[2:4] for k, e in at.items()})
+    stop, spells = threading.Event(), []
+    def watch():  # a main thread with no turn for 1.5 s: its threads at once, and again 10 s and 30 s on
+        since, took = None, 0
+        while not stop.is_set():
+            b = beats(f)[-1:]
+            if b and time.time() - b[0][0] < 3 and b[0][1] > 1.5:
+                if since is None: since, took = b[0][0] - b[0][1], 0; f.say(f'ITS MAIN THREAD HAS HAD NO TURN since {since - f.t0:.2f}')
+                if took < 3 and time.time() - since > (0, 10, 30)[took]: took += 1; threads(f, f'stall-{len(spells) + 1}-{took}')
+            elif b and since is not None and b[0][1] < .5: spells.append((since - f.t0, b[0][0] - b[0][1] - f.t0)); f.say(f'and has one again: {spells[-1][1] - spells[-1][0]:.2f} s without'); since = None
+            time.sleep(.25)
+    w = threading.Thread(target=watch, daemon=True); w.start()
+    get('/set?tv=going'); f.say('the TV is gone'); f.tap('^Pause$', rest=0); said(f, 'pause pressed'); follow(f, SAYS + '|^Pause$|^Play$', 2.5)
+    f.tap('^Forward 10', rest=0, most=2); said(f, 'a skip pressed'); time.sleep(1.5); f.tap('^Home$', rest=0, most=2); said(f, 'Home pressed, not known yet')
+    known, end = None, time.time() + 40
+    while not known and time.time() < end: known = (f.find('Can.t reach the TV') and time.time()) or None; time.sleep(.2)
+    f.say('DECLARED OUT' if known else 'NOT declared out in 40 s'); known = known or time.time(); f.screen('known by now')
+    time.sleep(max(0, known + late - time.time()))
+    for k, e in at.items():
+        if not e: f.say('NOT there before the TV went:', k); continue
+        t = time.time(); f.say(f'PRESSES the dimmed {k}, {t - known:.2f} s after it was declared out'); f.touch(e); f.say('  up')
+        end = time.time() + (6 if quiet else 1)
+        while time.time() < end: time.sleep(.1)
+        if not quiet: f.screen('after ' + k)
+        end = time.time() + 150
+        while time.time() < end and (beats(f)[-1:] or [(0, 0)])[0][1] > 1: time.sleep(.25)
+        b = [x for x in beats(f) if x[0] >= t]; worst = max(b, key=lambda x: x[1], default=None)
+        f.say(f'after {k}: the longest without a turn {worst[1]:.2f} s, over at {worst[0] - known:.2f} s after it was declared out' if worst else 'NO LINE from the app')
+    f.screen('after the three'); time.sleep(3); threads(f, 'at-rest-with-the-TV-out'); stop.set(); w.join(5); f.say('SPELLS without a turn', [(round(a, 2), round(b, 2)) for a, b in spells])
+    get('/set?tv=on'); f.say('the TV is back'); time.sleep(8); f.screen('back')
+    try: open(f'{OUT}/beat.log', 'w').write(f'film from {f.t0:.2f}, declared out at {known:.2f}\n' + open(f.box + 'beat.txt').read())
+    except OSError: f.say('no lines from the app')
+    f.end()
 def gonemusic():  # the same on Music
     get('/reset'); get('/set?song=0'); f = Film('17-gonemusic'); f.launch(2); f.wait('^Pause$', 25); time.sleep(6); f.screen('Music, a song on')
     get('/set?tv=going'); f.say('the TV is gone'); f.tap('^Pause$', rest=0); said(f, 'pause pressed'); follow(f, SAYS + '|^Pause$|^Play$', 2.5)
@@ -359,8 +406,8 @@ def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open a
         f.scroll(up=False); f.scroll(up=False); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
     f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.scroll(up=False); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
-ALL = dict(closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
-for p in PARTS or ALL:
+ALL = dict(freeze=freeze, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
+for p in PARTS or [k for k in ALL if k != 'freeze']:
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)
     try: open(f'{OUT}/{p}-{POSE}-tv.log', 'w').write(open('/tmp/tv-evening.log').read())
