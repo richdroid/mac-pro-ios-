@@ -456,16 +456,19 @@ final class TVModel {
     }
     // A step only the TV can have taken, on the line of the very throw that was said not to have reached it: it has it. The words
     // and their key go here, not at the picture some seconds later: a press on the key in between was a press over nothing.
-    private func wordsGo(_ by: String) {
-        guard let st = starting, st.failed, st.againWhy != nil else { return }
+    // All in one change: with the note gone and the failure still standing, for one drawing, the lip had "Didn’t start" to say, and
+    // then held it its 1.5 s over a start on its way.
+    private func wordsGo(_ by: String, step: String? = nil) {
+        guard var st = starting, st.failed, st.againWhy != nil else { return }
         failure = nil; unheardEnd = nil; endedLost = false
-        starting?.note = nil; starting?.againWhy = nil; starting?.unheard = false
-        withAnimation(.easeOut(duration: 0.25)) { starting?.failed = false }
+        st.note = nil; st.againWhy = nil; st.unheard = false; st.failed = false
+        if let step, st.phase != step { st.phase = step; st.phaseAt = Date() }
+        withAnimation(.easeOut(duration: 0.25)) { starting = st }
         HandLog.note("the TV has it after all (\(by)): the failure's words go, the start goes on")
     }
     private func startPhaseNow(_ p: String) {
         guard starting != nil else { return }
-        if OutRule.tookIt(p) { wordsGo(p) }
+        if OutRule.tookIt(p) { wordsGo(p, step: p) }
         if ["retry", "again", "covered"].contains(p) { starting?.tryKind = p; if p == "retry" { starting?.tries += 1 } }
         if starting?.phase != p { starting?.phaseAt = Date() }
         starting?.phase = p
@@ -804,7 +807,7 @@ final class TVModel {
         if !st.unheard, sendOut != nil, sendOut == startingTarget?.lineage {
             guard tvReadAt > f.at else { return }
             let ref = startingTarget?.item.stremioRef, its = s.starting.flatMap { $0.imdb == ref?.imdb ? $0.phase : nil }
-            startPhaseNow(its ?? "start"); wordsGo("the TV answers again")
+            wordsGo("the TV answers again", step: its ?? "start")
             return
         }
         // A start since the throw that ended badly may be this one; one that ended well and isn't on the TV as this film is
@@ -936,7 +939,10 @@ final class TVModel {
     // agrees, or when a reading taken after the press says otherwise. Never on a timer alone, since the TV can take a few
     // seconds to say, and a glyph that flips back makes him press again (r17: two presses, and the phone said the
     // opposite of the TV). Eight seconds at most.
-    private(set) var playHeld: (playing: Bool, at: Date)?
+    private(set) var playHeld: (playing: Bool, at: Date)? { didSet { if playHeld == nil, let h = oldValue { stood = h.playing ? nil : (h.at, Date()) } } }
+    // A press the clock stood still under, let go of, and when: with the TV found to be out in that moment, it stands where it
+    // stood, and doesn't leap on by the seconds the press went unanswered.
+    @ObservationIgnored private var stood: (at: Date, over: Date)?
     func holdPlay(_ playing: Bool) {
         let at = Date()
         playHeld = (playing, at)
@@ -1067,15 +1073,15 @@ final class TVModel {
     // second press, and that skipped two (audit 12-22, item 1). Every press still sends its own key, so two on purpose skip
     // two: the hold then waits for as many changes as there were presses, or for a change and 1.5 s with no other press and
     // 1.2 s with no other change, so the song in the middle of two presses isn't lit for a moment (gates A and B on r31).
-    struct Skip { let began: Date; var last: Date; var presses: Int; var seen: Int; var was: TVStatus.Music; var changed = Date.distantPast }
-    private(set) var skipping: Skip?
+    struct Skip { let began: Date; var last: Date; var presses: Int; var seen: Int; var was: TVStatus.Music; let doubted: Bool; var changed = Date.distantPast }
+    private(set) var skipping: Skip? { didSet { if skipping == nil, let k = oldValue { stood = (k.began, Date()) } } }
     private static func songKey(_ m: TVStatus.Music) -> String { m.title + "\u{1}" + m.artist }
     // Answers which hold the press belongs to, so a key that fails takes back only its own press.
     private func holdSkip() -> Date? {
         guard !staleStatus, starting == nil, !videoIsCurrent, let m = nowMusic, !m.title.isEmpty else { return nil }
         let now = Date()
         if var k = skipping { k.presses += 1; k.last = now; skipping = k; return k.began }
-        skipping = Skip(began: now, last: now, presses: 1, seen: 0, was: m)
+        skipping = Skip(began: now, last: now, presses: 1, seen: 0, was: m, doubted: reachDoubted)
         PicLog.note("skip held from \(m.title)")
         // Read again soon and often until the song changes: at about 0.5, 1 and 2 s, then once a second.
         Task { [weak self] in
@@ -1382,7 +1388,9 @@ final class TVModel {
     // picture); the first fresh reading lands it with the keys in one update.
     func barMusic(_ m: TVStatus.Music) -> TVStatus.Music {
         // A song skipped: the bar at its start and still, until the TV names the next (skipping).
-        if skipping != nil { return TVStatus.Music(title: m.title, artist: m.artist, album: m.album, art: m.art, playing: false, position: 0, duration: m.duration, sampledAt: m.sampledAt) }
+        // With the TV in doubt as it was pressed, it stops where it was: 0:00 for the four seconds until the words came, and then
+        // back to where the song had been, was a song skipped and unskipped.
+        if let k = skipping { return TVStatus.Music(title: m.title, artist: m.artist, album: m.album, art: m.art, playing: false, position: !k.doubted ? 0 : m.playing ? m.position + max(0, k.began.timeIntervalSince1970 * 1000 - m.sampledAt) : m.position, duration: m.duration, sampledAt: m.sampledAt) }
         // The TV out of reach: the clock stands where it was as it went.
         if let outAt, m.playing, !staleStatus {
             return TVStatus.Music(title: m.title, artist: m.artist, album: m.album, art: m.art, playing: false, position: m.position + max(0, outAt.timeIntervalSince1970 * 1000 - m.sampledAt), duration: m.duration, sampledAt: m.sampledAt)
@@ -1649,7 +1657,9 @@ final class TVModel {
     @ObservationIgnored private var screenGoes: Task<Void, Never>?
     private func screenFollows() {
         let out = Self.tvOut(self)
-        if !out { outAt = nil } else if outAt == nil { outAt = Date() }
+        if !out { outAt = nil } else if outAt == nil {
+            outAt = stood.flatMap { Date().timeIntervalSince($0.over) < 0.5 ? $0.at : nil } ?? Date()
+        }
         #if os(iOS)
         guard out != screenOut else { return }
         screenOut = out

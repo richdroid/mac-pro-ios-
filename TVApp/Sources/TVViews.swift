@@ -416,6 +416,8 @@ private struct StatusFollower: View {
             .onChange(of: symbol, initial: true) { _, s in if s != playingSymbol { playingSymbol = s } }
             // What's on has changed: where he is in what was on has too.
             .onChange(of: model.status.map(TVModel.faceKey)) { was, _ in if was != nil { WatchFresh.onChanged() } }
+            // Heard from again: a Watch that had nothing to show asks at once, not at his next pull.
+            .onChange(of: model.reachable) { _, back in if back { WatchFresh.ask() } }
             // The one picture behind every page follows what's on.
             .task(id: model.ambienceArt) {
                 await AmbienceStore.shared.show(model.ambienceArt)
@@ -3678,7 +3680,10 @@ struct Transport: View {
         // Moved frame by frame (TurnOpacity), as the picture is: a plain opacity ran on by itself while the main thread was
         // stuck after the first reading, and the keys stood full over a picture that hadn't begun to turn (gate A on r22, A:
         // upright 14.230 s, keys 74-78 % with the picture at 0 %; sideways 11.677 s).
-        .modifier(TurnOpacity(p: connecting || (!song && failed) ? 0.4 : 1))
+        // Not again under a TV that is out: the whole page is dimmed once then (outDim), and twice over this row stood at a seventh
+        // beside a pad at a third.
+        .modifier(TurnOpacity(p: !TVModel.tvOut(model) && (connecting || (!song && failed)) ? 0.4 : 1))
+        .settledAnimation(PictureTurn.curve, value: TVModel.tvOut(model), evenQuiet: true)
         .keysStill(connecting)
         // The first reading's turn too (evenQuiet), on the picture's curve, with ⏯'s glyph turning on the same curve: snapped
         // in that reading's quiet, and held 0.3 s for the glyph, the row went grey to full in one frame while the picture was
@@ -4411,8 +4416,8 @@ struct DiscoverColumn: View {
         // low: open-realshow-upright 12.293-12.83 s).
         if rows.isEmpty {
             Group {
-                if store.loading || (!store.rows.isEmpty && !computeRows().isEmpty) { VStack(alignment: .leading, spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf(headed: true) } } }
-                else if store.failed { ContentUnavailableView(TVModel.unreachedWord, systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                if store.failed { ContentUnavailableView(TVModel.unreachedWord, systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                else if store.loading || (!store.rows.isEmpty && !computeRows().isEmpty) { VStack(alignment: .leading, spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf(headed: true) } } }
                 else { ContentUnavailableView.search }
             }
             .frame(maxWidth: .infinity)

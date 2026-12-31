@@ -64,6 +64,9 @@ final class BrowseStore: ObservableObject {
     @Published var query = ""
     @Published var loading = false
     @Published var failed = false
+    // What was asked when it failed: its words stay up while the same is asked again. They came and went with every ask, the
+    // waiting shapes running for 20 s in between, on a phone that had nothing kept and a Mac that said nothing.
+    private var failedFor: String?
     // Whether a load has ever been asked for: until then the page is waiting, not empty.
     @Published private(set) var asked = false
     private var loadedFor: String?
@@ -159,7 +162,7 @@ final class BrowseStore: ObservableObject {
         // Set only when they change: every assignment redraws every shelf that watches this store.
         if !asked { asked = true }
         if !loading { loading = true }
-        if failed { failed = false }
+        if failed, failedFor != q { failed = false }
         // Only the newest request gets to say it has finished.
         defer { if mine == generation { if loading { loading = false }; inFlight = nil } }
         // Its own task, so unfolding, which replaces the view that asked, doesn't cancel it for the view that's waiting.
@@ -184,8 +187,10 @@ final class BrowseStore: ObservableObject {
             if loadedFor != q, !(fromDisk && q.isEmpty) { if !rows.isEmpty { rows = [] }; loadedFor = nil }
             if fromDisk, q.isEmpty, stillMissing(), keptSince != keptDate { keptSince = keptDate }
             if failed != rows.isEmpty { failed = rows.isEmpty }
+            failedFor = failed ? q : nil
             return
         }
+        if failed { failed = false }
         // The same list again (a revisit after a minute) changes nothing on screen, so it isn't set again.
         if decoded != rows { rows = decoded }
         loadedFor = q; loadedAt = Date(); fromDisk = false; missSince = nil
@@ -497,8 +502,8 @@ struct BrowseColumn: View {
                 if part != .right { OpensSearchField().padding(.horizontal, 20) }
                 if store.rows.isEmpty && part != .right {
                     Group {
-                        if store.loading { VStack(spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf() } } }
-                        else if store.failed { ContentUnavailableView(TVModel.unreachedWord, systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                        if store.failed { ContentUnavailableView(TVModel.unreachedWord, systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                        else if store.loading { VStack(spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf() } } }
                         else { ContentUnavailableView.search }
                     }
                     .frame(maxWidth: .infinity).padding(.top, 60)

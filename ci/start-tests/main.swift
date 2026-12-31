@@ -493,6 +493,7 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
         if at > 1 { check(m.starting?.failed == false && m.starting?.note == nil, "still out: the TV's first step takes the words away (\(out(m)))") }
         m.tryAgain(); await pause(0.05); check(m.starting?.failed == false, "still out: pressed \(when), the words go")
         for _ in 0..<40 where HandFeel.felt.last != "landed" { await pause(0.05); await m.load() }
+        check(m.wordless == 0, "still out: the words and the failure go in one change (\(m.wordless))")
         check(began == 1 && starts == 1, "still out: \"Try again\" \(when) starts nothing a second time (\(began) starts)")
         check(out(m) == "landed", "still out: pressed \(when), it lands once (\(out(m)))")
     }
@@ -505,6 +506,7 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     do {
         let m = threw { _ in await pause(1.2); TVBridge.tv.session = clipOn() }
         await pause(0.3); m.startTVDown("tv-offline"); await pause(0.1); await m.load()
+        check(m.wordless == 0, "a video still out: the words and the failure go in one change (\(m.wordless))")
         check(m.starting?.failed == false && m.starting?.note == nil, "a video still out, the TV back: the words go, it is on its way (\(out(m)))")
         TVBridge.tv.online = false; m.startTVDown("tv-offline"); m.tryAgain(); await pause(0.1); TVBridge.tv.online = true
         check(m.starting?.failed == false && TVBridge.plain.count == 1, "a video still out: \"Try again\" sends nothing more (\(TVBridge.plain.count) sends)")

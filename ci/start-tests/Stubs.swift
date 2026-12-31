@@ -130,7 +130,12 @@ enum TVBridge {
     static let unreachedWord = "Can’t reach the TV", lostWord = "That didn’t reach the TV", coveredWord = "Something else is on"
     // `cleared`: how often the start was let go, a frame of it or for good.
     var cleared = 0
-    var starting: Starting? { didSet { if starting == nil, oldValue != nil { cleared += 1 } } }
+    var starting: Starting? { didSet {
+        if starting == nil, oldValue != nil { cleared += 1 }
+        // A failure with its words taken from under it: drawn once like that, the lip says "Didn’t start" of a start on its way.
+        if let s = starting, s.failed, s.note == nil, oldValue?.failed == true, oldValue?.note != nil { wordless += 1 }
+    } }
+    var wordless = 0
     var startingTarget: FlickTarget?, startingAvoid: Set<String> = [], shelfStart: Task<Void, Never>?, resend: ((Resend) -> Void)?
     var startFlick: String?, calledOff = false
     var status: TVStatus?, staleStatus = false, reachable = true, endedLost = false, startOpen = false, away = false, mirrorLive = true

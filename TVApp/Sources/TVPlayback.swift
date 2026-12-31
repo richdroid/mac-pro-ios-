@@ -1264,7 +1264,8 @@ struct EpisodesKey: View {
     private var panel: EpisodesPanel { EpisodesPanel.shared }
     struct Which: Equatable { var short: String, line: String, live: Bool }
     var which: Which? {
-        if let st = model.starting, !st.played {
+        // One that has failed starts nothing: the key is again that of what's on.
+        if let st = model.starting, !st.played, !st.failed {
             guard let line = st.line, line.hasPrefix("S") else { return nil }
             return Which(short: Self.short(line), line: line, live: false)
         }
