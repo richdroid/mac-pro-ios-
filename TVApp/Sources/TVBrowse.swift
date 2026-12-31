@@ -292,6 +292,13 @@ final class BrowseStore: ObservableObject {
     // What's on has changed: asked once its turn is over, so new rows never redraw a page in the middle of it, and however
     // lately it was asked before (an episode begun just after another ended was skipped by the minute's rule).
     static func onChanged() { changed = true; ask(after: 3) }
+    // Heard from again. A Watch with nothing to show asks at once and afresh, past the asks still waiting on a silence (20 s each);
+    // it stood empty until he pulled it down.
+    static func back() {
+        let home = BrowseStore.shared(.stremio), shelves = BrowseStore.discover(UserDefaults.standard.string(forKey: "watchKind") ?? "movie")
+        guard home.rows.isEmpty || shelves.rows.isEmpty else { ask(); return }
+        Task { async let lead: Void = home.loadHome(force: true); await shelves.load(force: true); await lead }
+    }
     static func ask(after: Double = 0) {
         guard task == nil else { return }
         task = Task {

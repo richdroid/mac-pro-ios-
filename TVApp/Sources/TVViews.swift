@@ -416,8 +416,7 @@ private struct StatusFollower: View {
             .onChange(of: symbol, initial: true) { _, s in if s != playingSymbol { playingSymbol = s } }
             // What's on has changed: where he is in what was on has too.
             .onChange(of: model.status.map(TVModel.faceKey)) { was, _ in if was != nil { WatchFresh.onChanged() } }
-            // Heard from again: a Watch that had nothing to show asks at once, not at his next pull.
-            .onChange(of: model.reachable) { _, back in if back { WatchFresh.ask() } }
+            .onChange(of: model.reachable) { _, back in if back { WatchFresh.back() } }
             // The one picture behind every page follows what's on.
             .task(id: model.ambienceArt) {
                 await AmbienceStore.shared.show(model.ambienceArt)

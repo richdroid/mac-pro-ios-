@@ -251,6 +251,13 @@ struct TitleRoute: Hashable { let id: UUID }
         // No answer at all (the Mac or the launcher's link out of reach) is said apart from an answer with nothing in it.
         if let l, !l.isEmpty { set(l) } else { noStreams = true; streamsUnreachable = l == nil }
     }
+    // The TV back in reach: what the page said of that goes with the lip's words and the keys, and what couldn't be asked for is
+    // asked for. "Can’t reach the TV" stood on under a lip with the episode playing, and "Couldn’t get streams" for good.
+    func backInReach(_ model: TVModel) {
+        if note?.text == TVModel.unreachedWord { withAnimation(.easeOut(duration: 0.2)) { note = nil } }
+        if isSeries, meta == nil, episodesFailed, !episodesEmpty { Task { await loadEpisodes(model) } }
+        else if noStreams, streamsUnreachable { Task { await findStreams(again: true) } }
+    }
     private func set(_ l: [StremioStream]) {
         // One frame, no stagger: the list is laid out whole.
         var t = Transaction(); t.disablesAnimations = true
@@ -429,14 +436,7 @@ struct TitlePage: View {
             else { st.failedAt = .distantPast }
             st.letGo += 1
         }
-        // The TV back in reach: what the page said of that goes with the lip's words and the keys, and what couldn't be asked for is
-        // asked for. "Can’t reach the TV" stood on under a lip with the episode playing, and "Couldn’t get streams" for good.
-        .onChange(of: TVModel.tvOut(model)) { _, out in
-            guard !out else { return }
-            if st.note?.text == TVModel.unreachedWord { withAnimation(.easeOut(duration: 0.2)) { st.note = nil } }
-            if st.isSeries, st.meta == nil, st.episodesFailed, !st.episodesEmpty { Task { await st.loadEpisodes(model) } }
-            else if st.noStreams, st.streamsUnreachable { Task { await st.findStreams(again: true) } }
-        }
+        .onChange(of: TVModel.tvOut(model)) { _, out in if !out { st.backInReach(model) } }
         .onChange(of: model.starting) { was, now in goOver(now ?? was.flatMap { $0.token == model.landedToken ? $0 : nil }) }
         .onChange(of: st.chosen) { _, _ in readyTick() }
         .onChange(of: model.starting?.failed) { _, f in
