@@ -99,12 +99,15 @@ if t:
 # are at places known from the films, folded and upright.
 finger() { local at=""; [ "$1" = 'Button "Stop"' ] && case $POSE in up) at="0.668 0.804";; folded) at="0.635 0.872";; esac
   [ -n "$at" ] || at=$(spot "$1" ${3:-1}); [ -n "$at" ] || { say "no $1 on the screen"; return 1; }; set -- "$1" "${2:-0.08}" $at; touch_ $3 $4 $2; say "finger on $1 at $3 $4, $2 s"; }
-touch_() { T 30 $D "$DEVICE" touch $1 $2 $3; }
+# (30 s wasn't always enough on a busy machine: the finger was taken away before it had touched, and "one touch" was still written.
+# The display is told, which saves it looking at pictures of both first.)
+shown() { [ $POSE = folded ] && echo outer || echo inner; }
+touch_() { local r; T 90 $D "$DEVICE" --display $(shown) touch $1 $2 $3; r=$?; say "touch at $1 $2: $([ $r = 0 ] && echo landed || echo "FAILED $r")"; return $r; }
 slide() { local to; case $POSE in up) to="0.183 0.652 0.1 0.84 0.652 0.4 1";; folded) to="0.124 0.872 0.1 0.72 0.872 0.4 1";;
   *) to=$(spot '"Stop the alarm"' | python3 -c "
 import sys; t=sys.stdin.read().split()
 if t: x,y,w,h=map(float,t); l=x-w/2; print('%.4f %.4f 0.1 %.4f %.4f 0.4 1'%(l+w*0.11,y,l+w*0.97,y))");; esac
-  [ -n "$to" ] || { say "no slider"; return 1; }; T 30 $D "$DEVICE" path $to; say "slid Stop: $to"; }
+  [ -n "$to" ] || { say "no slider"; return 1; }; T 90 $D "$DEVICE" --display $(shown) path $to && say "slid Stop: $to"; }
 # Stop on the iPhone's own alarm, at its place in the films; open flat by its words (slow).
 alarm_stop() { case $POSE in up) touch_ 0.912 0.062 0.08;; folded) touch_ 0.76 0.096 0.08;; *) hand press Stop; return;; esac; say "finger on the iPhone alarm's Stop"; }
 few() { local k; for k in 1 2 3; do shot $N-$1-$k; done; }
