@@ -161,7 +161,7 @@ struct MacSettings: View {
                 }
                 .disabled(logSending)
             }
-        } header: { Text("Behaviour") } footer: { Text(AlertSettings.note) }
+        } header: { Text("Behavior") } footer: { Text(AlertSettings.note) }
         Section {
             LabeledContent("Address", value: URL(string: model.address)?.host ?? "Not set")
             Button("Change connection") { connecting = true }

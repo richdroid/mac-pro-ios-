@@ -43,7 +43,7 @@ enum MacReply {
         switch why {
         case .restarting: return "the Mac dashboard is restarting"
         case .away: return "can’t reach the Mac"
-        case .stranger: return "the Mac doesn’t recognise this iPhone"
+        case .stranger: return "the Mac doesn’t recognize this iPhone"
         case .offline: return "this iPhone is offline"
         case .busy: return "the Mac is too busy to answer"
         case .live, .waiting, .slow: return unsent ? "it didn’t get through to the Mac" : "the Mac didn’t answer"
@@ -99,7 +99,7 @@ enum APIError: LocalizedError {
     // Turned away at the door. It is a stranger's only once Reach says so: the Mac's dashboard turns his own iPhone away
     // too, for up to a minute after it restarts, until Tailscale has told it who he is.
     static func door(_ why: LinkState) -> String {
-        why == .stranger ? "The Mac didn’t recognise this iPhone’s Tailscale account." : "The Mac isn’t letting this iPhone in yet, as it does for a moment after its dashboard restarts. Try again in a minute."
+        why == .stranger ? "The Mac didn’t recognize this iPhone’s Tailscale account." : "The Mac isn’t letting this iPhone in yet, as it does for a moment after its dashboard restarts. Try again in a minute."
     }
     static func say(_ code: Int) -> String {
         switch code {

@@ -129,13 +129,13 @@ func wire(_ log: Log, second: Double = 0.15, _ carry: @escaping Wire.Carry) -> W
 
         s = LinkSense(now: zero)
         for i in 0..<30 { s.turnedAway(403, at(Double(i))) }
-        t.check("30 s of 403: this iPhone isn't recognised", s.state(at(30)) == .stranger)
+        t.check("30 s of 403: this iPhone isn't recognized", s.state(at(30)) == .stranger)
 
         s = LinkSense(now: zero, known: true)
         for i in 0..<40 { s.turnedAway(403, at(Double(i))) }
         t.check("40 s of 403 to an iPhone it has let in before: its dashboard has just restarted", s.state(at(40)) == .restarting)
         for i in 40..<95 { s.turnedAway(403, at(Double(i))) }
-        t.check("95 s of it: not recognised after all", s.state(at(95)) == .stranger)
+        t.check("95 s of it: not recognized after all", s.state(at(95)) == .stranger)
         t.check("one answer, and the Mac knows this iPhone", { var q = LinkSense(now: zero); q.answered(at(1)); return q.known }())
 
         s = LinkSense(now: zero); s.path(online: false)
@@ -235,8 +235,8 @@ func wire(_ log: Log, second: Double = 0.15, _ carry: @escaping Wire.Carry) -> W
         t.check("a speaker no longer paired", said(404, #"{"ok":false,"say":"That speaker isn’t paired with the Mac any more."}"#) == "That speaker isn’t paired with the Mac any more.")
         t.check("a folder deleted is known to be gone", { if case .gone(let w) = APIError.reply(404, d(#"{"error":"That folder isn’t there any more.","gone":true}"#)) { return w == "That folder isn’t there any more." }; return false }())
         t.check("a 403 with its reason", said(403, #"{"error":"Needs admin: run it on the Mac.","command":"x"}"#) == "Needs admin: run it on the Mac.")
-        t.check("the door's 403: never a stranger before Reach says so", { let w = said(403, "Open this through Tailscale"); return w.contains("restarts") && !w.contains("recognise") }())
-        t.check("and then it is", APIError.door(.stranger).contains("recognise"))
+        t.check("the door's 403: never a stranger before Reach says so", { let w = said(403, "Open this through Tailscale"); return w.contains("restarts") && !w.contains("recognize") }())
+        t.check("and then it is", APIError.door(.stranger).contains("recognize"))
         t.check("an unknown action", said(404, #"{"error":"unknown action"}"#).hasPrefix("The Mac can’t do that yet"))
         t.check("a dashboard on its way back", said(502, "") == APIError.say(502) && said(503, #"{"error":"x","reason":"bridge-restarting"}"#) == APIError.say(503))
 
