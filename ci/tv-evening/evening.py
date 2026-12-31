@@ -408,6 +408,20 @@ def resume():  # a page open while the TV leaves what it plays part-way: "Resume
     e = f.find('^The Night Ferry', top=.2)
     if e: f.touch(e[0]); time.sleep(4); at('a film, half seen'); get('/set?film=0.3'); time.sleep(6); at('the film on'); leaves('the film')
     f.end()
+def start():  # what a start costs, no film running: the app as he opens it, with the films' own notes on, and another app for scale; then its threads
+    log = open(f'{OUT}/start-{POSE}.txt', 'w')
+    def say(*a): print('start', *a, flush=True); log.write(' '.join(map(str, a)) + '\n'); log.flush()
+    secs = lambda t: sum(float(x) * 60 ** i for i, x in enumerate(reversed(t.split(':')))) if t else None
+    notes = ['-handLog', 'YES', '-flickFeel', 'YES', '-beat', 'YES', '-swipeLog', 'YES']
+    for what, app, more in (('the app', APP, []), ('the app, again', APP, []), ('the app, the films\' notes on', APP, notes), ('Settings', 'com.apple.Preferences', []), ('Settings, again', 'com.apple.Preferences', []), ('the app, a third time', APP, [])):
+        sh('xcrun', 'simctl', 'terminate', U, app); time.sleep(6); t0 = time.time(); r = sh('xcrun', 'simctl', 'launch', U, app, *(['-address', BASE, '-tab', '3'] if app == APP else []), *more); pid = r.stdout.strip().split(' ')[-1]; came = time.time() - t0; was = []
+        while time.time() - t0 < 20:
+            c = pid.isdigit() and secs(sh('ps', '-o', 'time=', '-p', pid).stdout.strip()); was.append((round(time.time() - t0, 1), c)); time.sleep(.9)
+        say(what, f'| launched after {came:.1f} s | seconds since: its processor seconds', ' '.join(f'{a}: {b}' for a, b in was), '| load', round(os.getloadavg()[0], 1), 'of', os.cpu_count())
+    sh('xcrun', 'simctl', 'terminate', U, APP); time.sleep(5); w = subprocess.Popen(['sample', 'TV', '9', '-wait', '-mayDie', '-file', f'{OUT}/start-threads-{POSE}.txt'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1)
+    sh('xcrun', 'simctl', 'launch', U, APP, '-address', BASE, '-tab', '3')
+    try: w.wait(120)
+    except subprocess.TimeoutExpired: w.kill(); say('no threads')
 def standing(f, since):  # where the app's own watch found its main thread, at the longest spell without a turn since then
     try: t = open(f.box + 'stacks.txt').read()
     except OSError: return 0, ''
@@ -559,8 +573,8 @@ def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open a
         f.scroll(up=False); f.scroll(up=False); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
     f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.say('pulls the keyboard down'); f.drag(.3, .45, .3, .97, .5); time.sleep(1.5); f.scroll(up=False); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
-ALL = dict(hang=hang, empty=empty, freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, resume=resume, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
-for p in PARTS or [k for k in ALL if k not in ('freeze', 'hammer', 'first')]:
+ALL = dict(start=start, hang=hang, empty=empty, freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, resume=resume, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
+for p in PARTS or [k for k in ALL if k not in ('start', 'freeze', 'hammer', 'first')]:
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)
     try: open(f'{OUT}/{p}-{POSE}-tv.log', 'w').write(open('/tmp/tv-evening.log').read())
