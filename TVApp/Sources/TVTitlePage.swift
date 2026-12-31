@@ -58,6 +58,8 @@ struct TitleRoute: Hashable { let id: UUID }
     @ObservationIgnored var failWord = "Didn’t start"
     // Opened for another choice after a start failed: the streams that didn't start come set apart.
     init(_ t: FlickTarget) { target = t; failed = t.avoid; picked = t.chosen }
+    // What the TV leaves after this is news to the card this page was opened with (TVModel.leftSpot).
+    @ObservationIgnored private let opened = Date()
 
     var ref: (type: String, imdb: String, video: String?)? { target.send == nil && !item.isYouTube && target.source == .stremio ? item.stremioRef : nil }
     var isSeries: Bool { ref?.type == "series" }
@@ -65,8 +67,12 @@ struct TitleRoute: Hashable { let id: UUID }
     var video: String? { guard let r = ref else { return nil }; return r.type == "series" ? episode?.id : r.imdb }
     var playedKey: String { guard let r = ref else { return "" }; return r.imdb + "/" + (r.type == "series" ? video ?? "" : "") }
     var cardItem: MediaItem {
-        guard let r = ref, r.type == "series", let e = episode else { return item }
-        let p = e.id == r.video ? item.progress : (ShelfSend.progress(MediaItem(title: item.title, subtitle: "", art: item.art, id: NextUp.link(r.imdb, e.id), kind: "series")))
+        guard let r = ref, r.type == "series", let e = episode else {
+            var i = item
+            if ref != nil, let p = TVModel.current?.leftSpot(item.title, nil, nil, since: opened) { i.progress = p }
+            return i
+        }
+        let p = TVModel.current?.leftSpot(item.title, e.season, e.episode, since: opened) ?? (e.id == r.video ? item.progress : ShelfSend.progress(MediaItem(title: item.title, subtitle: "", art: item.art, id: NextUp.link(r.imdb, e.id), kind: "series")))
         return MediaItem(title: item.title, subtitle: "S\(e.season) E\(e.episode)", art: item.art, id: NextUp.link(r.imdb, e.id), kind: "series", progress: p)
     }
     var progress: Double? { ref == nil ? nil : ShelfSend.progress(cardItem) }
@@ -366,6 +372,7 @@ struct TitlePage: View {
             model.titleGrounds.append(.init(id: groundID, tab: model.tab, art: st.item.art))
         }
         .onDisappear {
+            moves.on = false
             model.titleGrounds.removeAll { $0.id == groundID }
             if Hand.shared.lifted?.carry === carry { Hand.shared.lifted = nil }
         }
@@ -479,7 +486,7 @@ struct TitlePage: View {
         Task { @MainActor in
             while true {
                 await Hand.shared.free()
-                if carry.phase == .rest { break }
+                if carry.phase == .rest, !moves.on { break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             if st.thrownRow == e { st.thrownRow = nil }
@@ -495,7 +502,7 @@ struct TitlePage: View {
     // The moment between the TV taking it and the page going over: the card keeps what it says, or with the episode before it on
     // the TV, "Playing on the TV" dipped toward "Flick up to play" and came back.
     // The same as the TV goes on by itself: the page hears of it a turn after the reading that says so.
-    var goingOver: Bool { (following && wore.onTV && st.nextOnTV(model) != nil) || rowGoing }
+    var goingOver: Bool { (!choosingEpisode && carry.phase == .rest && wore.onTV && st.nextOnTV(model) != nil) || rowGoing }
     var rowGoing: Bool { st.thrownRow.map { e in model.starting.map { $0.played && isOf(e, $0) } ?? false } ?? false }
     // The page's words, under the card or beside it.
     func words<C: View>(@ViewBuilder _ content: () -> C) -> some View {
@@ -506,6 +513,12 @@ struct TitlePage: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .modifier(SoftTop())
                 .modifier(ToTop(ask: topAsked))
+                .onScrollPhaseChange { _, p in
+                    if p == .tracking || p == .interacting { moves.touched = Date() }
+                    guard moves.on != (p != .idle) else { return }
+                    moves.on = p != .idle
+                    if !moves.on { follow() }
+                }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { listRoom.rect = $0 }
                 // Where the page's words stop being seen: the tab bar's top, open upright.
                 .onGeometryChange(for: CGRect.self) { g in var r = g.frame(in: .global); r.size.height -= g.safeAreaInsets.bottom; return r } action: { seen.rect = $0 }
@@ -536,6 +549,11 @@ struct TitlePage: View {
                         // A frame on, so the rows it goes to are laid out.
                         try? await Task.sleep(nanoseconds: 50_000_000)
                         landOnRows(sp)
+                        // Again once they surely are, unless a finger has been on the page: where the page was shorter than the
+                        // list (no streams under it), the first went nowhere now and then, and the season stood at its first.
+                        let went = Date()
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        if moves.touched < went { landOnRows(sp) }
                     }
                 }
                 // Another season, from its header held at the top: from its own first row, or his episode when it is in it.
@@ -667,6 +685,8 @@ struct TitlePage: View {
     // The closed list, unseen, for the two frames in which the page goes to its top: taken away from under a page scrolled down
     // through it, the page was past its own end, came up empty and settled back with a bounce (folded, 0.25 s).
     @State private var listLeaving = false
+    // Whether the page is moving, and when a finger was last on it; kept without drawing anything.
+    private final class PageMoves { var on = false, touched = Date.distantPast }
     // Counted up to send the page to its top (ToTop).
     @State private var topAsked = 0
     // The list closes, by a pick or by its own row, and the page goes back to its top in the same move: left where the list had
@@ -1090,7 +1110,9 @@ struct TitlePage: View {
     // The TV gone on to its next episode by itself: a show's page nobody has chosen on goes with it, but never under his
     // hand. With the card in it, the next flick would have sent another episode than the one he picked up; with the list of
     // episodes open, it jumped to the TV's season and closed as he read it.
-    var following: Bool { !choosingEpisode && carry.phase == .rest }
+    // Nor under a finger moving the page: a long drag had its episode and its streams exchanged as they went by.
+    var following: Bool { FollowRule.may(listOpen: choosingEpisode, held: carry.phase != .rest, moving: moves.on) }
+    @State private var moves = PageMoves()
     func follow() {
         st.sawOnTV(model)
         guard following else { return }

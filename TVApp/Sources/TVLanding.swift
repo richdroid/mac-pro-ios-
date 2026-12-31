@@ -330,6 +330,8 @@ enum LeftRule {
 // the page goes on with the TV, as it does when he has chosen nothing. Never from under a throw on its way, nor once he has
 // ticked another stream for the episode he is looking at.
 enum FollowRule {
+    // Not under his hand: the list of episodes open, the card held, the page moving under a finger. Done once he has let go.
+    static func may(listOpen: Bool, held: Bool, moving: Bool) -> Bool { !listOpen && !held && !moving }
     static func follows(picked: Bool, played: Bool, throwing: Bool, ticked: Bool) -> Bool { !throwing && !ticked && (!picked || played) }
 }
 

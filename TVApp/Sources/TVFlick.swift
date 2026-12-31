@@ -623,17 +623,19 @@ struct ShelfFlick: ViewModifier {
         guard p.count == 3, let s = Int(p[1]), let e = Int(p[2]) else { return nil }
         return "S\(s) E\(e)"
     }
+    // Where a reading's film is by then. Playing, it has moved on since that reading, which the app keeps for as long as only its
+    // clock runs: counted on, as the lip counts it (gate B on r35, F2: 40 minutes on, another stream of it was sent with the old spot).
+    static func spot(_ s: TVStatus.Session, till: Date) -> Double? {
+        guard var at = s.position, let whole = s.duration, whole > 0 else { return nil }
+        if s.playing, let read = s.sampledAt { at += max(0, till.timeIntervalSince1970 * 1000 - read) }
+        return min(1, max(0, at / whole))
+    }
     // Where he is in it: the card's own, else Stremio's Continue watching (as the page's savedProgress).
     static func progress(_ item: MediaItem) -> Double? {
         guard let r = item.stremioRef else { return item.progress }
         // Left paused on the TV: where the TV says it is, to the second, before any list's older word (gate B on r33, E2: a
         // paused film thrown went without the spot the phone had in its hand, and began again).
-        if let m = TVModel.current, m.isOnTV(item, .stremio), let s = m.status?.session, var at = s.position, let whole = s.duration, whole > 0 {
-            // Playing, it has moved on since that reading, which the app keeps for as long as only its clock runs: counted on, as
-            // the lip counts it (gate B on r35, F2: 40 minutes on, another stream of it was sent with the old spot).
-            if s.playing, let read = s.sampledAt { at += max(0, Date().timeIntervalSince1970 * 1000 - read) }
-            return min(1, max(0, at / whole))
-        }
+        if let m = TVModel.current, m.isOnTV(item, .stremio), let s = m.status?.session, let p = spot(s, till: Date()) { return p }
         if let p = item.progress { return p }
         let row = BrowseStore.shared(.stremio).rows.first { $0.title == "Continue watching" }
         for i in row?.items ?? [] {

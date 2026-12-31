@@ -462,5 +462,9 @@ do {
     check([0, 0.6, 1.19].allSatisfy { seen(false, $0, most) == .wait } && seen(false, 1.2, most) == .kept, "none by then: the kept picture, never a longer wait")
     check(ScreenRule.look(out: true) <= 0.2 && ScreenRule.look(out: false) == 1, "out of reach it is looked for more often than a TV that is there")
 }
+// The page goes along with the TV once his hand is off it, never under it.
+for open in [false, true] { for held in [false, true] { for moving in [false, true] {
+    check(FollowRule.may(listOpen: open, held: held, moving: moving) == !(open || held || moving), "follow: list \(open), card \(held), moving \(moving)")
+} } }
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

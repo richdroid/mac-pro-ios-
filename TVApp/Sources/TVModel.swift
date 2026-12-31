@@ -1342,6 +1342,18 @@ final class TVModel {
     private(set) var between = false
     @ObservationIgnored private var betweenTask: Task<Void, Never>?
     var videoPlaying: Bool? { status?.session.map { $0.playing || between } }
+    // What has gone from the TV, and where it was left. Its open page offers that spot and throws it from there: it went on
+    // offering the one its card came with, "Resumes at 15:18" under an episode the TV had just played to its end.
+    @ObservationIgnored private var leftOn: (session: TVStatus.Session, spot: Double, at: Date)?
+    private func noteLeft(_ s: TVStatus) {
+        guard !staleStatus, s.online, let was = status?.session, was.pkg == "com.stremio.one", s.session.map({ Self.onWords($0) == Self.onWords(was) }) != true,
+              let spot = ShelfSend.spot(was, till: outAt ?? Date()) else { return }
+        leftOn = (was, spot, Date())
+    }
+    func leftSpot(_ title: String, _ season: Int?, _ episode: Int?, since: Date) -> Double? {
+        guard let l = leftOn, l.at > since, l.session.isShow(title), l.session.seasonEpisode?.season == season, l.session.seasonEpisode?.episode == episode else { return nil }
+        return l.spot
+    }
     private func noteBetween(_ s: TVStatus) {
         let was = status?.session, now = s.session
         let ran = !staleStatus && was?.playing == true && playHeld?.playing != false
@@ -2106,7 +2118,7 @@ final class TVModel {
                 NextUp.turnAt = Date()
                 PicLog.note("reading lands \(Self.faceKey(s))\(staleStatus ? " (first since opening)" : "")\(turnPass ? " from its turn" : "")")
             }
-            noteBetween(s)
+            noteBetween(s); noteLeft(s)
             status = s
             // No longer the kept reading, in the same breath as the reading itself: everything the kept reading decides on
             // screen (the kept picture, its dimming, the song's keys) turns with the wall below, from one start. Flipped at the

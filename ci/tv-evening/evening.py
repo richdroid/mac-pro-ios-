@@ -154,6 +154,8 @@ def lock():  # locked mid-film and back; the TV put to sleep and woken; the netw
     get('/set?screen=asleep'); f.say('the TV asleep'); time.sleep(4); f.screen('asleep'); f.tap('Turn.*on|^Power|Wake', rest=.3); f.screen('waking'); time.sleep(4.5); f.screen('awake')
     f.end()
 NEXT = 'Harbour Lights'  # the show Continue watching has first
+def nudge(f):  # a slow finger beside the rows: down a list by a row or two, never past it
+    x = dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; f.say('a little down'); hub('path', x, '.72', '-1', x, '.6', '.8', '1'); time.sleep(1.2)
 def row(f, rx):  # a row's still: its left end, wherever its middle is
     k = dict(top=.25, foot=.9 if POSE != 'open' else .97); e = f.wait(rx, 5, note=False, **k)
     for _ in range(3):  # under the fold of the page: brought up by a slow finger beside the rows
@@ -175,7 +177,7 @@ def pick():  # an episode chosen, the page after it; the list closed by its own 
 def back(f):  # the list closed by its own key, in sight however far down it stands
     f.scroll(); f.tap('^Close episodes', rest=2.5, most=3)
 def leavepage(f, rest=3):  # the system's own Back on a show's page: not among the names the app gives, so by its place
-    x, y = dict(openup=('.064', '.226'), closed=('.877', '.322'), open=('.927', '.291'))[POSE]; f.say('TAP Back at', x, y); f.touch(['', '', x, y]); time.sleep(rest)
+    x, y = dict(openup=('.062', '.19'), closed=('.894', '.294'), open=('.947', '.222'))[POSE]; f.say('TAP Back at', x, y); f.touch(['', '', x, y]); time.sleep(rest)
     if f.find('^Streams$'): f.say('NOT left: still the page')
 def rowfail():  # an episode thrown from its row that doesn't start; then one that does, and the card tapped back by the thrown row
     get('/reset'); f = Film('11-rowfail'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap(NEXT, rest=2.5)
@@ -376,8 +378,8 @@ def follows():  # the show's page while the TV goes on by itself: left alone, it
     get('/reset'); f = Film('34-follows'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2); get('/set?play=S2E9'); time.sleep(5); f.screen('the page on S2 E9, and it is on')
     def over(ep, why): get('/set?left=2'); f.say(f'the TV goes on to {ep} in 7 s:', why)
     over('S2 E10', 'nobody touches the page'); time.sleep(13); f.screen('on S2 E10?')
-    f.tap('^Episodes$', rest=2.5); f.scroll(up=False); f.screen('the list open, further down it'); over('S2 E11', 'the list open'); time.sleep(13); f.screen('the list where he left it?')
-    f.tap('^Close episodes', rest=0); time.sleep(3); f.screen('closed: on S2 E11?'); f.scroll()
+    f.tap('^Episodes$', rest=2.5); nudge(f); f.screen('the list open, a little further down it'); over('S2 E11', 'the list open'); time.sleep(13); f.screen('the list where he left it?')
+    f.tap('^Close episodes', rest=0, top=.1); time.sleep(3); f.screen('closed: on S2 E11?'); f.scroll()
     x, y = big(f); over('S2 E12', 'the card in his hand'); time.sleep(3); f.say('takes the card'); hub('path', x, y, '9', x, f'{float(y) + .012:.4f}', '.4', '1'); f.say('put back'); time.sleep(3); f.screen('on S2 E12?')
     w = threading.Thread(target=lambda: hub('path', '.5', '.75', '-1', '.5', '.55', '8', '0')); over('S2 E13', 'a finger dragging the page'); time.sleep(3); w.start(); w.join(); f.say('let go'); time.sleep(3); f.screen('on S2 E13?'); f.scroll()
     f.tap('^Episodes$', rest=2.5); f.tap('^(9|10|11|12|14|15)\\. ', rest=3, top=.3, foot=.9); f.screen('another episode picked'); over('S2 E14', 'another picked, not played'); time.sleep(13); f.screen('still the one he picked?')

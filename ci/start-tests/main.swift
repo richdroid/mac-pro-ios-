@@ -535,9 +535,36 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     check(PlainRule.joins(same: true, age: 29) && !PlainRule.joins(same: true, age: 31) && !PlainRule.joins(same: false, age: 1), "a line older than the Mac's own wait is dead: sent anew")
 }
 #endif
+// What the TV has gone on from, for the page that was open meanwhile: its card's spot, and where a throw of it begins.
+@MainActor func left() async {
+    let link = { (n: Int) in "stremio:///detail/series/tt1234567/tt1234567:2:\(n)" }
+    let meta = StremioMeta(episodes: (1...12).map { StremioEpisode(id: "tt1234567:2:\($0)", season: 2, episode: $0, name: "", thumb: "") })
+    // On it at 20 of 45 minutes, read `ago` seconds since; the card said a third in when the page was opened.
+    func on(_ n: Int, _ at: Double, ago: Double = 0, playing: Bool = true) -> TVStatus.Session {
+        .init(playing: playing, description: ["Harbour Lights"], position: at * 60_000, duration: 45 * 60_000, sampledAt: (Date().timeIntervalSince1970 - ago) * 1000, show: "Harbour Lights", season: 2, episode: n)
+    }
+    func page(_ m: TVModel) -> TitleState { TVModel.current = m; return TitleState(MediaItem(title: "Harbour Lights", id: link(9), kind: "series", progress: 0.34), meta, at: meta.episodes[8]) }
+    func goes(_ m: TVModel, to s: TVStatus) { m.noteLeft(s); m.status = s }
+    func spot(_ st: TitleState) -> Double { ShelfSend.progress(st.cardItem) ?? -1 }
+    var m = world(on(9, 20)), st = page(m)
+    check(abs(spot(st) - 20 / 45) < 0.001, "left: on the TV, the page's spot is the TV's (\(spot(st)))")
+    goes(m, to: TVStatus(session: nil))
+    check(abs(spot(st) - 20 / 45) < 0.001, "left: stopped at 20 minutes, the page and its throw go on from there, not from the card's third (\(spot(st)))")
+    let sent = ShelfSend.body(st.cardItem, s0, [s0], avoid: [], fromStart: false, spot: ShelfSend.progress(st.cardItem))
+    check(abs((sent["resume"] as? Double ?? -1) - 20 / 45) < 0.002, "left: and that is what is sent (\(sent))")
+    m = world(on(9, 44.9)); st = page(m); m.status = TVStatus(session: on(9, 44.9, ago: 10)); goes(m, to: TVStatus(session: on(10, 0)))
+    check(spot(st) >= 0.97, "left: played to its end and gone on: nothing to resume (\(spot(st)))")
+    st.episode = meta.episodes[7]; check(spot(st) != 1, "left: said of that episode alone")
+    m = world(on(9, 20, ago: 0, playing: false)); st = page(m); m.status?.session?.sampledAt = 0; goes(m, to: TVStatus(session: nil))
+    check(abs(spot(st) - 20 / 45) < 0.001, "left: paused, its clock did not run on (\(spot(st)))")
+    m = world(on(9, 20)); st = page(m); goes(m, to: TVStatus(online: false, session: nil))
+    check(spot(st) == 0.34, "left: the TV out of reach has not left anything (\(spot(st)))")
+    m = world(on(9, 20)); _ = page(m); goes(m, to: TVStatus(session: nil)); try? await Task.sleep(nanoseconds: 5_000_000); st = page(m)
+    check(spot(st) == 0.34, "left: a page opened since has a newer card, and goes by it (\(spot(st)))")
+}
 Task { @MainActor in
     #if !OLD
     await stillOut()
     #endif
-    await tests(); print("\(passed) checks passed, \(failed) failed"); exit(failed == 0 ? 0 : 1) }
+    await left(); await tests(); print("\(passed) checks passed, \(failed) failed"); exit(failed == 0 ? 0 : 1) }
 RunLoop.main.run()
