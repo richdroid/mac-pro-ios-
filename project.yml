@@ -229,6 +229,8 @@ targets:
         # scrobbling hub says it is waiting for it.
         LastFMSecret: ""
         NSAppleMusicUsageDescription: Rotation reads what Apple Music is playing and your library's play counts to scrobble them to Last.fm.
+        # "Save Image" on the share sheet of a chart's picture (without it the system ends the app at that press).
+        NSPhotoLibraryAddUsageDescription: Rotation saves the picture you share.
         # The scrobbler's catch-up runs on background refresh (BGTaskScheduler).
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [local.macpro.LastFM.scrobble]

@@ -413,7 +413,7 @@ private struct TiltPress: GeometryEffect {
 #if canImport(UIKit)
 // The finger's first point, for the tilt: a press of no duration that recognises beside everything and never cancels the
 // button's touch.
-private struct TouchDown: UIGestureRecognizerRepresentable {
+struct TouchDown: UIGestureRecognizerRepresentable {
     let down: (CGPoint) -> Void
     var moved: () -> Void = {}
     var up: () -> Void = {}

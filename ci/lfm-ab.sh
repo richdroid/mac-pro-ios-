@@ -119,6 +119,32 @@ ab_round() {
   python3 ci/lfm-ab.py dist/ab | tee ab-results.txt
   ab_publish
 }
+# [ab A B] [charts path] [only folded|upright]: Charts used the same way in each build, in turns, filmed: fifteen kinds and stretches chosen,
+# the list scrolled, stretches swiped, a row opened and Back, the report and Back, a stretch of days. A round is every film of the one,
+# then of the other. ci/lfm-ab-charts.py reads every press and drag: how long the main thread stood in it, and what for.
+ab_charts() {
+  local p=$1 i b d s back
+  if [ $p = upright ]; then upright; d=3; s=-portrait; back=0.06,0.04; else folded; d=1; s=; back=0.895,0.29; fi
+  for b in A B; do ab_app $b; shot ab-ready-$b $d 40 -tab 0; shot ab-ready-charts-$b $d 14 -tab 1; done
+  mkdir -p dist/ab
+  for i in $(seq 1 ${AB_N:-3}); do for b in A B; do
+    ab_app $b
+    if [ $p = upright ]; then films_charts_choose -$b$i$s 3 0.193 0.075 0.235 0.39 0.117 0.42; else films_charts_choose -$b$i 1 0.21 0.12 0.36 0.56 0.11 0.66; fi
+    STEPS="slow:9 fling:2 fling:2 fling:2 flingback:2 flingback:1 fling:1" film charts-scroll-$b$i$s $d 22 -tab 1
+    Y=0.6 STEPS="side:9 side:2 side:2 side:2 sideback:2 sideback:2" film charts-pivot-$b$i$s $d 22 -tab 1
+    STEPS="aim=row1:9 tap=$back:4 aim=row2:4 tap=$back:4 shot:3" film charts-album-$b$i$s $d 28 -tab 1
+    STEPS="aim=chart-report:9 tap=$back:4 aim=any-time:4 tap=$back:3 shot:4" film charts-report-$b$i$s $d 28 -tab 1
+    done
+    python3 ci/lfm-ab-charts.py dist > ab-results.txt; ab_charts_publish
+  done
+}
+ab_charts_publish() {
+  { echo "$GITHUB_SHA ab run $GITHUB_RUN_NUMBER $AB charts $CHARTS"; cat ab-results.txt; } > ab.txt
+  local b f
+  for b in A B; do for f in dist/stalls-charts-*-$b[0-9]*.txt; do [ -f "$f" ] && [ ! -f "dist/stacks-$(basename "$f" .txt | sed 's/^stalls-//').txt" ] && perl -e 'alarm shift; exec @ARGV' 300 python3 ci/lfm-stall-stacks.py ab-$b/LastFM.app "$f" > "dist/stacks-$(basename "$f" .txt | sed 's/^stalls-//').txt" 2>&1; done; done
+  (cd dist && zip -qr ../ab-logs.zip films.log lands.txt launch-*.txt hitches-*.txt stalls-*.txt stacks-*.txt lfm-ab-ready-*.png 2>/dev/null)
+  release; upload ab.txt ab-logs.zip
+}
 ab_publish() {
   { echo "$GITHUB_SHA ab run $GITHUB_RUN_NUMBER $AB"; cat dist/ab/places.txt; cat ab-results.txt 2>/dev/null; } > ab.txt
   (cd dist && zip -qr ../ab-logs.zip ab films.log lands.txt launch-*.txt hitches-*.txt 2>/dev/null)
@@ -129,6 +155,13 @@ ab_run() {
   mkdir -p dist/ab
   sim_setup ""
   ab_install
+  if [ -n "$CHARTS" ]; then
+    export SIM_ROOT=$(xcrun simctl list runtimes -j 2>/dev/null | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; print(r[-1]["bundlePath"]+"/Contents/Resources/RuntimeRoot" if r else "")' 2>/dev/null)
+    ab_charts $CHARTS; crash_reports
+    (cd dist && zip -q0 ../films-ab.zip *.mp4 && zip -qr ../films-ab.zip crash crashed.txt 2>/dev/null)
+    upload films-ab.zip
+    return
+  fi
   if [ "$BACK_FIRST" = true ]; then
     ab_app A; upright
     for b in A B; do ab_app $b; shot ab-ready-$b 3 40 -tab 0; shot ab-ready-discover-$b 3 20 -tab 3; done

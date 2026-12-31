@@ -11,8 +11,11 @@ struct Panel: Identifiable {
     let id: Int
     let header: String
     let content: AnyView
-    init<V: View>(_ id: Int, _ header: String, @ViewBuilder _ content: () -> V) {
-        self.id = id; self.header = header; self.content = AnyView(content())
+    // Given by a pivot whose pages read what they show for themselves (Charts): a page with the same mark is the same page, and isn't
+    // worked out again with the pivot round it.
+    var same: AnyHashable? = nil
+    init<V: View>(_ id: Int, _ header: String, same: AnyHashable? = nil, @ViewBuilder _ content: () -> V) {
+        self.id = id; self.header = header; self.same = same; self.content = AnyView(content())
     }
 }
 
@@ -39,8 +42,26 @@ struct Panel: Identifiable {
     // they were counted from, so the landing only slides and fades them (no name changes place in its frames).
     @ObservationIgnored private(set) var landing = false
     // A finger has the page, or it is landing: only then do the lines of a page coming in stand behind it (PivotLine).
-    private(set) var moving = false
-    func track(_ on: Bool) { if moving != on { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { moving = on } } }
+    @ObservationIgnored private(set) var moving = false
+    func track(_ on: Bool, to target: Int? = nil) {
+        guard moving != on || on else { return }
+        moving = on
+        // The two pages beside the one he has hold of, and one further off that a tapped name turns to.
+        let here = heldSlot
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { for p in places.values { p.track(on && (abs(p.index - here) == 1 || p.index == target)) } }
+    }
+    // The pages' own places, by the slot's key.
+    @ObservationIgnored private var places: [Int: PivotSlotPlace] = [:]
+    func place(_ key: Int, at i: Int) -> PivotSlotPlace {
+        if let p = places[key] { p.index = i; return p }
+        let p = PivotSlotPlace(i); places[key] = p; return p
+    }
+    // The slots dealt round.
+    func deal(_ keys: [Int]) {
+        for (i, k) in keys.enumerated() { places[k]?.index = i }
+        for k in places.keys where !keys.contains(k) { places[k] = nil }
+    }
     var heldBase: Int?
     // How a pager works out its names' position from an offset (set by the pager; the panorama has no names).
     @ObservationIgnored var fAt: ((CGFloat) -> CGFloat)?
@@ -66,7 +87,7 @@ struct Panel: Identifiable {
             heldBase = nil
             if x != now { x = now }
             if let g = fAt { let v = g(now); if f != v { f = v } }
-            if phase == .idle { moving = false }
+            if phase == .idle { track(false) }
         }
     }
     // The carousel's page in its middle slot, and that slot (a pivot that wraps rests on slot 1).
@@ -83,9 +104,12 @@ struct Panel: Identifiable {
     @ObservationIgnored var releaseVelocity: CGFloat?
     // Where the pivot stood when the finger took it (or a name was tapped): the page there is the one he has hold of.
     @ObservationIgnored private(set) var heldX: CGFloat = 0
-    func holdHere() { heldX = offset }
+    func holdHere(_ slot: Int) { heldX = offset; heldSlot = slot }
     func holds(slot: Int, width: CGFloat) -> Bool { abs(CGFloat(slot) * width - heldX) < width / 2 }
-    func began() { heldX = offset; startX = offset; startT = Date().timeIntervalSinceReferenceDate; release = nil; decided = false; releaseVelocity = nil; samples.removeAll(keepingCapacity: true); track(true) }
+    // The slot a finger has hold of: read from where the scroll is, not from the page last landed on, which is the one before while a
+    // landing still runs under a second swipe.
+    @ObservationIgnored var heldSlot = 0
+    func began(width: CGFloat) { heldX = offset; heldSlot = width > 1 ? Int((offset / width).rounded()) : mid; startX = offset; startT = Date().timeIntervalSinceReferenceDate; release = nil; decided = false; releaseVelocity = nil; samples.removeAll(keepingCapacity: true); track(true) }
     @ObservationIgnored private var startT: Double = 0
     // Where the finger had the page over the last moments of the drag, for its own velocity: UIKit's at the lift is 0 when
     // the finger pauses before it lifts (profile runs 10 and 11: the folded flick read 0 page/s and sprang back, though
@@ -145,9 +169,20 @@ struct Panel: Identifiable {
 // text that is); a line under it is the second where a row says so (pivotLine).
 struct PivotPlace: Equatable {
     let motion: PagerMotion
-    let slot: Int
+    let slot: PivotSlotPlace
     let width: CGFloat
-    static func == (a: PivotPlace, b: PivotPlace) -> Bool { a.motion === b.motion && a.slot == b.slot && a.width == b.width }
+    static func == (a: PivotPlace, b: PivotPlace) -> Bool { a.motion === b.motion && a.slot === b.slot && a.width == b.width }
+}
+// One page's own place in the pivot, for its lines. The same object for as long as the page is made: dealing the slots round after a
+// landing changes the number in it and tells nobody. `moving` is said only to the pages that can be seen while the finger has the
+// pivot, the one before and the one after (PagerMotion.track). It was one flag, and one place in every page's surroundings, for all of
+// them: the first frame of a swipe worked out every line of every page made (up to eight, two lines a row), each frame after it did so
+// again, and so did the landing.
+@MainActor @Observable final class PivotSlotPlace {
+    @ObservationIgnored var index: Int
+    private(set) var moving = false
+    init(_ i: Int) { index = i }
+    func track(_ on: Bool) { if moving != on { moving = on } }
 }
 private struct PivotPlaceKey: EnvironmentKey { static let defaultValue: PivotPlace? = nil }
 extension EnvironmentValues {
@@ -162,8 +197,8 @@ private struct PivotLine: ViewModifier {
     // Read from the pager's own place (never the scroll's geometry, which is at the target the moment the finger lifts: #44),
     // and only while a finger has the pivot or it is landing; at rest no line reads anything.
     private var behind: CGFloat {
-        guard let p = place, !still, p.motion.moving, !p.motion.holds(slot: p.slot, width: p.width) else { return 0 }
-        return CGFloat(PivotSlide.behind(group: group, distance: Double(CGFloat(p.slot) * p.width - p.motion.x), width: Double(p.width)))
+        guard let p = place, !still, p.slot.moving, !p.motion.holds(slot: p.slot.index, width: p.width) else { return 0 }
+        return CGFloat(PivotSlide.behind(group: group, distance: Double(CGFloat(p.slot.index) * p.width - p.motion.x), width: Double(p.width)))
     }
 }
 extension View {
@@ -192,6 +227,9 @@ struct Pager: View {
     // The accessory's height, said by who gives it (a row of 44 pt controls): the pages' top inset is known in the
     // first layout, never measured a frame late.
     var accessoryHeight: CGFloat = 44
+    // Told which pages are about to be seen, as a finger takes the pivot (the one it has hold of and the two beside it) or a name is
+    // tapped (every one on the way to it), before any of them moves.
+    var held: (([Int]) -> Void)? = nil
     var locked = false
     @State private var motion: PagerMotion
     // Where the pager is, set by its exact offset (a slot's index times its width): asked for by a page's id, the
@@ -230,16 +268,15 @@ struct Pager: View {
     // The pushed page this pivot is on, if it is one: its sections keep their places under its name.
     @Environment(\.pageKeep) private var pageKeep
     @State private var rest = RestInsets("pivot")
-    @Environment(\.paneLayout) private var paned
     // Under a hero (his name, big, on Profile) no small capitals as well: one head, then the pivot (Richard 11-28: "profile
     // should be like big text on top"; run 157 early review: "PROFILE", "sam", then the pivot, three heads).
     private var caps: String? { hero != nil ? nil : (title ?? hubName) }
     // The application title's line and the gap under it.
     private var capsHeight: CGFloat { caps == nil ? 0 : ceil((WP.flat() ? 20 : WP.normal * 1.25) * min(max(k, 0.9), 1.3)) + 2 }
 
-    init(_ look: Look, title: String? = nil, hero: String? = nil, page: Binding<Int>, top: Int, locked: Bool = false, accessory: AnyView? = nil, accessoryHeight: CGFloat = 44, panels: [Panel]) {
+    init(_ look: Look, title: String? = nil, hero: String? = nil, page: Binding<Int>, top: Int, locked: Bool = false, accessory: AnyView? = nil, accessoryHeight: CGFloat = 44, held: (([Int]) -> Void)? = nil, panels: [Panel]) {
         self.look = look; self.title = title; self.hero = hero; self.panels = panels; _page = page; self.top = top
-        self.accessory = accessory; self.accessoryHeight = accessoryHeight; self.locked = locked
+        self.accessory = accessory; self.accessoryHeight = accessoryHeight; self.held = held; self.locked = locked
         let start = panels.firstIndex { $0.id == page.wrappedValue } ?? 0
         let o = Self.arrange(start, panels.count)
         _order = State(initialValue: o)
@@ -324,7 +361,7 @@ struct Pager: View {
                             Group {
                                 if ready.contains(slot.key) || n == 1, panels.indices.contains(slot.page) {
                                     panel(panels[slot.page], head, cut, bars.bottom, pw, side)
-                                        .environment(\.pivotPlace, PivotPlace(motion: motion, slot: order.firstIndex(of: slot) ?? 0, width: W))
+                                        .environment(\.pivotPlace, PivotPlace(motion: motion, slot: motion.place(slot.key, at: order.firstIndex(of: slot) ?? 0), width: W))
                                         // WinJS's fade for what comes after its page (167 ms, a straight line); the other pages
                                         // are made off the screen, where it shows nothing.
                                         .transition(.opacity.animation(.linear(duration: W8.fadeIn)))
@@ -363,7 +400,7 @@ struct Pager: View {
                     #endif
                     PagerSwipe.moving = new != .idle
                     motion.phase = new
-                    if new == .interacting, old != .interacting { motion.began() }
+                    if new == .interacting, old != .interacting { motion.began(width: W); shows((motion.heldSlot - 1)...(motion.heldSlot + 1)) }
                     if new == .interacting { motion.lander.stop(); if !placed { placed = true } }
                     guard new == .idle, placed else { return }
                     if let t = motion.target {
@@ -385,7 +422,8 @@ struct Pager: View {
                     let missing = order.indices.filter { !ready.contains(order[$0].key) }.sorted { abs($0 - mid) < abs($1 - mid) }
                     for s in missing where !Task.isCancelled {
                         // Never round again once the hub has gone: a cancelled sleep throws at once.
-                        while (phase != .idle || motion.lander.active || !TurnState.shared.quiet || UnderTurn.shared.settling), !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
+                        // (Nor under a page he is scrolling: a page made then was the late frame in the middle of the scroll.)
+                        while (phase != .idle || motion.lander.active || !TurnState.shared.quiet || UnderTurn.shared.settling || Store.shared.scrolling), !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
                         guard !Task.isCancelled, order.indices.contains(s) else { return }
                         ready.insert(order[s].key)
                         try? await Task.sleep(nanoseconds: 80_000_000)
@@ -476,7 +514,8 @@ struct Pager: View {
         else if let s = order.indices.first(where: { order[$0].page == i }) { target = s }
         else { return }
         motion.lander.stop()
-        motion.holdHere()
+        motion.holdHere(mid)
+        shows(min(mid, target)...max(mid, target))
         arrive(target, W)
     }
 
@@ -487,11 +526,13 @@ struct Pager: View {
         let x = CGFloat(s) * W
         prime(W)
         let v = motion.releaseVelocity; motion.releaseVelocity = nil
-        motion.track(true)
+        motion.track(true, to: s)
         if !motion.lander.land(to: x, velocity: v, done: { settle(W) }) {
             withAnimation(Z.easeOut(PageLander.duration)) { pos.scrollTo(x: x) } completion: { settle(W) }
         }
     }
+
+    private func shows(_ slots: ClosedRange<Int>) { held?(slots.filter { order.indices.contains($0) }.map { panels[order[$0].page].id }) }
 
     // How the names read an offset, for a landing told only its target.
     private func prime(_ W: CGFloat) {
@@ -518,6 +559,7 @@ struct Pager: View {
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) {
                 order = next
+                motion.deal(next.map(\.key))
                 pos.scrollTo(x: CGFloat(mid) * W)
             }
             // And on the scroll itself in this same turn, so the frame that shows the slots dealt round shows them at
@@ -530,58 +572,8 @@ struct Pager: View {
 
     // Each section scrolls on its own, starting under the names and cut at the line under them.
     private func panel(_ p: Panel, _ head: CGFloat, _ cut: CGFloat, _ foot: CGFloat, _ pw: CGFloat, _ side: (leading: CGFloat, trailing: CGFloat)) -> some View {
-        // Every page runs under the side strip folded and upright, as home does (Richard 12-16, "Every page under strip"; 12-08:
-        // "everything's pushed like to accommodate it"); rows at the top stay clear of its clock, Wi-Fi and Back (clearOfStrip,
-        // HubTitle, the pivot names). Open flat and sideways (W8) the strip is a column beside two panes: pages stay clear.
-        let under: CGFloat = W8.on ? 0 : side.trailing
-        // The list is cut a few points under the names (or the row pinned under them), with clear ground between: cut at
-        // their very foot, a scrolled row's letters were sliced right against the names' own (12-24, run 222's films:
-        // "745" halved under "artists albums songs"). At rest nothing moves: the page's own top margin gives the points back.
-        // Six points still read as sliced by the names (run 229, friends and now-album: "Amber Atlas" halved right under
-        // "album"): most of the margin is kept clear now, so what passes is cut in open ground.
-        let gap: CGFloat = W8.on ? 10 : 15
-        return ScrollViewReader { proxy in
-            WPScroll(keep: ScrollRule.section(push: pageKeep, name: caps ?? hero ?? "pager", header: p.header)) {
-                Color.clear.frame(height: 0).id("top")
-                AfterTitle { p.content }
-                    // WP's PivotItem stands 28 px under the names (WP.pivotTop, 22 pt): at 12 pt a list began almost against
-                    // their descenders (Richard, 12-23: "not enough space … too SQUISHED").
-                    .padding(.top, max(0, (WP.flat() ? S.head : WP.pivotTop) - gap))
-                    .padding(.bottom, S.section)
-                    .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("foot") }
-                    .frame(width: pw, alignment: .topLeading)
-                    .padding(.leading, side.leading)
-                    // Held to the scroll's leading edge: narrower than the scroll by the strip's width folded, the content
-                    // was centred in it, half the strip (42 pt) right of the names (fidelity-audit-1214 F1, run 144 still).
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-            .contentMargins(.top, max(0, head - cut), for: .scrollContent)
-            .padding(.top, cut + gap)
-            .contentMargins(.bottom, foot, for: .scrollContent)
-            // A scroll bar only at a real edge of the screen (Richard, 11-26 on build 81 open flat: "the way this scroll bar
-            // is placed is retarded"): a pane's edge is the seam, so open flat none.
-            // Folded the side strip owns the right edge: a bar there ran down beside the clock (his song page, 11-27).
-            .scrollIndicators(paned || side.trailing > 0 ? .hidden : .automatic)
-            .turnstile(0)
-            .environment(\.pageWidth, pw)
-            .environment(\.pageBleed, EdgeInsets(top: 0, leading: side.leading, bottom: 0, trailing: side.trailing - under))
-            .environment(\.stripInset, under)
-            .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
-            .onChange(of: top &+ toTop) { _, _ in if page == p.id { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } } }
-            // The page's own title in a section (a HubTitle) takes this section to its top, as Page's does.
-            .environment(\.pageToTop, { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } })
-            .task {
-                guard let a = Pose.anchor, page == p.id else { return }
-                // The ask box is the last thing on a page built as it is reached: down to the foot first, a stretch at a time, so
-                // it is there to scroll to (folded, the longest, once was not enough and no picture had reached it). Never under
-                // the keyboard.
-                for i in 0..<(a == "ask" ? 7 : 3) {
-                    try? await Task.sleep(nanoseconds: a == "ask" && i > 0 ? 700_000_000 : 2_000_000_000)
-                    if a == "ask" { if AskKeyboard.shared.up { return }; if i < 6 { proxy.scrollTo("foot", anchor: .bottom) } }
-                    if a != "ask" || i == 0 || i == 6 { proxy.scrollTo(a, anchor: .top) }
-                }
-            }
-        }
+        PagerPage(p: p, head: head, cut: cut, foot: foot, pw: pw, lead: side.leading, trail: side.trailing,
+                  keep: ScrollRule.section(push: pageKeep, name: caps ?? hero ?? "pager", header: p.header), up: top &+ toTop, page: $page).equatable()
     }
 
     // Pinned to its page for its first three seconds, until his first touch (a pushed pivot is laid out more than once).
@@ -608,6 +600,76 @@ struct Pager: View {
         let id = panels[max(0, min(panels.count - 1, i))].id
         if id != page { selfPage = id; page = id; if motion.ticked != i { motion.landed += 1 } }
         motion.ticked = nil
+    }
+}
+
+// One page of a pivot: its own scroll under the names. Worked out again only when its place changes or its panel does; a page that says it
+// is the same (Panel.same) sits out what happens round it, as when the pivot lands on another.
+private struct PagerPage: View, Equatable {
+    let p: Panel
+    let head: CGFloat, cut: CGFloat, foot: CGFloat, pw: CGFloat, lead: CGFloat, trail: CGFloat
+    let keep: String?
+    // One more for each time the page on show is asked back to its top.
+    let up: Int
+    @Binding var page: Int
+    @Environment(\.paneLayout) private var paned
+    nonisolated static func == (a: PagerPage, b: PagerPage) -> Bool {
+        a.p.same != nil && a.p.same == b.p.same && a.p.id == b.p.id && a.p.header == b.p.header && a.head == b.head && a.cut == b.cut && a.foot == b.foot
+            && a.pw == b.pw && a.lead == b.lead && a.trail == b.trail && a.keep == b.keep && a.up == b.up
+    }
+    var body: some View {
+        // Every page runs under the side strip folded and upright, as home does (Richard 12-16, "Every page under strip"; 12-08:
+        // "everything's pushed like to accommodate it"); rows at the top stay clear of its clock, Wi-Fi and Back (clearOfStrip,
+        // HubTitle, the pivot names). Open flat and sideways (W8) the strip is a column beside two panes: pages stay clear.
+        let under: CGFloat = W8.on ? 0 : trail
+        // The list is cut a few points under the names (or the row pinned under them), with clear ground between: cut at
+        // their very foot, a scrolled row's letters were sliced right against the names' own (12-24, run 222's films:
+        // "745" halved under "artists albums songs"). At rest nothing moves: the page's own top margin gives the points back.
+        // Six points still read as sliced by the names (run 229, friends and now-album: "Amber Atlas" halved right under
+        // "album"): most of the margin is kept clear now, so what passes is cut in open ground.
+        let gap: CGFloat = W8.on ? 10 : 15
+        return ScrollViewReader { proxy in
+            WPScroll(keep: keep) {
+                Color.clear.frame(height: 0).id("top")
+                AfterTitle { p.content }
+                    // WP's PivotItem stands 28 px under the names (WP.pivotTop, 22 pt): at 12 pt a list began almost against
+                    // their descenders (Richard, 12-23: "not enough space … too SQUISHED").
+                    .padding(.top, max(0, (WP.flat() ? S.head : WP.pivotTop) - gap))
+                    .padding(.bottom, S.section)
+                    .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("foot") }
+                    .frame(width: pw, alignment: .topLeading)
+                    .padding(.leading, lead)
+                    // Held to the scroll's leading edge: narrower than the scroll by the strip's width folded, the content
+                    // was centred in it, half the strip (42 pt) right of the names (fidelity-audit-1214 F1, run 144 still).
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .contentMargins(.top, max(0, head - cut), for: .scrollContent)
+            .padding(.top, cut + gap)
+            .contentMargins(.bottom, foot, for: .scrollContent)
+            // A scroll bar only at a real edge of the screen (Richard, 11-26 on build 81 open flat: "the way this scroll bar
+            // is placed is retarded"): a pane's edge is the seam, so open flat none.
+            // Folded the side strip owns the right edge: a bar there ran down beside the clock (his song page, 11-27).
+            .scrollIndicators(paned || trail > 0 ? .hidden : .automatic)
+            .turnstile(0)
+            .environment(\.pageWidth, pw)
+            .environment(\.pageBleed, EdgeInsets(top: 0, leading: lead, bottom: 0, trailing: trail - under))
+            .environment(\.stripInset, under)
+            .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
+            .onChange(of: up) { _, _ in if page == p.id { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } } }
+            // The page's own title in a section (a HubTitle) takes this section to its top, as Page's does.
+            .environment(\.pageToTop, { withAnimation(Ease.scroll) { proxy.scrollTo("top", anchor: .top) } })
+            .task {
+                guard let a = Pose.anchor, page == p.id else { return }
+                // The ask box is the last thing on a page built as it is reached: down to the foot first, a stretch at a time, so
+                // it is there to scroll to (folded, the longest, once was not enough and no picture had reached it). Never under
+                // the keyboard.
+                for i in 0..<(a == "ask" ? 7 : 3) {
+                    try? await Task.sleep(nanoseconds: a == "ask" && i > 0 ? 700_000_000 : 2_000_000_000)
+                    if a == "ask" { if AskKeyboard.shared.up { return }; if i < 6 { proxy.scrollTo("foot", anchor: .bottom) } }
+                    if a != "ask" || i == 0 || i == 6 { proxy.scrollTo(a, anchor: .top) }
+                }
+            }
+        }
     }
 }
 

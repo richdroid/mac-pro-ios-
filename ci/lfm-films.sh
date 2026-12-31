@@ -22,6 +22,74 @@ films_record() {
   STEPS="shot:6 shot:5 shot:5 shot:5" film record-page$1 $2 32 -hub nowPlaying -mockAdvance 7 -mockRecord YES
 }
 
+# Charts used as it is used: kinds and stretches chosen one after another, fifteen presses, a second apart. The words are pressed where
+# they stand in every build (they have no name to be found by): the kinds, and the next stretch's name beside the one he is on.
+# $1: the posture's end of the name, $2 the display, $3 the kinds' line, $4 to $6 where each kind is, $7 the names' line, $8 the next name.
+films_charts_choose() {
+  local a="tap=$4,$3" b="tap=$5,$3" c="tap=$6,$3" n="tap=$8,$7"
+  STEPS="$a:9 $c:1 $b:1 $n:1 $a:2 $c:1 $n:1 $b:2 $a:1 $c:1 $b:1 $n:1 $c:2 $a:1 $b:1 shot:2" film charts-choose$1 $2 34 -tab 1
+}
+
+# No row ever with another's cover, number or bar. A kind chosen and chosen back as fast as a hand can, then a choice with a swipe begun
+# before it has rested, and four choices faster than that rest; again with every cover four seconds late, so covers come to
+# rows that have moved on. $1: the posture's end of the name, $2 the display, $3 the kinds' line, $4 to $6 where each kind is.
+films_charts_rows() {
+  local a="tap=$4,$3" b="tap=$5,$3" c="tap=$6,$3" m f
+  for m in rows late; do
+    f=; [ $m = late ] && f="-mockSlowArt YES"
+    Y=0.6 STEPS="$a:9 $b:0 $a:0 $b:0 shot:2 $c:1 side:0 shot:2 $a:1 $b:0 $c:0 $a:0 side:0 side:0 shot:2 $b:1 sideback2:0 shot:6" film charts-$m$1 $2 40 -tab 1 $f
+  done
+}
+# The recorder's own check: the phone at rest between touches, nothing else drawing, eight presses and drags. stamp_ms below 0 says the
+# first tick of its clock carried the time of a frame before the finger (motion lines in lands.txt).
+films_recorder() {
+  stopped && return 0
+  if [ -n "$JUST" ]; then case ",$JUST," in *,recorder,*) ;; *) return 0;; esac; fi
+  local c i
+  c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null); rm -f "$c/Library/Caches/motion.txt"
+  xcrun simctl launch "$DEVICE" $APP -launchLog YES -motionFile YES -tab 1 > /dev/null; sleep 14
+  for i in 1 2 3 4; do
+    $D "$DEVICE" touch 0.36 0.21 0.05 || echo "tap failed"; sleep 5
+    $D "$DEVICE" drag 0.5 0.75 0.5 0.55 0.6 || echo "drag failed"; sleep 5
+    $D "$DEVICE" drag 0.5 0.55 0.5 0.75 0.6 || echo "drag failed"; sleep 5
+  done
+  sed 's/^/RECORDER /' "$c/Library/Caches/motion.txt" >> dist/lands.txt 2>/dev/null || echo "RECORDER wrote nothing" >> dist/lands.txt
+  xcrun simctl terminate "$DEVICE" $APP || true
+}
+
+# Sharing: the ranked chart and the collage, each at one press. The system's sheet is let go by a tap above it, then another kind is
+# shared. A picture that takes a second and a half (the dots), one that never comes ("retry", then "share" again), one that takes too
+# long. $1: the posture's end of the name, $2 the display, $3 a place outside the sheet.
+films_share() {
+  STEPS="aim=share-chart:8 shot:3 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-ranked$1 $2 28 -tab 1
+  if [ "$1" = -open ]; then STEPS="aim=share-collage:8 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 18 -tab 1
+  else STEPS="fling:7 fling:1 shot:2 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 24 -tab 1; fi
+  STEPS="aim=share-chart:8 aim=share-chart:0 shot:3 tap=$3:1 shot:2" film share-not-ready$1 $2 22 -tab 1 -shareSlow 1.5
+  STEPS="aim=share-chart:8 shot:1 shot:7 aim=share-chart:1 shot:2" film share-fails$1 $2 28 -tab 1 -shareFail YES
+}
+# The pictures themselves, made by the same press, taken out of the app: what they are, their size, and the sheet over them.
+films_share_files() {
+  stopped && return 0
+  if [ -n "$JUST" ]; then case ",$JUST," in *,share-files,*) ;; *) return 0;; esac; fi
+  local c n
+  share_file() {
+    n=$1; shift
+    c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null); rm -rf "$c/Library/Caches/share"; hitches clear
+    xcrun simctl launch "$DEVICE" $APP -launchLog YES "$@" > /dev/null; sleep 9
+    $D "$DEVICE" touch $(aim_at share-$n share-chart) 0.05 || echo "tap failed"
+    sleep 6; xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-sheet-$n.png
+    for f in "$c"/Library/Caches/share/*; do
+      [ -f "$f" ] || { echo "SHARE FILE $n: none" >> dist/lands.txt; continue; }
+      echo "SHARE FILE $n: $(basename "$f") $(file -b "$f") $(stat -f %z "$f") bytes" >> dist/lands.txt
+      sips -s format png "$f" --out "dist/lfm-share-file-$n.png" > /dev/null
+    done
+    xcrun simctl terminate "$DEVICE" $APP || true
+  }
+  share_file albums -tab 1 -kind 1; share_file artists -tab 1 -kind 0; share_file songs -tab 1 -kind 2 -period 2
+  share_file three -tab 1 -kind 1 -shareRows 3; share_file one -tab 1 -kind 2 -shareRows 1; share_file long -tab 1 -kind 1 -shareLong YES
+  share_file bare -tab 1 -kind 1 -mockNoArt YES; share_file days -tab 1 -kind 1 -pose range
+}
+
 # A tile tapped 1, 2 and 5 s after Start is drawn at a launch, the first thing touched, the touch made ready before the app is opened
 # (early_touch). First with no kept picture of Start, as after an update, then on the kept one. $1: the posture's end of the name, $2 the
 # display, $3 the tile's place.
@@ -142,6 +210,9 @@ films_upright() {
   STEPS="shot:8 relaunch:2 shot:1 shot:1 shot:2 shot:4" film charts-kept-portrait 3 24 -tab 1 -period 6 -mockAdvance 4
   Y=0.6 STEPS="side:6 shot:2 side:2 shot:2 sideback:2 shot:2" film pivot-now-portrait 3 18 -hub nowPlaying
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2" film scroll-charts-portrait 3 26 -tab 1
+  films_charts_choose -portrait 3 0.193 0.075 0.235 0.39 0.117 0.42
+  films_charts_rows -portrait 3 0.193 0.075 0.235 0.39
+  films_share -portrait 3 0.5,0.04
   # Rows upright (LFMParts.swift): Discover flung down the moment it is up and back, then a place far down kept over a
   # row opened and Back by the bar's button. (Charts' own flings are scroll-charts-portrait, above.)
   STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2" film rows-flick-portrait 3 18 -hub discover
@@ -215,6 +286,12 @@ films_upright() {
   STEPS="aim=row1,0.4,0.75:7 shot:2 slow:2 shot:2 closed:2 open:7 shot:1 shot:2 portrait:5 shot:3" film posture-unfold-page 3 40 -tab 1 -kind 0
   upright
   STEPS="shot:4 closed:6 shot:2 open:8 shot:2 portrait:6 shot:3" film posture-unfold-home 3 36 -hub home
+  # Every change between the three postures, on Charts, Start and now playing: turned, turned back, shut and opened upright, turned, shut
+  # and opened again on its side, turned back. (The outer display's side of it is posture-shut in films_folded.)
+  for p in "charts -tab 1" "home -hub home" "now -tab 0 -panel 1"; do
+    upright
+    STEPS="shot:7 landscape:6 shot:2 portrait:6 shot:2 closed:5 open:7 shot:2 landscape:6 shot:2 closed:5 open:7 shot:2 portrait:6 shot:2" film posture-all-${p%% *} 3 66 ${p#* }
+  done
   # Now playing with a song on (thing 3, #70): down the page past the figures, the drifting name and the mix, and back.
   STEPS="shot:7 slow:1 shot:2 fling:1 shot:2 flingback:2 shot:2" film now-scroll-portrait 3 20 -tab 0 -panel 1 -mockHere YES
   # "send now" (#114): it goes, the list empties and "latest" says scrobbled; then one that fails, with its note.
@@ -284,6 +361,10 @@ films_folded() {
   films_warm 1
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-artist 1 18 -tab 1 -kind 0
   STEPS="aim=row1,0.4,0.75:7 shot:1 shot:2 tap=0.895,0.29:1 shot:1 shot:2" film tap-album 1 18 -tab 1 -kind 1
+  STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.895,0.29:2 shot:1 aim=row2,0.4,0.8:3 shot:2" film tap-twice 1 24 -tab 1 -kind 0
+  STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.895,0.29:2 shot:2" film tap-bare 1 16 -tab 1 -kind 1 -mockNoArt YES
+  STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back 1 16 -hub charts
+  STEPS="slow:7 shot:1 fling:1 fling:1 shot:2 flingback:1 shot:2" film rows-flick 1 18 -tab 1
   STEPS="shot:7 aimpress=chart-report,0.5,0.29:1 shot:1 shot:3 slow:1 shot:2 tap=0.895,0.29:2 shot:2" film chart-report 1 26 -tab 1 -period 5
   STEPS="shot:7 slow:1 shot:2 aimpress=now-song2,0.3,0.6:1 shot:1 shot:2 tap=0.895,0.29:2 shot:2" film now-album-song 1 22 -hub nowPlaying -panel 3
   STEPS="shot:4 aim=tile-profile,0.25,0.70:2 shot:1 shot:2 tap=0.895,0.29:2 shot:1 shot:2" film home-tap 1 18 -hub home
@@ -298,6 +379,11 @@ films_folded() {
   STEPS="landscape:8 shot:2 portrait:6 shot:2" film posture-artist 1 24 -tab 0 -pose artist
   # Opened and shut on a page scrolled down, the outer display filmed (A6, #40, #41).
   STEPS="aim=row1,0.4,0.75:7 shot:2 slow:2 shot:2 open:2 closed:8 shot:1 shot:2 shot:3" film posture-fold-page 1 34 -tab 1 -kind 0
+  for p in "charts -tab 1" "home -hub home" "now -tab 0 -panel 1"; do
+    folded
+    STEPS="shot:7 open:5 closed:7 shot:2 landscape:4 open:5 closed:7 shot:2 portrait:5 shot:2" film posture-shut-${p%% *} 1 48 ${p#* }
+  done
+  folded
   folded
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5 shot:5" film home-tiles 1 64 -hub home -startReset YES
   Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 aim=apple1,0.8,0.4:2 shot:4 comeback:2 shot:1 shot:3" film friends-walk 1 36 -hub discover
@@ -332,6 +418,11 @@ films_folded() {
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-you 1 30 -tab 0
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2 flingback:2" film scroll-story 1 34 -tab 0 -panel 3
   STEPS="slow:6 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 flingback:2 flingback:2" film scroll-charts 1 28 -tab 1
+  films_charts_choose "" 1 0.21 0.12 0.36 0.56 0.11 0.66
+  films_charts_rows "" 1 0.21 0.12 0.36 0.56
+  films_recorder
+  films_share "" 1 0.3,0.04
+  films_share_files
   STEPS="slow:7 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll 1 26 -tab 0 -pose artist
   STEPS="slow:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 shot:1 push:2 shot:2" film scroll-foot 1 24 -tab 1
   STEPS="shot:1 shot:2 shot:6 away:1 relaunch:3 shot:1 shot:1 shot:3 shot:10 shot:10" film launch-home 1 44 -hub home
@@ -405,6 +496,9 @@ films_open() {
   STEPS="shot:6 shot:5 shot:5 shot:5 shot:5" film now-tile-open-slow 3 30 -hub home -mockAdvance 9 -nowSize wide -mockSlowArt YES
   # The press, the hub's exit and the page's entrance (#33, #34, #37, #38).
   STEPS="aim=row1,0.72,0.62:7 shot:1 shot:2 edgeslow:1 shot:1 shot:3" film tap-artist-open 3 20 -tab 1 -kind 0
+  STEPS="aim=row1,0.72,0.62:7 shot:2 tap=0.948,0.22:2 shot:2" film tap-album-open 3 16 -tab 1 -kind 1
+  STEPS="aim=row1,0.72,0.62:7 shot:2 tap=0.948,0.22:2 shot:1 aim=row2,0.72,0.7:3 shot:2" film tap-twice-open 3 24 -tab 1 -kind 0
+  STEPS="aim=row1,0.72,0.62:7 shot:2 tap=0.948,0.22:2 shot:2" film tap-bare-open 3 16 -tab 1 -kind 1 -mockNoArt YES
   # The press held long enough to be seen (#37), on a row and on a Start tile, and Back by the bar's button from each (#39).
   STEPS="aimpress=row1,0.72,0.62:7 shot:2 tap=0.948,0.22:2 shot:1 shot:2" film press-artist-open 3 18 -tab 1 -kind 0
   STEPS="shot:5 press=0.72,0.6:2 shot:2 tap=0.948,0.22:2 shot:1 shot:2" film press-tile-open 3 18 -hub home
@@ -444,6 +538,7 @@ films_open() {
   # (As range-custom-portrait: a day chosen in the calendar, the chart, then the report by "any time" again.)
   STEPS="shot:7 aim=range-from,0.56,0.33:1 shot:2 aim=day-pick,0.66,0.30:1 shot:1 aim=date-done,0.16,0.38:1 shot:2 aim=range-chart,0.45,0.564:1 shot:3 shot:2 aim=any-time,0.337,0.268:1 shot:2 aim=range-report,0.56,0.564:1 shot:3 shot:3" film range-custom-open 3 34 -tab 1 -pose weeks
   STEPS="shot:7 aimpress=chart-report,0.39,0.332:1 shot:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2" film chart-report-open 3 24 -tab 1 -period 5
+  films_share -open 3 0.05,0.5
   # The album's section stands at the hub's far end, its songs under two rows of figures: scrolled to first.
   X=0.62 STEPS="shot:7 slow:1 shot:2 aimpress=now-song2,0.6,0.7:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2" film now-album-song-open 3 22 -hub nowPlaying -panel 3
   STEPS="ready=charts-list:4 aimhold=row1,0.70,0.45:1 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2 shot:2" film pin-open 3 24 -hub charts

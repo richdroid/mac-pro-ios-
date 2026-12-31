@@ -42,6 +42,8 @@ private struct FliesName: ViewModifier {
             guard let spot else { return }
             spot.rect = r; spot.text = text; spot.size = size; spot.weight = weight
         }
+        // (A row used again for another name, as a chart's is: a name of the same width moves nothing.)
+        .onChange(of: text) { _, t in spot?.text = t }
         // A row's name is its first line: in a pivot page coming in, the first of the lines that catch up (LFMPager.swift).
         .pivotLine(1)
     }

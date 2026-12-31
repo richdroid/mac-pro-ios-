@@ -307,6 +307,8 @@ struct RootView: View {
         .overlay { StartColourLayer() }
         // WP's progress dots across the top edge while a refresh he asked for takes over half a second (Store.asking).
         .overlay(alignment: .top) { RefreshDots() }
+        // ...and while a chart's picture is being made to share (LFMShare.swift).
+        .overlay(alignment: .top) { ShareDots() }
         // The short note when something he pressed didn't go through (PressNote, LFMTheme.swift).
         .overlay(alignment: .top) { PressNoteBar() }
         #if canImport(UIKit)

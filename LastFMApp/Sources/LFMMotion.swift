@@ -38,7 +38,9 @@ import MetricKit
     private static let outbox = MotionOutbox(bridge: bridge, device: ["model": model, "os": UIDevice.current.systemVersion, "build": build])
 
     // On only with a bridge to send to, never on the mock or in the build's films (-motion NO switches it off).
-    var on: Bool { Self.bridge != nil && !LastFM.shared.mock && UserDefaults.standard.object(forKey: "motion") as? String != "NO" }
+    // (-motionFile YES beside -launchLog: the build's own check of the recorder, its lines written to Caches/motion.txt and sent nowhere.)
+    private static let toFile = LaunchLog.on && UserDefaults.standard.bool(forKey: "motionFile")
+    var on: Bool { Self.toFile || Self.bridge != nil && !LastFM.shared.mock && UserDefaults.standard.object(forKey: "motion") as? String != "NO" }
 
     // Once the window exists: the touch watcher on it, MetricKit's subscriber, the batch left from last time.
     func start() {
@@ -99,6 +101,11 @@ import MetricKit
         var start = CGPoint.zero, travel = CGPoint.zero, maxTravel: CGFloat = 0
         var drag = Phase(), after = Phase()
         var last: CFTimeInterval = 0
+        // The first tick's time against the touch (below 0: it is of a frame before the finger came down), and from the touch to the
+        // first frame after it.
+        var stamp: Double?, first: Double?
+        // The longest frame that began after the touch: `worst` as it always was, less the one the first tick's old time makes.
+        var worstSince = 0.0
         var interval: Double = 1.0 / 60
         var intervals: [Double: Int] = [:]
         var notes: [String] = []
@@ -172,8 +179,14 @@ import MetricKit
         // a banner pulled down): drop the episode.
         if e.last > 0, now - e.last > 8, UIApplication.shared.applicationState != .active { discard(); return }
         let cpu = ThreadCPU.ms()
+        // The link is made at the touch, and its first tick can carry the time of a frame before it: the first frame then has the wait of a
+        // still screen in it. Every figure is counted as it always was, so two builds are compared by one measure; what is new is
+        // said beside them (stamp_ms, first_ms, worst_since_ms).
+        if e.stamp == nil { e.stamp = now - e.began }
+        if e.first == nil, now >= e.began { e.first = now - e.began }
         if e.last > 0 {
             let gap = now - e.last
+            if e.last >= e.began { e.worstSince = max(e.worstSince, gap) }
             if gap > e.interval * 1.5, e.gaps.count < 8 {
                 e.gaps.append(["at_ms": round1((e.last - e.began) * 1000), "ms": round1(gap * 1000), "work_ms": round1(cpu - e.cpu), "down": e.lifted == nil])
             }
@@ -220,6 +233,9 @@ import MetricKit
             "thermal": ProcessInfo.processInfo.thermalState.rawValue,
         ]
         if e.screenEnd != e.screen { line["screen_end"] = e.screenEnd }
+        if let s = e.stamp { line["stamp_ms"] = round1(s * 1000) }
+        if let f = e.first { line["first_ms"] = round1(f * 1000) }
+        line["worst_since_ms"] = round1(e.worstSince * 1000)
         if !e.notes.isEmpty { line["notes"] = e.notes }
         if !e.stalls.isEmpty { line["stalls"] = e.stalls }
         if !e.gaps.isEmpty { line["gaps"] = e.gaps }
@@ -238,7 +254,13 @@ import MetricKit
     // MARK: Sending
 
     // Handed over and forgotten: nothing of it is worked out, written or sent on the main thread (MotionOutbox). `at` may be a Date.
-    func add(_ line: [String: Any]) { Self.outbox.add(line) }
+    func add(_ line: [String: Any]) {
+        guard Self.toFile else { Self.outbox.add(line); return }
+        var line = line; line["at"] = nil
+        guard JSONSerialization.isValidJSONObject(line), let d = try? JSONSerialization.data(withJSONObject: line, options: .sortedKeys) else { return }
+        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("motion.txt")
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(d + Data("\n".utf8)); try? h.close() } else { try? (d + Data("\n".utf8)).write(to: url) }
+    }
     // The app is leaving the front: what is waiting goes now.
     func flush() { Self.outbox.flush() }
     private static let model: String = {

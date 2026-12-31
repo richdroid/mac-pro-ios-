@@ -241,6 +241,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AB: ${{ steps.two.outputs.a }} ${{ steps.two.outputs.b }}
           BACK_FIRST: ${{ contains(github.event.head_commit.message, '[back and first]') }}
+          CHARTS: ${{ contains(github.event.head_commit.message, '[charts path]') && (contains(github.event.head_commit.message, '[only upright]') && 'upright' || 'folded') || '' }}
         run: |
           set +e
           mkdir -p dist

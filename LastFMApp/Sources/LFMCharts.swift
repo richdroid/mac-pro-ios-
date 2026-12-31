@@ -65,59 +65,177 @@ enum Period: Hashable, Sendable {
     }
 }
 
+// One chart worked out: its list, its figures, and the covers its collage can show (one each, no repeats), all made off the main thread.
+struct ChartHit: Sendable {
+    let entries: [Entry]
+    let summary: ChartSummary?
+    let cells: [Entry]
+    static func make(_ entries: [Entry], _ summary: ChartSummary?) async -> ChartHit {
+        ChartHit(entries: entries, summary: summary, cells: collageCells(entries, 49))
+    }
+    func same(as o: ChartHit) -> Bool { entries == o.entries && summary == o.summary }
+}
+// The chart of one stretch and kind, on its own: read by the page that shows it and by nothing else. They were one dictionary, read by
+// the whole tab, so a chart coming in for a stretch he wasn't looking at worked out every page of the pivot again.
+@MainActor @Observable final class ChartKept {
+    fileprivate(set) var hit: ChartHit?
+    // When it came to a page that had none: its parts made in that moment still enter (ArrivesLate).
+    @ObservationIgnored fileprivate(set) var came = Date.distantPast
+    // Which edition of the charts it is of (ChartsModel.generation); an older one stands on the page until the new one is counted.
+    @ObservationIgnored fileprivate var made = -1
+}
+// What one stretch's page shows: the kind and the collage's size. A choice is told to the page on screen at once and to the ones beside
+// it once the choosing has rested (ChartsModel.follow), so a press on "artists" works out one page and not eight.
+@MainActor @Observable final class StretchFace {
+    fileprivate(set) var kind: Kind
+    fileprivate(set) var size: Int
+    fileprivate(set) var front: Bool
+    // The same, for what is only asked while a page is made.
+    @ObservationIgnored fileprivate(set) var isFront: Bool
+    init(kind: Kind, size: Int, front: Bool) { self.kind = kind; self.size = size; self.front = front; isFront = front }
+    fileprivate func show(_ k: Kind, _ n: Int) { if kind != k { kind = k }; if size != n { size = n } }
+    fileprivate func stand(_ on: Bool) { if isFront != on { isFront = on; front = on } }
+}
+// The last twelve weeks of one kind.
+@MainActor @Observable final class BumpKept {
+    struct Weeks: Sendable { var top: [Entry] = []; var ranks: [[String: Int]] = []; var weeks: [(Int, Int)] = [] }
+    fileprivate(set) var of = Weeks()
+    @ObservationIgnored fileprivate var made = -1
+    @ObservationIgnored fileprivate var asked = false
+}
+
 @MainActor @Observable final class ChartsModel {
     static let shared = ChartsModel()
     // (-period N, -kind N, -grid N: the build's poses for a stretch, a kind and a collage other than the first.)
     // The week unless a pose asks for another (the past day is first in the row, the week stays the default).
-    var period: Period = Period.rolling[min(max(UserDefaults.standard.object(forKey: "period") == nil ? 1 : UserDefaults.standard.integer(forKey: "period"), 0), Period.rolling.count - 1)] { didSet { if case .week(let w) = period { chosen = w }; reload() } }
+    var period: Period = Period.rolling[min(max(UserDefaults.standard.object(forKey: "period") == nil ? 1 : UserDefaults.standard.integer(forKey: "period"), 0), Period.rolling.count - 1)] {
+        didSet {
+            guard period != oldValue else { return }
+            if case .week(let w) = period, chosen != w { chosen = w }
+            // The page he is on now, with the kind and size it should have (it has them already, unless he was quicker than `follow`).
+            face(period).show(kind, size)
+            for (p, f) in faces { f.stand(p == period) }
+            reload(); follow()
+        }
+    }
     // The last stretch he chose for himself (a past week, any days, "november"): its own pivot page beside the rolling ones,
     // kept while he moves among them, so turning away from it never takes it out of the names (run 164 review, blocker 8).
     var chosen: ChartWeek?
-    var kind: Kind = UserDefaults.standard.object(forKey: "kind").flatMap { _ in Kind(rawValue: UserDefaults.standard.integer(forKey: "kind")) } ?? .albums { didSet { reload(); reloadBump() } }
+    var kind: Kind = UserDefaults.standard.object(forKey: "kind").flatMap { _ in Kind(rawValue: UserDefaults.standard.integer(forKey: "kind")) } ?? .albums {
+        didSet { if kind != oldValue { chose(); reload(); reloadBump() } }
+    }
     // The collage's sizes, up to 7x7 (Richard, 12-04: "more collage sizes … a drop down").
     static let sizes = [3, 4, 5, 6, 7]
-    var size = ChartsModel.sizes.contains(UserDefaults.standard.integer(forKey: "grid")) ? UserDefaults.standard.integer(forKey: "grid") : 4
-    var entries: [Entry] = []
-    var summary: ChartSummary?
+    var size = ChartsModel.sizes.contains(UserDefaults.standard.integer(forKey: "grid")) ? UserDefaults.standard.integer(forKey: "grid") : 4 {
+        didSet { if size != oldValue { UserDefaults.standard.set(size, forKey: "grid"); chose() } }
+    }
+    // The pivot stands on "world", which has no stretch of his.
+    @ObservationIgnored var atWorld = false
     var weeks: [ChartWeek] = []
-    var bump: [Entry] = []
-    var bumpRanks: [[String: Int]] = []
-    var bumpWeeks: [(Int, Int)] = []
-    var shareImage: Image?
+    // Open flat, where every section stands side by side on one page.
+    @ObservationIgnored var pane = false
+
     // Every chart worked out, by stretch and kind: a pivot's pages read theirs from here, the ones beside the one he's on
     // worked out ahead so a swipe lands on a chart already drawn.
-    private(set) var cache: [String: ([Entry], ChartSummary?)] = [:]
-    @ObservationIgnored private var computing: Set<String> = []
-    private(set) var generation = 0            // bumped when the kept charts are let go (the history grew)
-    @ObservationIgnored private var bumpCache: [Kind: ([Entry], [[String: Int]], [(Int, Int)])] = [:]
-    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var charts: [String: ChartKept] = [:]
+    @ObservationIgnored private var faces: [Period: StretchFace] = [:]
+    @ObservationIgnored private(set) lazy var world = StretchFace(kind: kind, size: size, front: false)
+    @ObservationIgnored private var bumps: [Kind: BumpKept] = [:]
+    // The charts being counted now, and whether on the pages' own connection.
+    @ObservationIgnored private var computing: [String: Bool] = [:]
+    @ObservationIgnored private var generation = 0            // one more when the kept charts are of the past (the history grew)
     @ObservationIgnored private var stamp = 0       // the history's size when the cache was made
     @ObservationIgnored private var edition = 0     // and how many times artists had been renamed (HistorySync.edition)
     @ObservationIgnored private var day = LocalDay.today    // the day it was made on: tomorrow "7 days" are other days
     @ObservationIgnored private var topped = 0      // the history's size when the short stretches were last counted again
+    @ObservationIgnored private var emptyRemote: Set<String> = []
+
+    func key(_ p: Period, _ k: Kind) -> String { "\(p)|\(k.rawValue)" }
+    func kept(_ p: Period, _ k: Kind) -> ChartKept { kept(key(p, k)) }
+    private func kept(_ ck: String) -> ChartKept {
+        if let c = charts[ck] { return c }
+        let c = ChartKept(); charts[ck] = c; return c
+    }
+    func face(_ p: Period) -> StretchFace {
+        if let f = faces[p] { return f }
+        let f = StretchFace(kind: kind, size: size, front: p == period); faces[p] = f; return f
+    }
+    func bump(_ k: Kind) -> BumpKept {
+        if let b = bumps[k] { return b }
+        let b = BumpKept(); bumps[k] = b; return b
+    }
+    // The chart he is on.
+    var entries: [Entry] { kept(period, kind).hit?.entries ?? [] }
+    private func fresh(_ ck: String) -> Bool { charts[ck].map { $0.hit != nil && $0.made == generation } ?? false }
+    private var any: Bool { charts.values.contains { $0.hit != nil } }
+
+    // MARK: What the pages show
+
+    // A kind or a size chosen: the page he is on in the same frame, the rest behind it.
+    private func chose() {
+        if atWorld || pane { world.show(kind, size) }
+        if !atWorld || pane { face(period).show(kind, size) }
+        follow()
+    }
+    @ObservationIgnored private var following: Task<Void, Never>?
+    // The pages beside it take the choice once he has rested on it, one at a time, never under a finger or a moving page; then the charts
+    // he may ask for next are counted ahead: the stretches beside this one, and this one's other kinds.
+    private func follow() {
+        following?.cancel()
+        following = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard let self else { return }
+            for f in self.nearest().map(\.face) + [self.world] where f.kind != self.kind || f.size != self.size {
+                while !Task.isCancelled, self.moving { try? await Task.sleep(nanoseconds: 150_000_000) }
+                guard !Task.isCancelled else { return }
+                f.show(self.kind, self.size)
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            for (p, _) in self.nearest() where self.faces[p] != nil { self.ensure(p, self.kind) }
+            for k in Kind.allCases where k != self.kind { self.ensure(self.period, k) }
+        }
+    }
+    private var moving: Bool { Store.shared.scrolling || PagerSwipe.moving || !TurnState.shared.quiet || TouchClock.shared.fingers > 0 }
+    // The stretches made so far, the ones beside his first (the pivot goes round).
+    private func nearest() -> [(p: Period, face: StretchFace)] {
+        let row = Period.rolling + (chosen.map { [.week($0)] } ?? []), n = row.count + 1
+        let at = row.firstIndex(of: period) ?? 0
+        return row.enumerated().compactMap { i, p in faces[p].map { (min(abs(i - at), n - abs(i - at)), p, $0) } }
+            .sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
+    }
+    // A finger took the pivot, or a name was tapped: the pages it can bring in (by what the finger has hold of, which under a second quick
+    // swipe is not yet the stretch he is said to be on) show what was chosen, now, so none ever comes in with the kind before. One whose
+    // chart isn't counted yet comes in as the empty ranks.
+    func held(_ pages: [Int]) {
+        let row = Period.rolling + (chosen.map { [.week($0)] } ?? [])
+        for i in pages { if row.indices.contains(i) { face(row[i]).show(kind, size) } else { world.show(kind, size) } }
+    }
+
+    // MARK: Counting them
+
+    // The kept charts are of the past once the history has grown by more than a song or two, the day has turned or artists have been
+    // renamed. They stand until the new ones are in (they were let go at once, and coming back to Charts showed the empty ranks again).
     private func freshen() {
         let read = HistorySync.shared.read, names = HistorySync.shared.edition
         guard abs(read - stamp) > 3 || day != LocalDay.today || edition != names else { topUp(read); return }
-        cache = [:]; bumpCache = [:]; stamp = read; topped = read; day = LocalDay.today; edition = names; generation += 1
+        stamp = read; topped = read; day = LocalDay.today; edition = names; generation += 1
     }
     // A song or two since: the charts stay up, but the short stretches are counted again behind them, so "7 days" here is never
     // a play or two short of Start's week tile, which counts each play as it comes. (A few thousand plays: milliseconds.)
     private func topUp(_ read: Int) {
-        guard read != topped, !cache.isEmpty else { return }
+        guard read != topped, any else { return }
         topped = read
-        for k in Kind.allCases {
-            for p in [Period.days(1), .days(7), .days(30)] where cache[key(p, k)] != nil && figured(p) { Task { await compute(p, k, again: true) } }
+        Task {
+            await TurnState.settled()
+            for k in Kind.allCases {
+                for p in [Period.days(1), .days(7), .days(30)] where charts[key(p, k)]?.hit != nil && figured(p) { await compute(p, k, again: true) }
+            }
         }
     }
     // Back in the app on another day: a chart left open on last night's days (the Start tile beside it counting today's) is
     // worked out again. Nothing if he hasn't been in Charts, or it is the same day.
-    func returned() { if day != LocalDay.today, !cache.isEmpty { appear() } }
-    @ObservationIgnored private var emptyRemote: Set<String> = []
-    @ObservationIgnored private(set) var arrived: [String: Date] = [:]
-    // Until when a chart's parts made now still enter (they were made because it just came), for the page on screen.
-    func entering(_ p: Period) -> Date { arrived[key(p, kind)].map { $0.addingTimeInterval(0.5) } ?? .distantPast }
-
-    func key(_ p: Period, _ k: Kind) -> String { "\(p)|\(k.rawValue)" }
+    func returned() { if day != LocalDay.today, any { appear() } }
     // Whether a stretch's chart will come with its figures (worked out from the plays on the phone) or bare (Last.fm's own
     // list, while the first read hasn't reached that far back): known before it is asked for, so the page holds the
     // figures' place only when figures are coming (run 185, finding 4: the place was held, a bare chart came, and
@@ -129,7 +247,7 @@ enum Period: Hashable, Sendable {
     func warm() {
         guard figured(period) else { return }
         freshen()
-        ensure(period)
+        ensure(period, kind)
     }
 
     func appear() {
@@ -137,9 +255,9 @@ enum Period: Hashable, Sendable {
         // artists have been renamed.
         freshen()
         // Last.fm's own charts that came back empty (most often it didn't answer) are asked again on the next visit.
-        for k in emptyRemote { cache[k] = nil }
+        for ck in emptyRemote { charts[ck]?.hit = nil }
         emptyRemote = []
-        reload(); reloadBump()
+        reload(); reloadBump(); follow()
         if weeks.isEmpty { Task { weeks = await ChartWeek.load() } }
     }
 
@@ -157,58 +275,61 @@ enum Period: Hashable, Sendable {
     }
 
     // Asked again by hand ("try again" under a chart Last.fm didn't send): what was kept for it is dropped first.
-    func again() { cache[key(period, kind)] = nil; reload() }
+    func again() { kept(period, kind).hit = nil; reload() }
 
+    // The chart he is on, if it isn't here yet: the page shows it the moment it is (ChartKept).
     func reload() {
-        let p = period, k = kind, ck = key(p, k)
-        if let hit = cache[ck] { entries = hit.0; summary = hit.1; render(); return }
-        task?.cancel()
-        task = Task {
-            await compute(p, k)
-            guard !Task.isCancelled, period == p, kind == k else { return }
-            show(ck)
-        }
-    }
-    // The chart kept for the stretch on screen, put on it (compute calls this too, for the all-time chart as last counted,
-    // before it counts again).
-    private func show(_ ck: String) {
-        guard let hit = cache[ck] else { return }
-        // A list that comes where there was none fades into its place (WinJS fadeIn, 250 ms linear: animation-sources A38,
-        // B17); one that takes another's place is a cut, as the phone's was. It was iOS's spring, 0.3 s, which showed the
-        // old names through the new (12-23 rule: words are never cross-faded over other words).
-        if entries.isEmpty { withAnimation(.linear(duration: W8.fadeIn)) { entries = hit.0; summary = hit.1 } }
-        else { var tr = Transaction(); tr.disablesAnimations = true; withTransaction(tr) { entries = hit.0; summary = hit.1 } }
-        render()
+        let p = period, k = kind
+        guard !fresh(key(p, k)) else { return }
+        Task { await compute(p, k) }
     }
 
     // A stretch's chart worked out ahead, without changing the one on screen.
-    func ensure(_ p: Period) {
-        let k = kind, ck = key(p, k)
-        guard cache[ck] == nil, !computing.contains(ck) else { return }
+    func ensure(_ p: Period, _ k: Kind) {
+        let ck = key(p, k)
+        guard !fresh(ck), computing[ck] == nil else { return }
         // The stretch on screen first: the pages beside it wait for its chart (run 157 reviews: Charts' first open showed a
         // bare header 6.5 s upright while all seven stretches were worked out at once on the history's one reader).
-        if p != period, cache[key(period, k)] == nil {
-            Task { [weak self] in try? await Task.sleep(nanoseconds: 300_000_000); self?.ensure(p) }
+        if p != period || k != kind, charts[key(period, kind)]?.hit == nil {
+            Task { [weak self] in try? await Task.sleep(nanoseconds: 300_000_000); self?.ensure(p, k) }
             return
         }
         Task { await compute(p, k) }
     }
 
+    // A chart in its place. One that comes to an empty page enters as the list does (ArrivesLate); one that takes another's place is a
+    // cut, as the phone's was; the same one again is nothing at all.
+    private func put(_ hit: ChartHit, _ ck: String, _ made: Int) {
+        let c = kept(ck)
+        c.made = made
+        if let old = c.hit {
+            if old.same(as: hit) { return }
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { c.hit = hit }
+        } else {
+            // (When it came: a chart that comes while its page is already on screen enters as WP7's list does, rather than cutting in
+            // on one frame; run 172 review item 9: a bare header 0.8 s, then figures and rows at once.)
+            if !hit.entries.isEmpty { c.came = Date() }
+            c.hit = hit
+        }
+    }
+
     private func compute(_ p: Period, _ k: Kind, again: Bool = false) async {
         let ck = key(p, k)
-        if cache[ck] != nil, !again { return }
-        computing.insert(ck)
-        defer { computing.remove(ck) }
+        if fresh(ck), !again { return }
+        // The stretch on screen on the pages' own connection (run 164 review, blocker 9: Charts a bare header ~4 s on the
+        // bundled mock): it never waits behind Start's insights, the twelve weeks and the stretches beside it on `reader`.
+        let front = p == period && k == kind
+        if let on = computing[ck], on || !front { return }
+        computing[ck] = front
+        defer { if front || computing[ck] == false { computing[ck] = nil } }
         // The charts were let go while this one was being counted (midnight, the history grown): it is of the days before,
         // and is counted again rather than kept as the new day's.
         let made = generation
         let sync = HistorySync.shared
         let w = window(p)
-        // The stretch on screen on the pages' own connection (run 164 review, blocker 9: Charts a bare header ~4 s on the
-        // bundled mock): it never waits behind Start's insights, the twelve weeks and the stretches beside it on `reader`.
-        let db = p == period ? HistoryDB.pages : HistoryDB.reader
-        var list: [Entry] = []
-        var sum: ChartSummary?
+        let db = front ? HistoryDB.pages : HistoryDB.reader
+        let hit: ChartHit
         if figured(p) {
             // One trip to the database, not seven (run 165 review, #90: Charts opened as a bare header ~2.5 s upright): each
             // await came back to the main actor between queries, and at launch the main thread is busy building the first
@@ -226,62 +347,56 @@ enum Period: Hashable, Sendable {
             // that lands between the two is counted again next time rather than missed.
             var mark: String?
             if isAll, sync.complete {
-                let kept = await KeptCharts.read(k)
-                guard cache[ck] == nil else { return }
-                if let kept {
-                    cache[ck] = (kept.entries, kept.summary)
-                    arrived[ck] = Date()
-                    if period == p, kind == k { show(ck) }
+                if charts[ck]?.hit == nil, let kept = await KeptCharts.read(k) {
+                    let h = await ChartHit.make(kept.entries, kept.summary)
+                    if charts[ck]?.hit == nil { put(h, ck, -1) }
                     LaunchLog.mark("chart all \(k.noun): kept shown")
-                }
-                mark = await db.known { $0.chartStamp() } ?? nil
-                if let kept, let mark, kept.stamp == mark { LaunchLog.mark("chart all \(k.noun): kept is current"); return }
+                    mark = await db.known { $0.chartStamp() } ?? nil
+                    if let mark, kept.stamp == mark { charts[ck]?.made = made; LaunchLog.mark("chart all \(k.noun): kept is current"); return }
+                } else { mark = await db.known { $0.chartStamp() } ?? nil }
             }
             var r: ([Entry], ChartSummary)?
             var tries = 0
             while r == nil {
                 r = await db.known { $0.chartWhole(k, w, withPrev: withPrev, change: withPrev && !isAll) }
-                if r != nil || Task.isCancelled { break }
+                if r != nil || made != generation { break }
                 tries += 1
                 #if canImport(UIKit)
                 if tries == 1 { HitchLog.shared.note("chart \(ck) not known yet, asking again") }
                 #endif
                 try? await Task.sleep(nanoseconds: tries < 10 ? 300_000_000 : 2_000_000_000)
             }
-            guard let r else { return }
-            list = r.0; sum = r.1
+            guard let r else { computing[ck] = nil; await compute(p, k, again: again); return }
             if let mark {
-                LaunchLog.mark("chart all \(k.noun): counted" + (cache[ck] != nil ? " again" : ""))
+                LaunchLog.mark("chart all \(k.noun): counted" + (charts[ck]?.hit != nil ? " again" : ""))
                 let keep = KeptChart(stamp: mark, entries: r.0, summary: r.1); Task.detached(priority: .utility) { KeptCharts.write(k, keep) }
             }
+            hit = await ChartHit.make(r.0, r.1)
         } else {
             var week: ChartWeek?
             if case .week(let x) = p { week = x }
             // A stretch Last.fm has no period for (the past day): its weekly chart asked for those exact bounds.
             else if p.lastfm == nil, case .days = p { week = ChartWeek(from: w.from, to: w.to) }
-            list = await RemoteChart.top(k, period: p.lastfm, week: week)
+            let list = await RemoteChart.top(k, period: p.lastfm, week: week)
             if list.isEmpty { emptyRemote.insert(ck) }
+            hit = await ChartHit.make(list, nil)
         }
-        // (A chart counted again over its kept copy takes its place as it stands: it came when the copy did.)
-        if made != generation { emptyRemote.remove(ck); await compute(p, k, again: again); return }
-        let over = cache[ck] != nil
-        cache[ck] = (list, sum)
-        // When it came: a chart that comes while its page is already on screen enters as WP7's list does (ArrivesLate),
-        // rather than cutting in on one frame (run 172 review item 9: a bare header 0.8 s, then figures and rows at once).
-        if !list.isEmpty, !over { arrived[ck] = Date() }
-        // Counted again over the copy already on screen: the list he is looking at takes the new one (nobody else is waiting
-        // to put it there when the count was begun ahead, by ensure).
-        if over, period == p, kind == k { show(ck) }
+        if made != generation { emptyRemote.remove(ck); computing[ck] = nil; await compute(p, k, again: again); return }
+        // A page beside his, drawn out of sight, takes its chart when nothing on the screen is moving.
+        while !(p == period && k == kind), moving { try? await Task.sleep(nanoseconds: 60_000_000) }
+        put(hit, ck, made)
     }
 
     func reloadBump() {
-        let k = kind
-        if let hit = bumpCache[k] { bump = hit.0; bumpRanks = hit.1; bumpWeeks = hit.2; return }
+        let k = kind, b = bump(k)
+        guard b.made != generation, !b.asked else { return }
         guard HistorySync.shared.complete || HistorySync.shared.coveredFrom < Int(Clock.now.timeIntervalSince1970) - 90 * 86400 else { return }
         let made = generation
+        b.asked = true
         Task {
+            defer { b.asked = false }
             // After the stretch on screen (2 s at most): the twelve weeks are far down the three months' page.
-            for _ in 0..<10 where cache[key(period, kind)] == nil { try? await Task.sleep(nanoseconds: 200_000_000) }
+            for _ in 0..<10 where charts[key(period, kind)]?.hit == nil { try? await Task.sleep(nanoseconds: 200_000_000) }
             let cal = Calendar.current
             guard let ws = cal.dateInterval(of: .weekOfYear, for: Clock.now)?.start else { return }
             let now = Int(Clock.now.timeIntervalSince1970) + 1
@@ -293,52 +408,9 @@ enum Period: Hashable, Sendable {
             let db = HistoryDB.reader
             let top = await db.top(k, from: first.0, to: now, limit: 10, median: 215)
             let ranks = await db.weekly(k, weeks: weeks, depth: 20)
-            if made == generation { bumpCache[k] = (top, ranks, weeks) }
-            if kind == k { bump = top; bumpRanks = ranks; bumpWeeks = weeks }
+            b.made = made
+            if b.of.top != top || b.of.ranks != ranks || b.of.weeks.first?.0 != first.0 { b.of = .init(top: top, ranks: ranks, weeks: weeks) }
         }
-    }
-
-    // The collage as one picture to share: the covers drawn edge to edge at 2,000 px, made whenever the grid changes.
-    // Drawn off the main thread, a moment after the stretch is landed on, and only when its covers changed: it was drawn
-    // on the main thread at every landing of a pivot swipe, in the swipe's own settle (run 49 gate: Charts' swipes
-    // dropped about a third of their frames while Library held 53-59 fps).
-    @ObservationIgnored private var renderTask: Task<Void, Never>?
-    @ObservationIgnored private var renderKey = ""
-    func render() {
-        let n = min(size, max(3, Int(Double(collageCells(entries, 49).count).squareRoot())))
-        let list = collageCells(entries, n * n)
-        let key = "\(n)|" + list.map(\.id).joined(separator: ",")
-        guard key != renderKey else { return }
-        renderKey = key
-        renderTask?.cancel()
-        shareImage = nil
-        guard !list.isEmpty else { return }
-        let refs = list.map(\.art), fills = list.map { Palette.from(name: $0.artist + $0.album).vivid }
-        renderTask = Task {
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            guard !Task.isCancelled, let out = await Self.draw(refs, fills, n), !Task.isCancelled else { return }
-            shareImage = Image(decorative: out, scale: 1)
-        }
-    }
-    nonisolated private static func draw(_ refs: [ArtRef], _ fills: [Palette.RGB], _ n: Int) async -> CGImage? {
-        let side = 2000, cell = side / n
-        var images: [CGImage?] = []
-        for r in refs { images.append(await ArtStore.shared.image(r, px: 700)) }
-        guard !Task.isCancelled,
-              let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.setFillColor(CGColor(red: 0.035, green: 0.035, blue: 0.045, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
-        ctx.interpolationQuality = .high
-        for (i, img) in images.enumerated() {
-            let r = CGRect(x: (i % n) * cell, y: side - (i / n + 1) * cell, width: cell, height: cell)
-            if let img { ctx.draw(img, in: r) }
-            else {
-                let p = fills[i]
-                ctx.setFillColor(CGColor(red: p.r, green: p.g, blue: p.b, alpha: 1))
-                ctx.fill(r)
-            }
-        }
-        return ctx.makeImage()
     }
 }
 
@@ -346,33 +418,29 @@ enum Period: Hashable, Sendable {
 // week once chosen) across the top in large light type, a swipe from one to the next, each page its own chart; the
 // kind (artists, albums, tracks) and "Any week" under them. Open flat, the stretches are chips over the left pane and
 // the list and the last twelve weeks fill the right.
+// What is worked out when: a page reads its own stretch's face and chart (StretchPage) and the row of keys its own (ChartsKeys), so this
+// body, which holds them all, is worked out only when he turns to another stretch, and then none of the pages is with it.
 struct ChartsTab: View {
     let top: Int
     @Environment(\.paneLayout) private var pane
     @Environment(\.openRoute) private var open
     @Environment(\.offscreen) private var offscreen
-    @State private var all = false
     // The kinds and "any time" on two rows (folded, no room beside Back for both): the pivot gives the accessory both rows.
     @State private var kindStacked = false
-    // The width the figures have: folded, the plays are set smaller so the largest count (five figures) fits beside
-    // the change unshrunk.
-    @Environment(\.pageWidth) private var figuresWidth
-    // The stretch it opens on, from the start: set in onAppear it came after the pager had fixed where it begins, and a
-    // chart opened on a year showed the week's figures under names with none lit (run 32).
-    @State private var page: Int
-    init(top: Int) {
-        self.top = top
-        _page = State(initialValue: Self.pages(ChartsModel.shared).firstIndex(of: ChartsModel.shared.period) ?? 0)
-    }
+    // On "world", the last of the pivot's pages and none of his stretches.
+    @State private var world = false
     private var m: ChartsModel { ChartsModel.shared }
     @MainActor private static var posedWeeks = false
-    private var pages: [Period] { Self.pages(m) }
-    private static func pages(_ m: ChartsModel) -> [Period] { Period.rolling + (m.chosen.map { [.week($0)] } ?? []) }
-    // The pivot's page as the stretch says, read as the pager is made: a stretch chosen on the any-time page while Charts was
-    // under it makes the pager anew (its names changed) already on that stretch's page. Set afterwards, it whirled through
-    // the pages between and landed on "30 days" with the choice gone (run 164 any-days, ad1.jpg 25.3-27.6 s).
+    private var pages: [Period] { Period.rolling + (m.chosen.map { [.week($0)] } ?? []) }
+    // The pivot's page is the stretch he is on, read as the pager is made and never kept beside it: a stretch chosen on the any-time
+    // page while Charts was under it makes the pager anew (its names changed) already on that stretch's page (set afterwards, it whirled
+    // through the pages between and landed on "30 days" with the choice gone; run 164 any-days), and a page landed on is one change.
     private var pageNow: Binding<Int> {
-        Binding(get: { page >= pages.count ? page : (pages.firstIndex(of: m.period) ?? page) }, set: { page = $0 })
+        Binding(get: { world ? pages.count : pages.firstIndex(of: m.period) ?? 0 }, set: { i in
+            let w = i >= pages.count
+            if world != w { world = w; m.atWorld = w }
+            if !w { m.period = pages[i] }
+        })
     }
     var body: some View {
         Group {
@@ -381,102 +449,55 @@ struct ChartsTab: View {
                 // words; its figures and collage, then the list, as sections side by side.
                 W8Hub(title: "charts", sections: [
                     Panel(0, m.period.name.lowercased()) {
-                        // The stretch and "any time" on one row, the kinds and "report" under it (run 198: three on the first row
+                        // The stretch and "any time" on one row, the kinds, "report" and "share" under it (run 198: three on the first row
                         // were wider than the column, so "report" was cut to "r" and couldn't be pressed; here it ends at the
-                        // column's edge, as "share" does), the collage's size and Share on its own
+                        // column's edge), the collage's size and its own share on its own
                         // heading's row (#106: the size picker stood cut in half at the column's foot; now the fold falls across
                         // the covers, which read as running on).
                         VStack(alignment: .leading, spacing: S.inner) {
                             VStack(alignment: .leading, spacing: S.pair) {
                                 HStack(alignment: .bottom, spacing: S.gap) {
                                     W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name }, aim: "stretch")
-                                    anyWeek(words: true, height: 34)
+                                    AnyTimeKey(height: 34)
                                 }
                                 .zIndex(2)
-                                // (The kinds take what "report" leaves and step down a size where that is short; Segments.)
-                                HStack(spacing: 0) { kindPicker; reportWord(height: 34).layoutPriority(1) }
+                                // (The kinds take what the two keys leave and step down a size where that is short; Segments.)
+                                HStack(spacing: 0) {
+                                    KindPicker()
+                                    HStack(spacing: S.gap) { ReportKey(height: 34); ChartShareKey(height: 34) }.layoutPriority(1)
+                                }
                             }
                             .zIndex(2)
                             .padding(.horizontal, S.margin)
-                            content(m.period, onlyLeft: true)
+                            StretchPage(p: m.period, part: .figures).equatable()
                         }
                     },
-                    Panel(1, "top \(m.kind.noun)") {
-                        // The section's own header names it (run 133: "top albums" twice). Until the list is in, dots, and
-                        // the 12 weeks' chart only under the list: it stood alone at the top, then the list arrived over it and
-                        // pushed it down ~3 s in (run 140 whole-app review blocker 3).
-                        // Open flat too, the ghost ranks while it's worked out, then the rows in their places (run 174 review,
-                        // #90: a bare header 0.9 s, then the rows).
-                        VStack(alignment: .leading, spacing: S.section) {
-                            list(m.entries, titled: false, loading: m.cache[m.key(m.period, m.kind)] == nil)
-                            if !m.entries.isEmpty { BumpSection() }
-                        }
-                        .onChange(of: m.entries.isEmpty, initial: true) { _, e in if !e { FilmReady.mark("charts-list") } }
-                    },
+                    Panel(1, "top \(m.kind.noun)") { StretchPage(p: m.period, part: .list).equatable() },
                     // Named once, by what it is ("world" stood over "the world's artists").
-                    Panel(2, WorldChart.name(m.kind)) { WorldChart(kind: m.kind) },
+                    Panel(2, WorldChart.name(m.kind)) { WorldPage() },
                 ], width: { $0 == 0 ? 440 : 520 })
-            } else if pane {
-                FoldSplit {
-                    Page(top: top) {
-                        VStack(alignment: .leading, spacing: S.section) {
-                            VStack(alignment: .leading, spacing: S.head) { VStack(alignment: .leading, spacing: 0) { AppTitle(text: "charts"); HubTitle(text: m.period.name.lowercased(), size: WP.pt(58)) }; periods; kindRow.padding(.horizontal, S.margin) }
-                            content(m.period, onlyLeft: true)
-                        }
-                        .padding(.top, S.head)
-                    }
-                } right: {
-                    Page(top: top) {
-                        VStack(alignment: .leading, spacing: S.section) {
-                            // Never a bare pane while a stretch is worked out: the spinner, or the note when it's empty.
-                            if m.entries.isEmpty, m.cache[m.key(m.period, m.kind)] != nil {
-                                if !Store.shared.trouble {
-                                    // (Last.fm gone: the left pane's card says so; this one doesn't call it empty.)
-                                    Text("Nothing in the top \(m.kind.noun) for this stretch.").font(.zune(.body)).foregroundStyle(S.soft)
-                                        .padding(.horizontal, S.margin)
-                                }
-                            }
-                            list(m.entries, loading: m.cache[m.key(m.period, m.kind)] == nil); BumpSection()
-                        }
-                        .padding(.top, S.section)
-                    }
-                }
             } else {
                 Pager(.pivot, page: pageNow, top: top,
                       // The kinds and the way to any week on one row under the names (12-08, "the bottom like bar behavior is
                       // stupid": WP7's application bar along the foot is gone; share sits with the collage it shares).
-                      accessory: AnyView(kindRow.padding(.horizontal, S.margin)),
+                      accessory: AnyView(ChartsKeys(world: world, stacked: $kindStacked)),
                       // Run 165 review (#52): folded, "any time" went under the kinds but the accessory stayed one 44 pt row
                       // high, so the pivot's cut sliced the key across its middle: an empty half-box, his only folded door
                       // to the presets and a custom range. Two rows get two rows' height.
                       accessoryHeight: kindStacked ? 44 + S.pair * 2 + 48 : 48,
+                      held: { m.held($0) },
                       panels: pages.enumerated().map { i, p in
-                          Panel(i, p.name.lowercased()) {
-                              // Lazy: built a first screen at a time (every stretch's page is built at rest).
-                              LazyVStack(alignment: .leading, spacing: S.section) {
-                                  // His top list straight after the figures, the collage after it: the list is what he
-                                  // comes for, and it sat more than a screen down under the picture (review, run 27).
-                                  content(p, onlyLeft: false, collage: false)
-                                  list(m.cache[m.key(p, m.kind)]?.0 ?? [], current: p == m.period, loading: m.cache[m.key(p, m.kind)] == nil)
-                                  if folded, let sum = m.cache[m.key(p, m.kind)]?.1 ?? (p == m.period ? m.summary : nil) {
-                                      smallFigures(sum).padding(.horizontal, S.margin)
-                                  }
-                                  collage(m.cache[m.key(p, m.kind)]?.0 ?? [], current: p == m.period).id("collage")
-                                  // The last twelve weeks are three months: they belong on that page.
-                                  if p == .days(90) { BumpSection() }
-                              }
-                              .task(id: "\(m.kind.rawValue)|\(m.generation)") { m.ensure(p) }
-                          }
-                      } + [Panel(pages.count, "world") { WorldChart(kind: m.kind) }])
+                          Panel(i, p.name.lowercased(), same: p) { StretchPage(p: p, part: .whole).equatable() }
+                      } + [Panel(pages.count, "world", same: "world") { WorldPage() }])
                       .id("\(m.chosen?.from ?? 0)-\(m.chosen?.to ?? 0)")
             }
         }
-        .onAppear { m.appear(); if let i = pages.firstIndex(of: m.period), i != page { page = i } }
+        .onAppear { if !offscreen { m.atWorld = world; m.pane = pane }; m.appear() }
+        .onChange(of: pane) { _, on in if !offscreen { m.pane = on } }
         // His pages warmed while Charts rests (#33: the films, and he, tap a row here first).
         .task(id: pane) { guard !offscreen else { return }; try? await Task.sleep(nanoseconds: 2_000_000_000); await DetailWarm.run(pane: pane) }
-        .onChange(of: page) { _, i in if i < pages.count, pages[i] != m.period { m.period = pages[i] } }
-        .onChange(of: m.period) { _, p in all = false; if let i = pages.firstIndex(of: p), i != page { page = i } }
-        .onChange(of: m.kind) { _, _ in all = false }
+        // A stretch chosen from outside (the any-time page): off "world" to it.
+        .onChange(of: m.period) { _, _ in if world { world = false; m.atWorld = false } }
         // A page of its own on the one stack (run 150 review B4: it was an iOS sheet with a "close" capsule): WP7's full-mode
         // ListPicker folded and upright, a W8 page open flat; Back is the system's.
         .task {
@@ -500,18 +521,168 @@ struct ChartsTab: View {
             open.weeks()
         }
     }
+}
 
-    // One stretch's chart: its figures and its collage (the list follows, or sits on the right open flat).
-    @ViewBuilder private func content(_ p: Period, onlyLeft: Bool, collage withCollage: Bool = true) -> some View {
-        // The kept chart first, for the stretch on screen too: between the chart being worked out and it being handed
-        // to the page, the page's own list was still empty and read "Nothing played in this stretch." over a full list
-        // for a moment (run 44, tap-artist at 11 s).
-        let hit = m.cache[m.key(p, m.kind)] ?? (p == m.period ? (m.entries, m.summary) : ([], nil))
+// The row under the names, each key reading only what it says.
+// The kind and the way to any week, on one row: "Any week" in words when there's room for them beside the kinds, its
+// calendar alone when not (run 25, folded: the row ran on under the clock).
+// Beside the strip's Back it ends short of the box (run 164 review, #52: folded the key was cut to "any" with its box
+// open on the right, under Back); with no room for the key whole beside the kinds, "any time" goes under them.
+// With "share" the keys are three; where the three are wider than the row under the kinds, they keep their type and their sides close
+// from 24 to 16.
+private struct ChartsKeys: View {
+    let world: Bool
+    @Binding var stacked: Bool
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: S.gap) { KindPicker(); keys(24) }
+            VStack(alignment: .leading, spacing: S.pair * 2) { KindPicker(); ViewThatFits(in: .horizontal) { keys(24); keys(16) } }
+        }
+        // Which form it took, by its height (two rows stand ~92 pt, one 44): the pivot sizes its accessory from it.
+        .onGeometryChange(for: Bool.self) { $0.size.height > 64 } action: { if stacked != $0 { stacked = $0 } }
+        .clearOfBox()
+        .padding(.horizontal, S.margin)
+    }
+    private func keys(_ side: CGFloat) -> some View {
+        HStack(spacing: S.gap) { AnyTimeKey(side: side); ReportKey(world: world, side: side); ChartShareKey(world: world, side: side) }
+    }
+}
+private struct KindPicker: View {
+    private var m: ChartsModel { ChartsModel.shared }
+    var body: some View {
+        Segments(items: Kind.allCases, selection: Binding(get: { m.kind }, set: { m.kind = $0 }), fill: true) { $0.name }
+    }
+}
+// Words only, lowercase, regular (fidelity-audit-1214 F10/F18: the narrow form was an SF calendar glyph).
+// Beside "report" it is that word's size, as "chart" and "report" are on its own page; it was 44 high at 15.
+private struct AnyTimeKey: View {
+    var height: CGFloat = 48
+    var side: CGFloat = 24
+    @Environment(\.openRoute) private var open
+    var body: some View {
+        Button { open.weeks() } label: { RowWord("any time", height, side) }
+            .buttonStyle(Press())
+            .modifier(FilmAim(name: "any-time"))
+            .accessibilityLabel("Any time")
+    }
+}
+// The stretch he is on, whichever it is (a preset, a week, any days), as a report: its place is beside the way to choose one
+// (his ruling of 12-16: charts, collages and reports take any stretch). On "world" there is no stretch of his to report.
+private struct ReportKey: View {
+    var world = false
+    var height: CGFloat = 48
+    var side: CGFloat = 24
+    @Environment(\.openRoute) private var open
+    var body: some View {
+        Button { AnyDays.report(on: ChartsModel.shared.period, open) } label: { RowWord("report", height, side) }
+            .buttonStyle(Press())
+            .modifier(FilmAim(name: "chart-report"))
+            .opacity(world ? 0 : 1).allowsHitTesting(!world).accessibilityHidden(world)
+            .accessibilityLabel("Report on this stretch")
+    }
+}
+// A word button (20 pt, 48 high, 24 at each side); open flat, beside a drop-down, as tall as it (34 at 15).
+struct RowWord: View {
+    let word: String
+    let height: CGFloat
+    var side: CGFloat
+    init(_ word: String, _ height: CGFloat, _ side: CGFloat = 24) { self.word = word; self.height = height; self.side = height < 44 ? 12 : side }
+    static func font(_ height: CGFloat) -> Font { height < 44 ? .zune(.subheadline) : .zune(size: WP.pt(20)) }
+    var body: some View {
+        Text(word).padding(.horizontal, side)
+            .font(Self.font(height)).foregroundStyle(.white).lineLimit(1).fixedSize()
+            .frame(height: height)
+            .wpButton()
+            // (Still 44 pt to the finger where it is drawn 34 high.)
+            .padding(.vertical, max(0, (44 - height) / 2)).contentShape(Rectangle()).padding(.vertical, min(0, (height - 44) / 2))
+    }
+}
+
+// The world's chart, of the kind its page shows.
+private struct WorldPage: View {
+    var body: some View { WorldChart(kind: ChartsModel.shared.world.kind) }
+}
+
+// Told when its stretch comes to the front or goes, in a view of its own: the page isn't worked out for it.
+private struct FrontWatch: View {
+    let face: StretchFace
+    let went: () -> Void
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+            .onChange(of: face.front) { _, on in if !on { went() } }
+    }
+}
+// The films find the row of the stretch in front by its name; nothing on his phone.
+private struct FrontAim: ViewModifier {
+    let face: StretchFace
+    let name: String
+    func body(content: Content) -> some View {
+        if LaunchLog.on, !name.isEmpty { content.modifier(FilmAim(name: face.front ? name : "")) } else { content }
+    }
+}
+
+// One stretch: its figures, its list and its collage, whole on a page of the pivot, or in two sections open flat. It reads its own face
+// and its own chart, and its maker gives it nothing that changes, so it is worked out when one of those two does and never else.
+struct StretchPage: View, Equatable {
+    enum Part { case whole, figures, list }
+    let p: Period
+    let part: Part
+    nonisolated static func == (a: StretchPage, b: StretchPage) -> Bool { a.p == b.p && a.part == b.part }
+    @Environment(\.paneLayout) private var pane
+    // The width the figures have: folded, the plays are set smaller so the largest count (five figures) fits beside
+    // the change unshrunk.
+    @Environment(\.pageWidth) private var figuresWidth
+    @State private var all = false
+    private var m: ChartsModel { ChartsModel.shared }
+    var body: some View {
+        let face = m.face(p), kind = face.kind, chart = m.kept(p, kind), hit = chart.hit
+        // Until when a chart's parts made now still enter: they were made because it just came, on the page he is looking at.
+        let until = face.isFront ? chart.came.addingTimeInterval(0.5) : .distantPast
+        Group {
+            switch part {
+            case .whole:
+                // Lazy: built a first screen at a time (every stretch's page is built at rest).
+                LazyVStack(alignment: .leading, spacing: S.section) {
+                    // His top list straight after the figures, the collage after it: the list is what he
+                    // comes for, and it sat more than a screen down under the picture (review, run 27).
+                    lead(hit, kind, until)
+                    list(hit, kind, face, until, titled: true)
+                    if folded, let sum = hit?.summary { smallFigures(sum).padding(.horizontal, S.margin) }
+                    collage(hit, face).id("collage")
+                    // The last twelve weeks are three months: they belong on that page.
+                    if p == .days(90) { BumpSection(kind: kind) }
+                }
+            case .figures:
+                VStack(alignment: .leading, spacing: S.inner) {
+                    lead(hit, kind, until)
+                    collage(hit, face).id("collage")
+                }
+            case .list:
+                // The section's own header names it (run 133: "top albums" twice). Until the list is in, dots, and
+                // the 12 weeks' chart only under the list: it stood alone at the top, then the list arrived over it and
+                // pushed it down ~3 s in (run 140 whole-app review blocker 3).
+                // Open flat too, the ghost ranks while it's worked out, then the rows in their places (run 174 review,
+                // #90: a bare header 0.9 s, then the rows).
+                VStack(alignment: .leading, spacing: S.section) {
+                    list(hit, kind, face, until, titled: false)
+                    if hit?.entries.isEmpty == false { BumpSection(kind: kind) }
+                }
+                .onChange(of: hit?.entries.isEmpty ?? true, initial: true) { _, e in if !e { FilmReady.mark("charts-list") } }
+            }
+        }
+        .task(id: "\(m.key(p, kind))") { m.ensure(p, kind) }
+        // The long list closes when he goes to another stretch or kind.
+        .background { FrontWatch(face: face) { if all { all = false } } }
+        .onChange(of: m.key(p, kind)) { _, _ in if all { all = false } }
+    }
+
+    // A stretch's figures, or why there are none.
+    @ViewBuilder private func lead(_ hit: ChartHit?, _ kind: Kind, _ until: Date) -> some View {
         // A spinner only while it's being worked out: a stretch with nothing in it (a quiet past week) or a chart
         // Last.fm didn't send says so, instead of spinning for ever.
         // While it's worked out, nothing here: the list's ghost ranks say so (run 174 review, #90: dots stood over the figures'
         // empty place, then went as the figures came in, and "top artists" jumped ~23 pt on the frame the rows came).
-        if hit.0.isEmpty, m.cache[m.key(p, m.kind)] != nil {
+        if let hit, hit.entries.isEmpty {
             if Store.shared.trouble {
                 // The same card as on his page and Now, not bare grey words (run 35); here nothing was kept.
                 // And a way to ask again, as Discover has under the same words (stills of 9747637, charts-down folded).
@@ -530,81 +701,18 @@ struct ChartsTab: View {
             }
         }
         // (A stretch with nothing in it says so once, in words: no row of zeros under them.)
-        figures(hit.1.flatMap { $0.plays == 0 && hit.0.isEmpty ? nil : $0 }, p).modifier(ArrivesLate(until: p == m.period ? m.entering(p) : .distantPast, index: 0))
-        if withCollage { collage(hit.0, current: p == m.period).id("collage") }
-    }
-
-    private var kindPicker: some View {
-        Segments(items: Kind.allCases, selection: Binding(get: { m.kind }, set: { m.kind = $0 }), fill: true) { $0.name }
-    }
-
-    // The kind and the way to any week, on one row: "Any week" in words when there's room for them beside the kinds, its
-    // calendar alone when not (run 25, folded: the row ran on under the clock).
-    // Beside the strip's Back it ends short of the box (run 164 review, #52: folded the key was cut to "any" with its box
-    // open on the right, under Back); with no room for the key whole beside the kinds, "any time" goes under them.
-    private var kindRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: S.gap) { kindPicker; anyWeek(words: true); reportWord() }
-            VStack(alignment: .leading, spacing: S.pair * 2) { kindPicker; HStack(spacing: S.gap) { anyWeek(words: true); reportWord() } }
+        Group {
+            if let hit { if let s = hit.summary, s.plays != 0 || !hit.entries.isEmpty { figuresRow(s) } }
+            else if m.figured(p) {
+                // Its room kept while the chart is worked out (run 174 review, #90: the figures row had no place, so the heading
+                // and the ghost ranks under it jumped down when it came): the same row, unseen, at its own height.
+                figuresRow(ChartSummary(plays: 8888, secs: 360000, artists: 888, albums: 888, tracks: 888, change: 0.88))
+                    .hidden().accessibilityHidden(true)
+            }
         }
-        // Which form it took, by its height (two rows stand ~92 pt, one 44): the pivot sizes its accessory from it.
-        .onGeometryChange(for: Bool.self) { $0.size.height > 64 } action: { if kindStacked != $0 { kindStacked = $0 } }
-        .clearOfBox()
+        .modifier(ArrivesLate(until: until, index: 0))
     }
-
-    // Words only, lowercase, regular (fidelity-audit-1214 F10/F18: the narrow form was an SF calendar glyph).
-    // Beside "report" it is that word's size, as "chart" and "report" are on its own page; it was 44 high at 15.
-    private func anyWeek(words: Bool, height: CGFloat = 48) -> some View {
-        Button { open.weeks() } label: { rowWord(words ? "any time" : "any", height) }
-            .buttonStyle(Press())
-            .modifier(FilmAim(name: "any-time"))
-            .accessibilityLabel("Any time")
-    }
-    // The stretch he is on, whichever it is (a preset, a week, any days), as a report: its place is beside the way to choose one
-    // (his ruling of 12-16: charts, collages and reports take any stretch). On "world" there is no stretch of his to report.
-    private func reportWord(height: CGFloat = 48) -> some View {
-        let world = !pane && page >= pages.count
-        return Button { AnyDays.report(on: m.period, open) } label: { rowWord("report", height) }
-            .buttonStyle(Press())
-            .modifier(FilmAim(name: "chart-report"))
-            .opacity(world ? 0 : 1).allowsHitTesting(!world).accessibilityHidden(world)
-            .accessibilityLabel("Report on \(m.period.name.lowercased())")
-    }
-    // A word button (20 pt, 48 high, 24 at each side); open flat, beside a drop-down, as tall as it (34 at 15, as "share" is).
-    private func rowWord(_ t: String, _ height: CGFloat) -> some View {
-        Text(t).padding(.horizontal, height < 44 ? 12 : 24)
-            .font(height < 44 ? .zune(.subheadline) : .zune(size: WP.pt(20))).foregroundStyle(.white).lineLimit(1).fixedSize()
-            .frame(height: height)
-            .wpButton()
-            // (Still 44 pt to the finger where it is drawn 34 high.)
-            .padding(.vertical, max(0, (44 - height) / 2)).contentShape(Rectangle()).padding(.vertical, min(0, (height - 44) / 2))
-    }
-
-    // Open flat: the stretches in the same glass bar as every other choice (a past week among them once chosen),
-    // scrolling with a fade when they outrun the pane, and the way to choose a week under it with the kind.
-    // Two rows of three, each spread across the pane, so every stretch shows whole ("All time" was cut to "A" at the
-    // pane's edge, run 33); a past week, once chosen, on a row of its own.
-    private var periods: some View {
-        let pick = Binding(get: { m.period }, set: { m.period = $0 })
-        return VStack(alignment: .leading, spacing: S.pair * 2) {
-            Segments(items: Array(Period.rolling.prefix(3)), selection: pick, fill: true) { $0.name }
-            Segments(items: Array(Period.rolling.dropFirst(3).prefix(2)), selection: pick, fill: true) { $0.name }
-            Segments(items: Array(Period.rolling.dropFirst(5)), selection: pick, fill: true) { $0.name }
-            if case .week = m.period { Segments(items: [m.period], selection: pick, fill: true) { $0.name } }
-        }
-        .padding(.horizontal, S.margin)
-    }
-
-    @ViewBuilder private func figures(_ s: ChartSummary?, _ p: Period) -> some View {
-        if let s { figuresRow(s, p) }
-        else if m.cache[m.key(p, m.kind)] == nil, m.figured(p) {
-            // Its room kept while the chart is worked out (run 174 review, #90: the figures row had no place, so the heading
-            // and the ghost ranks under it jumped down when it came): the same row, unseen, at its own height.
-            figuresRow(ChartSummary(plays: 8888, secs: 360000, artists: 888, albums: 888, tracks: 888, change: 0.88), p)
-                .hidden().accessibilityHidden(true)
-        }
-    }
-    @ViewBuilder private func figuresRow(_ s: ChartSummary, _ p: Period) -> some View {
+    @ViewBuilder private func figuresRow(_ s: ChartSummary) -> some View {
             VStack(alignment: .leading, spacing: S.inner) {
                 // The plays and the change at one size, the report's own for the same two figures (12-24: "740 plays" stood large
                 // and thin beside a small "↑ 30%"). One line and one height whatever they say, so what follows sits at the same
@@ -647,28 +755,27 @@ struct ChartsTab: View {
     }
 
     // The covers edge to edge, a hairline apart, in the grid chosen; shared as one picture.
-    @ViewBuilder private func collage(_ entries: [Entry], current: Bool) -> some View {
-        if !entries.isEmpty {
+    @ViewBuilder private func collage(_ hit: ChartHit?, _ face: StretchFace) -> some View {
+        if let hit, !hit.entries.isEmpty {
             // Only the sizes this stretch can fill (run 120 gate: a 7 × 7 of a week with 40 artists had a five-cell last row).
             // Counted as the collage counts them (one cover each, no repeats): run 123's week had more entries than covers.
-            let fill = collageCells(entries, 49).count
-            let sizes = ChartsModel.sizes.filter { $0 * $0 <= max(9, fill) }
-            let n = sizes.contains(m.size) ? m.size : (sizes.last ?? 3)
-            let cells = collageCells(entries, n * n)
+            let sizes = CollagePick.sizes(hit), n = CollagePick.size(hit, face.size)
+            let cells = Array(hit.cells.prefix(n * n))
             VStack(alignment: .leading, spacing: S.head) {
                 // Air above its name, so scrolled up under the kinds it never reads as a fourth kind wrapped onto its own
                 // line (run 172 review: "collage" alone under "artists albums songs", lfm-charts-5x5-portrait).
-                if !pane { SectionHead(text: "collage").padding(.top, S.head) }
+                // (Its share at the right of its name, over the size it shares; the key's own height, so the name stands where it stood.)
+                if !pane { SectionHead(text: "collage").overlay(alignment: .trailing) { CollageShareKey(p: p).fixedSize() }.padding(.top, S.head) }
                 // The size as a picker (Richard, 12-04): WP7's ListPicker folded and upright, Windows 8's drop-down open flat.
-                let pick = Binding(get: { n }, set: { m.size = $0; UserDefaults.standard.set($0, forKey: "grid"); m.render() })
+                let pick = Binding(get: { n }, set: { m.size = $0 })
                 HStack(alignment: pane ? .center : .bottom, spacing: S.gap) {
                     if pane {
                         SectionHead(text: "collage").fixedSize()
-                        W8DropDown(header: "", items: sizes, selection: pick, label: { "\($0) × \($0)" }, demo: current, width: 96)
+                        W8DropDown(header: "", items: sizes, selection: pick, label: { "\($0) × \($0)" }, demo: face.isFront, width: 96)
                         Spacer(minLength: 0)
-                        CollageShare(current: current)
+                        CollageShareKey(p: p)
                     } else {
-                        WPListPicker(header: "size", items: sizes, selection: pick, label: { "\($0) × \($0)" }, demo: current)
+                        WPListPicker(header: "size", items: sizes, selection: pick, label: { "\($0) × \($0)" }, demo: face.isFront)
                     }
                 }
                 .zIndex(1)
@@ -677,9 +784,11 @@ struct ChartsTab: View {
                 // Both grids are the section's width square, so nothing below moves.
                 ZStack(alignment: .top) {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: n), spacing: 1) {
-                        ForEach(cells) { e in
+                        // (A cell is a place in the grid, its cover changed in it: made anew for each record, a kind chosen made sixteen
+                        // buttons again.)
+                        ForEach(Array(cells.enumerated()), id: \.offset) { _, e in
                             Opens(route: e.route, zoom: "collage|\(e.id)") {
-                                ArtView(e.art, px: n >= 6 ? 200 : n >= 5 ? 300 : 500, corner: 0).zoomSource("collage|\(e.id)")
+                                ArtView(e.art, px: n >= 6 ? 200 : n >= 5 ? 300 : 500, corner: 0).id(e.id).zoomSource("collage|\(e.id)")
                             }
                             .accessibilityLabel("\(e.rank). \(e.title)")
                         }
@@ -698,52 +807,53 @@ struct ChartsTab: View {
     // "Show all" opens the stretch on show only, its rows made as they scroll in: `all` was one flag for every stretch's
     // page, so a tap built ~100 rows with covers on each built page at once, inside an animation (his phone, build 85:
     // a charts tap held the main thread 2.1 s).
-    @ViewBuilder private func list(_ entries: [Entry], current: Bool = true, titled: Bool = true, loading: Bool = false) -> some View {
+    @ViewBuilder private func list(_ hit: ChartHit?, _ kind: Kind, _ face: StretchFace, _ until: Date, titled: Bool) -> some View {
         // The ghost and the rows in one place (run 174 review, #90: the ghost ranks went, one bare frame, then the rows rose
         // in from 28 pt below): the rows fade in where the ghost's ranks stand while the ghost fades out over them, so the
         // heading and every rank stay put and no frame is ever bare.
         ZStack(alignment: .topLeading) {
-            if entries.isEmpty && loading {
+            if hit == nil {
                 // Never a bare header while the chart is worked out (run 173 review, #90): the list's own shape, its ranks
                 // and cover places, rising in as WP7's list does; the rows take their places when they come.
-                ChartGhost(title: titled ? "top \(m.kind.noun)" : nil)
+                ChartGhost(title: titled ? "top \(kind.noun)" : nil)
                     .transition(.opacity.animation(.linear(duration: W8.fadeIn)))
             }
-            rows(entries, current: current, titled: titled)
-        }
-    }
-    @ViewBuilder private func rows(_ entries: [Entry], current: Bool, titled: Bool) -> some View {
-        if !entries.isEmpty {
-            let open = all && current
-            let shown = open ? entries : Array(entries.prefix(10))
-            VStack(alignment: .leading, spacing: S.head) {
-                if titled { SectionHead(text: "top \(m.kind.noun)") }
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in
-                        EntryRow(e: e, context: "chart", peak: entries.first?.plays)
-                            .modifier(ArrivesLate(until: current ? m.entering(m.period) : .distantPast, index: 1 + i, rise: 0))
-                            // The films tap the first row of the chart in front by name (run 172: a fraction missed it); the second for a second
-                            // visit in one launch (run 179 review #33c: first-time cost as its own number).
-                            .modifier(FilmAim(name: current && i < 2 ? "row\(i + 1)" : ""))
+            if let entries = hit?.entries, !entries.isEmpty {
+                let shown = all ? entries : Array(entries.prefix(10))
+                VStack(alignment: .leading, spacing: S.head) {
+                    if titled { SectionHead(text: "top \(kind.noun)") }
+                    LazyVStack(spacing: 0) {
+                        // A row is a place in the list, what it says changed in it (its cover is another picture, never the one before under a
+                        // new name: EntryRow). Keyed by what they name, every row was made anew at each kind chosen.
+                        ForEach(Array(shown.enumerated()), id: \.offset) { i, e in
+                            EntryRow(e: e, context: "chart", peak: entries.first?.plays)
+                                .modifier(ArrivesLate(until: until, index: 1 + i, rise: 0))
+                                // The films tap the first row of the chart in front by name (run 172: a fraction missed it); the second for a second
+                                // visit in one launch (run 179 review #33c: first-time cost as its own number).
+                                .modifier(FrontAim(face: face, name: i < 2 ? "row\(i + 1)" : ""))
+                        }
+                    }
+                    if entries.count > 10 {
+                        Button { all.toggle() } label: {
+                            Text(all ? "Show the top 10" : "Show all \(entries.count)").textCase(.lowercase).font(.zune(size: WP.pt(18))).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .wpButton()
+                        }
+                        .buttonStyle(Press())
+                        .padding(.top, S.pair)
                     }
                 }
-                if entries.count > 10 {
-                    Button { all.toggle() } label: {
-                        Text(open ? "Show the top 10" : "Show all \(entries.count)").textCase(.lowercase).font(.zune(size: WP.pt(18))).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity).frame(height: 44)
-                            .wpButton()
-                    }
-                    .buttonStyle(Press())
-                    .padding(.top, S.pair)
-                }
+                .padding(.horizontal, S.margin)
             }
-            .padding(.horizontal, S.margin)
         }
     }
 }
+// The sizes a chart's collage can be shown and shared in, and the one it is in.
+enum CollagePick {
+    static func sizes(_ h: ChartHit) -> [Int] { ChartsModel.sizes.filter { $0 * $0 <= max(9, h.cells.count) } }
+    static func size(_ h: ChartHit, _ want: Int) -> Int { let s = sizes(h); return s.contains(want) ? want : s.last ?? 3 }
+}
 
-// The collage's Share, on its own: the picture arriving redraws this button only, not every page of the pivot (the tab
-// read the picture itself, and every stretch's page was built again as it was let go and as it came).
 // A smaller size chosen keeps the room the collage stood in until the page goes (run 165 review, cpU.jpg 19.5 → 20.0:
 // 6 × 6 → 3 × 3 at the page's foot made the page shorter than where it was scrolled, the scroll view clamped, and the
 // page jumped from the collage up to the list's rows 9-10). The covers shrink in place under the picker; the ground
@@ -762,46 +872,15 @@ private struct HoldsRoom: ViewModifier {
     }
 }
 
-private struct CollageShare: View {
-    let current: Bool
-    var bar = false
-    private var m: ChartsModel { ChartsModel.shared }
-    var body: some View {
-        if bar {
-            if let img = m.shareImage {
-                ShareLink(item: img, preview: SharePreview("Your \(m.period.name.lowercased()) in \(m.kind.noun)", image: img)) {
-                    AppBarIcon(icon: "square.and.arrow.up", label: "share")
-                }
-                .buttonStyle(Tilt())
-            } else {
-                AppBarIcon(icon: "square.and.arrow.up", label: "share", dim: true)
-            }
-        } else if current, let img = m.shareImage {
-            ShareLink(item: img, preview: SharePreview("Your \(m.period.name.lowercased()) in \(m.kind.noun)", image: img)) {
-                // Beside its drop-down, open flat, as tall as it (34), as "any time" is beside the stretch's; still 44 to the finger.
-                Text("share").font(.zune(.subheadline)).foregroundStyle(.white)
-                    .padding(.horizontal, 16).frame(height: 34)
-                    .wpButton()
-                    .padding(.vertical, 5).contentShape(Rectangle()).padding(.vertical, -5)
-            }
-            .buttonStyle(Press())
-        } else {
-            Text("share").font(.zune(.subheadline))
-                .padding(.horizontal, 16).frame(height: 34).foregroundStyle(S.soft)
-                .wpButton()
-                .accessibilityLabel("Share, getting the picture ready")
-        }
-    }
-}
-
 // The ten most played across the last twelve weeks, their rank each week as lines in their covers' colours (rank 1 at
 // the top), falling off the foot when out of the top 20. Tap a name to follow its line.
 struct BumpSection: View {
+    let kind: Kind
     @State private var follow: String?
     @State private var picked = 0
-    private var m: ChartsModel { ChartsModel.shared }
+    private var of: BumpKept.Weeks { ChartsModel.shared.bump(kind).of }
     var body: some View {
-        if !m.bump.isEmpty, m.bumpRanks.count >= 2 {
+        if !of.top.isEmpty, of.ranks.count >= 2 {
             let depth = 15
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "the last 12 weeks")
@@ -817,7 +896,7 @@ struct BumpSection: View {
     }
     private func colour(_ e: Entry) -> Color { (ArtStore.shared.palette(e.art) ?? Palette.from(name: e.artist + e.album)).vivid.color }
     private func chart(_ depth: Int) -> some View {
-        let weeks = m.bumpRanks.count
+        let weeks = of.ranks.count
         return VStack(spacing: S.pair * 2) {
             Canvas { ctx, size in
                 let left: CGFloat = 22, right: CGFloat = 8
@@ -830,12 +909,12 @@ struct BumpSection: View {
                 }
                 // The line followed is drawn last, bright and thick; the rest stay as a faint weave behind it.
                 let lead = followed
-                for e in m.bump.sorted(by: { a, _ in a.id != lead }) {
+                for e in of.top.sorted(by: { a, _ in a.id != lead }) {
                     let on = e.id == lead
                     let c = colour(e).opacity(on ? 1 : 0.28)
                     var runs: [[CGPoint]] = [], run: [CGPoint] = []
                     for i in 0..<weeks {
-                        if let r = m.bumpRanks[i][e.rankKey], r <= depth { run.append(CGPoint(x: x(i), y: y(r))) }
+                        if let r = of.ranks[i][e.rankKey], r <= depth { run.append(CGPoint(x: x(i), y: y(r))) }
                         else if !run.isEmpty { runs.append(run); run = [] }
                     }
                     if !run.isEmpty { runs.append(run) }
@@ -852,7 +931,7 @@ struct BumpSection: View {
             }
             .frame(height: 260)
             HStack {
-                if let f = m.bumpWeeks.first { Text(dateShort(f.0)) }
+                if let f = of.weeks.first { Text(dateShort(f.0)) }
                 Spacer()
                 Text("This week")
             }
@@ -860,11 +939,11 @@ struct BumpSection: View {
             .padding(.leading, 22)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Ranks over the last twelve weeks: " + m.bump.map { e in "\(e.title), now \(m.bumpRanks.last?[e.rankKey].map { "number \($0)" } ?? "out of the top 20")" }.joined(separator: "; "))
+        .accessibilityLabel("Ranks over the last twelve weeks: " + of.top.map { e in "\(e.title), now \(of.ranks.last?[e.rankKey].map { "number \($0)" } ?? "out of the top 20")" }.joined(separator: "; "))
     }
     // Followed: the one tapped, else the most played across the twelve weeks (the longest line to follow).
-    private var followed: String? { follow ?? m.bump.first?.id }
-    private var byNow: [Entry] { m.bump }
+    private var followed: String? { follow ?? of.top.first?.id }
+    private var byNow: [Entry] { of.top }
     private var legend: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: S.figures)], alignment: .leading, spacing: S.pair * 2) {
             ForEach(byNow) { e in
@@ -876,8 +955,8 @@ struct BumpSection: View {
                         Rectangle().fill(colour(e)).frame(width: on ? 18 : 14, height: on ? 6 : 4).frame(width: 18)
                         Text(e.title).font(.zune(.subheadline)).foregroundStyle(.white).lineLimit(1)
                         Spacer(minLength: 0)
-                        Text(m.bumpRanks.last?[e.rankKey].map { "#\($0)" } ?? "off").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
-                            .accessibilityLabel(m.bumpRanks.last?[e.rankKey].map { "number \($0) this week" } ?? "off the chart this week")
+                        Text(of.ranks.last?[e.rankKey].map { "#\($0)" } ?? "off").font(.zune(.subheadline)).monospacedDigit().foregroundStyle(.white.opacity(0.85))
+                            .accessibilityLabel(of.ranks.last?[e.rankKey].map { "number \($0) this week" } ?? "off the chart this week")
                     }
                     .frame(minHeight: 36)
                     .contentShape(Rectangle())

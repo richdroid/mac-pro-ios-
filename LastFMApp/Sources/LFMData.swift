@@ -377,7 +377,7 @@ extension Entry {
 
 // MARK: - A stretch's chart, and the all-time one kept across launches
 
-struct ChartSummary: Sendable, Codable {
+struct ChartSummary: Sendable, Codable, Equatable {
     let plays: Int
     let secs: Int?
     let artists: Int, albums: Int, tracks: Int

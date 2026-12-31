@@ -53,6 +53,9 @@ struct Opens<C: View>: View {
     @State private var where_ = FrameBox()
     // Where the label draws the name, if it says (fliesName, LFMFlight.swift).
     @State private var name_ = NameSpot()
+    @Environment(\.w8Section) private var section
+    @Environment(\.w8Mode) private var tile
+    @Environment(\.paneLayout) private var pane
     var body: some View {
         Button {
             // The lift of a hold that opened its menu opens nothing (LFMPin.swift).
@@ -78,10 +81,12 @@ struct Opens<C: View>: View {
             }
             #endif
             open(Go(route: route, zoom: zoom))
-        } label: { label().environment(\.nameSpot, name_).environment(\.rowBox, nil).coordinateSpace(.named(opensSpace)).contentShape(Rectangle()).background(FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true)) }
+        } label: { label().environment(\.nameSpot, name_).environment(\.rowBox, nil).coordinateSpace(.named(opensSpace)).contentShape(Rectangle())
+            .background { if section || tile || pane { FrameProbe(box: where_).allowsHitTesting(false).accessibilityHidden(true) } } }
             .buttonStyle(Press())
             // The row's one probe: open flat the press (W8TiltBody) and the hold (PinsToStart) read it too, where each had
-            // a probe of its own on the same frame (three platform views a row, 1.3 ms each as a row is made).
+            // a probe of its own on the same frame (three platform views a row, 1.3 ms each as a row is made). Folded and upright the
+            // hold's probe, outside the press, is the row's (PinsToStart fills this same box): a list's row makes one there too.
             .environment(\.rowBox, where_)
             // Known to the touch watcher by its place, so what it opens is read as the finger comes down (Ahead, LFMTap.swift).
             .onAppear { Ahead.add(where_, route) }
@@ -282,7 +287,9 @@ struct EntryRow: View {
                     }
                     .frame(width: 40)
                 }
-                ArtView(e.art, px: 156, corner: 6).frame(width: ListItem.art(w8)).zoomSource("\(context)|\(e.id)")
+                // (Its own picture for each thing named: a chart's row is used again for another record, and must never show the cover before under
+                // the new name while its own is on its way.)
+                ArtView(e.art, px: 156, corner: 6).id(e.id).frame(width: ListItem.art(w8)).zoomSource("\(context)|\(e.id)")
                 VStack(alignment: .leading, spacing: 0) {
                     // Two lines before a name is ever cut short (review 2026-11-14, item 6: run 144 cut "Glass Har…" at WP's 32 px).
                     RowName(e.title, w8: w8)

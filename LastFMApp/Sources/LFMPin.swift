@@ -199,15 +199,16 @@ struct PinsToStart<Owner: View>: ViewModifier {
         // The hold wants the item's frame as it stands unpressed (the menu draws it again at full size). Open flat the press
         // is one scale about the row's centre (W8TiltBody), so the row's own probe, which sits under that scale, gives the
         // same rectangle once the scale is taken out again (FrameBox.rest): no probe of the modifier's own. Folded and
-        // upright the press is WP's tilt, a tip toward the finger in perspective: the pressed reading is the box round a
-        // tipped row, the unpressed rectangle can't be had back from it, and the modifier keeps its own probe outside the press.
+        // upright the press is WP's tilt, a tip toward the finger in perspective: the pressed reading would be the box round a
+        // tipped row, the unpressed rectangle can't be had back from it, so the probe stands outside the press, for the row too.
         let shared = given != nil && (section || tile || pane)
-        let frame: () -> CGRect = { shared ? (given?.rest ?? .zero) : box.frame }
+        let own = given ?? box
+        let frame: () -> CGRect = { shared ? own.rest : own.frame }
         content
             // The toolkit hides the held element in the zoomed picture and draws it again over it at full size: here too, so
             // the word isn't drawn twice (run 130 gate: "library / library / discover" garbled).
             .modifier(HeldHidden(me: me))
-            .background { if !shared { FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true) } }
+            .background { if !shared { FrameProbe(box: own).allowsHitTesting(false).accessibilityHidden(true) } }
             // No .onChanged: a long press that reports its start is active from the touch-down, and in a scroll inside a scroll
             // it held every sideways pan begun on a row (runs 137-144: pivot and hub swipes on list rows never moved the page,
             // the panorama's wrap stopped after one; this .onChanged came in 0ea4ea0, the first commit after run 136, the

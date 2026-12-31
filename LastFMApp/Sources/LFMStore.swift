@@ -427,12 +427,13 @@ struct Profile: Sendable, Equatable {
         guard h != shown else { return }
         // Same cover (the song scrobbled, a flag changed), or nothing to wait for: at once.
         guard let h, let s = shown, h.art.key != s.art.key else {
-            // Another song of the same record: its figures come with its name, waited for a third of a second at most.
+            // Another song of the same record: its figures come with its name, waited for a second at most, as with a new cover
+            // (a third was too short: gone for 0.5 s, then back in two steps; run 281, record-page 45.05 to 46.30).
             if let h, let s = shown, !h.id.hasPrefix("local|"), h.title != s.title || h.artist != s.artist {
                 guard preparing != h.id else { return }
                 preparing = h.id
                 Task {
-                    await NowStats.shared.ready(h, within: 0.35)
+                    await NowStats.shared.ready(h, within: 1)
                     guard preparing == h.id, let cur = hero else { return }
                     preparing = nil
                     shown = cur
