@@ -121,6 +121,7 @@ clear_() { trace; ctl up > /dev/null; front $APP; ctl stop > /dev/null; sleep 12
 down_() { ctl down > /dev/null; say "out of reach"; }
 card_stop() { finger 'Button "Stop"'; say "Stop on the card"; }
 its_stop() { alarm_stop; say "Stop on the alarm: $1"; }
+back_() { ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; down_; clip $1; until_s 120; ctl up > /dev/null; say "the Chumby back"; }   # filmed from $1
 gone_() { C=0; case $x in
 # i. Settings in front, nobody touches: the simulator's first alarm, thrown away. u. The page in front, not filmed: whether filming it is what
 # makes the alarm late to be drawn.
@@ -150,8 +151,12 @@ kn) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the 
 # sn. Out of reach, not yet known to Home (it says so after 25 s): Snooze on its card says it can't reach the Chumby, and the iPhone's alarms
 # keep their times.
 sn) ring his; until_s 20; tap Close; clip 40; until_s 42; down_; until_s 45; finger 'Button "Snooze"'; say "Snooze on the card"; noclip 72; clip 86; noclip 125;;
-# x. One touch, then out of reach. h. Stopped on the Chumby itself.
-x) ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; down_; clip 75; noclip 165;;
+# x. One touch, then out of reach; the Chumby back while the iPhone's alarm sounds, nobody touching (12-31: that took the alarm down): it
+# sounds on; then a touch gives the page back. y, z. Back the same way, then stopped, or snoozed, on the Chumby itself: the alarm goes.
+# h. Stopped on the Chumby itself, the page up.
+x) back_ 85; until_s 155; touch_ 0.9 0.4 0.08; say "a touch"; sleep 15; noclip 0;;   # (beside the Chumby, on nothing)
+y) back_ 105; until_s 140; ctl stop; say "stopped on the Chumby"; noclip 160; until_s 330;;
+z) back_ 105; until_s 140; ctl snooze; say "snoozed on the Chumby"; noclip 160; until_s 230;;
 h) ring his; until_s 60; touch_ 0.5 0.12 0.08; clip 96; until_s 100; ctl stop; noclip 125; clip 296; noclip 312;;
 esac; clear_; }
 
@@ -280,7 +285,18 @@ if [ $FULL = 1 ]; then
   xcrun simctl spawn "$DEVICE" log stream --level debug --style compact --predicate 'process == "mobiletimerd" OR subsystem CONTAINS[c] "AlarmKit"' > dist/os-all.log 2>&1 & STREAM=$!
   ( while sleep 1; do echo "$(date +%H:%M:%S) $(pgrep -f 'Chumby.app/Chumby' | tr '\n' ' ')| $(pgrep -lf 'ClockAngel|WidgetRenderer|chronod' | sed 's/ .*\// /' | tr '\n' ' ')| load $(sysctl -n vm.loadavg | tr -d '{}') | film $(pgrep -f 'simctl io.*recordVideo' > /dev/null && echo on || echo off) | log lines $(wc -l < dist/os-all.log)"; done > dist/pids.txt ) & PIDS=$!
 fi
+# Notices too, as on his phone (12-31: every ring until then was filmed with iOS never asked, so none could come): the app is made to ask
+# again, and iOS's question is answered through the hand, which can see it. The app then tells its settings anew.
+notes_() {
+  local k; for k in 1 2 3; do
+    xcrun simctl terminate "$DEVICE" $APP; xcrun simctl spawn "$DEVICE" defaults delete local.macpro.Chumby notifyAsked
+    T 60 xcrun simctl launch "$DEVICE" $APP -tab 0 > /dev/null; sleep 8; hand press Allow; sleep 4; W=12 open_ -tab 0
+    say "notices, try $k: $(grep "MAC settings show previews" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-)"
+    grep "MAC settings show previews" /tmp/ring-stand.log | tail -1 | grep -q "not asked" || return 0
+  done; say "NOTICES OFF"
+}
 permit duo; on || { cp /tmp/ring-stand.log dist/; echo "NO PERMISSION: nothing filmed"; exit 1; }
+[ "$PART" = gone ] && notes_
 up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
 RUN=1
 for x in "$@"; do

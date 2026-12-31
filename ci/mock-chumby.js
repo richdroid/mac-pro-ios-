@@ -944,7 +944,7 @@ function chumbyScene(q, s) {
   }
   if (scene.startsWith('aring')) {
     const ctl = (q.url.match(/\/ctl\?(\w+)/) || [])[1], live = aringScene(scene, ctl && ctl.startsWith('new_') ? ctl.slice(4) : '');
-    if (ctl) { standLog(`${scene} ctl ${ctl}`); if (ctl === 'stop' && live.sys.ring) live.end('stop'); if (ctl === 'stuck') live.stuck = true; if (ctl === 'slow') live.slow = true; if (ctl === 'down') live.down = true; if (ctl === 'up') live.down = false; return json({ ok: true, at: live.at / 1000 }); }
+    if (ctl) { standLog(`${scene} ctl ${ctl}`); if (ctl === 'stop' && live.sys.ring) live.end('stop'); if (ctl === 'snooze' && live.sys.ring) live.end('snooze', Date.now() + 540000); if (ctl === 'stuck') live.stuck = true; if (ctl === 'slow') live.slow = true; if (ctl === 'down') live.down = true; if (ctl === 'up') live.down = false; return json({ ok: true, at: live.at / 1000 }); }
     if (live.down) { q.socket.destroy(); return true; }
     if (a === 'hist') return json({ ...data.hist, ends: live.state.ends });
     const c = a === 'cmd' && q.method === 'POST' && new URL(q.url, 'http://x').searchParams.get('c');
