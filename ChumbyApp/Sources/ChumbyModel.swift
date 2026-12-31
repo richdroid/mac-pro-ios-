@@ -613,7 +613,8 @@ final class ChumbyModel: ObservableObject {
             if fresh {
                 if let r = s.ringing, r.snoozed, sys.ringing?.snoozed != true {
                     let mins = Double(state.alarms.first { $0.name == r.name }?.snooze ?? "") ?? 9
-                    let until = state.ringingNow?.until.flatMap { $0 > Date().timeIntervalSince1970 ? Date(timeIntervalSince1970: $0) : nil } ?? Date().addingTimeInterval(mins * 60)
+                    // (the line's own time first: by the alarm's length alone they stood minutes off until its notes were read, 5 s later; film, 12-31)
+                    let until = RingReading.until(s.ring, now: Date()) ?? state.ringingNow?.until.flatMap { $0 > Date().timeIntervalSince1970 ? Date(timeIntervalSince1970: $0) : nil } ?? Date().addingTimeInterval(mins * 60)
                     ChumbyBackupAlarm.shared.snoozed(name: r.name, until: until)
                 }
             }
@@ -1093,12 +1094,6 @@ final class ChumbyModel: ObservableObject {
     static let slotFade = 0.2
     static let stopSpring = ringSpring.delay(stopFade + 1.0 / 60)
     static func ringChange(to r: Sys.Ringing?) -> Animation { r == nil ? stopSpring : ringSpring }
-    // Home's own end of a ring (12-31): one move. The room kept over the octopus is given back from the frame the cards start to change
-    // in, on one curve. After the fade it was a second move, 21 pt, a moment after the first.
-    static let slotMove = 0.3
-    static func homeChange(to r: Sys.Ringing?) -> Animation { r == nil ? .easeInOut(duration: slotMove) : r?.snoozed == true ? .easeInOut(duration: snoozeMove) : ringSpring }
-    // A Snooze landed: Stop grows from its own place while the title changes, with the snooze's room over him, one move too.
-    static let snoozeMove = 0.25
     // A Stop or Snooze the Chumby has just confirmed, pressed somewhere other than this app's own keys (the Lock
     // Screen's card, the notification, Siri) while the app is open: shown at once, in the same springs as its own. Its
     // own presses (ringWorking set) show themselves.
@@ -1256,8 +1251,7 @@ final class ChumbyModel: ObservableObject {
     var snoozeEnds: Date? {
         guard let r = sys.ringing, r.snoozed else { return nil }
         // The hook's own line carries the time: "s<TAB>name<TAB>sound<TAB>rings again at EPOCH".
-        let f = sys.ring.components(separatedBy: "\t")
-        if f.count > 3, let u = Double(f[3]), u > Date().timeIntervalSince1970 { return Date(timeIntervalSince1970: u) }
+        if let u = RingReading.until(sys.ring, now: Date()) { return u }
         if let p = state.ringingNow, p.state == "snoozing", p.name == r.name, let u = p.until, u > Date().timeIntervalSince1970 { return Date(timeIntervalSince1970: u) }
         guard let snoozedAt else { return nil }
         let minutes = Double(state.alarms.first { $0.name == r.name }?.snooze ?? "") ?? 9

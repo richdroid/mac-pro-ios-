@@ -125,6 +125,19 @@ back_() { ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 6
 # Folded the banner is touched by its place, as soon as the app says it has put it up (the hand's look can take longer than it stays).
 note_() { [ $POSE = folded ] || { hand notice "Chumby didn" 30; return; }
   local k; for k in $(seq 60); do tail -3 "$(box)/Library/Caches/ring-trace.txt" | grep -q "notice: " && break; sleep 0.5; done; sleep 1; touch_ 0.5 0.1 0.08; say "touched where the notice is"; sleep 5; }
+# What the Mac sends for the same ring, as it reaches his phone (12-31: the films had none of it): the payload of push.js ringNotify, by the
+# simulator's own push, a file on this machine. The Mac's id for it (apns-collapse-id, "chumby-ring-<minute>") can't be given this way: iOS
+# gives one of its own, so the phone's own quiet notice for the ring stays beside it in Notification Center, which on the phone it doesn't.
+# mac_ TITLE BODY [no keys]
+mac_() { local f=/tmp/mac-ring.json r c='"category":"CHUMBY_RING",'; [ -n "$3" ] && c=
+  printf '{"aps":{"alert":{"title":"%s","body":"%s"},"thread-id":"chumby","interruption-level":"time-sensitive","sound":"default",%s"relevance-score":1},"alert":"chumby-ring","ring":{"id":"ci-%s","name":"Morning","sound":"Morning Mix","at":%s,"snoozed":false,"snooze":2}}' "$1" "$2" "$c" $AT $AT > $f
+  r=$(T 30 xcrun simctl push "$DEVICE" $APP $f 2>&1); say "the Mac's push \"$1\": $(echo $r | tail -c 120)"; }
+ringing_() { mac_ "Alarm ringing · $(date -r $AT '+%-I:%M %p')" "Morning · Morning Mix"; }
+nag_() { mac_ "Ringing again · since $(date -r $AT '+%-I:%M %p')" "Morning · Use Stop or Snooze on the alarm" nokeys; }
+stopped_() { local k; for k in $(seq 40); do awk '/CHUMBY rings/{x=0} /CHUMBY stop/{x=1} END{exit !x}' /tmp/ring-stand.log && break; sleep 0.5; done; say "the Chumby has stopped"; }
+# This simulator can't be locked (12-31: "Timed out while waiting until the screen gets locked", and the film showed Settings). Notification
+# Center pulled down over the app is the same list the Lock Screen has: the ring's card and its notices in it.
+sheet_() { T 60 $D "$DEVICE" --display $(shown) path 0.35 0.003 0.05 0.35 0.75 0.35 1; say "Notification Center pulled down ($?)"; }
 gone_() { C=0; case $x in
 # i. Settings in front, nobody touches: the simulator's first alarm, thrown away. u. The page in front, not filmed: whether filming it is what
 # makes the alarm late to be drawn.
@@ -133,11 +146,19 @@ u) ring his; until_s 245;;   # (opening the app counts as him for three minutes:
 # p. In reach, nobody there: the page gone at iOS's word, Home's card with its Stop; Stop there. t. Alarms behind the page, one touch at a
 # minute: the alarm by five minutes; a touch brings the page back; Stop.
 p) ring his; clip 0; noclip 30; clip 135; noclip 240; clip 255; card_stop; noclip 277;;
-# w. The whole of a ring from another app, l. on the locked phone: everything that says it rings (notice, card, the iPhone's alarm). w ends
+# w. The whole of a ring from another app, l. with Notification Center down: everything that says it rings (notice, card, the iPhone's alarm). w ends
 # by the alarm's own Stop, l by a Stop on the Chumby.
 w) ring his; away; clip 0; until_s 125; its_stop "from another app"; noclip 150;;
-l) ring his; away; hand lock; clip 0; until_s 140; ctl stop; say "stopped on the Chumby"; noclip 155; hand unlock;;
-t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.75 || echo 0.562) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
+l) ring his; away; sheet_; clip 0; until_s 140; ctl stop; say "stopped on the Chumby"; noclip 155;;
+# mp, mw, mx, ml: the Mac's pushes for the ring at 6 s and "Ringing again" at 65: the page up; another app in front; the same with the first
+# at 12 s, when this simulator has the card up (on his phone the card comes 3 s after the minute, the push 6); Notification Center down. ms, mf: a push that
+# comes late, 3 and 14 s after a Stop the Chumby has confirmed: from another app; on the page.
+mp) ring his; clip 0; until_s 6; ringing_; until_s 65; nag_; noclip 78;;
+mw|mx) ring his; away; clip 0; until_s $([ $x = mw ] && echo 6 || echo 12); ringing_; until_s 65; nag_; noclip 105;;
+ml) ring his; away; sheet_; clip 0; until_s 6; ringing_; until_s 65; nag_; noclip 105;;
+ms) ring his; away; clip 116; until_s 122; its_stop "from another app"; stopped_; sleep 3; nag_; sleep 11; nag_; sleep 9; noclip 0;;
+mf) ring his; clip 20; until_s 25; slide; say "Stop on the page"; stopped_; sleep 3; ringing_; sleep 11; nag_; sleep 9; noclip 0;;
+t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.665 || echo 0.562) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
 # n. Out of reach from 75 s, the page still up: Home's card keeps a Stop; pressed; the ring's next at five minutes; Stop on it; quiet.
 n) ring his; clip 71; down_; until_s 185; card_stop; noclip 207; clip 296; until_s 335; its_stop "the last"; noclip 350; clip 466; noclip 520;;   # (the last: the trying ends, five minutes from the press)
 # nt. The same with Channels behind the page (Alarms has a Stop of its own on its card, seen 12-31 upright): how long no Stop is on the screen.
@@ -156,8 +177,8 @@ ks) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the 
 # kn. The same, and the notice that says so is touched: the app opens on the ringing page, with its Stop.
 kn) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; note_; say "the page is $(tail -1 "$(box)/Library/Caches/ring-trace.txt")"; sleep 12; noclip 0;;
 # sn. Out of reach, not yet known to Home (it says so after 25 s): Snooze on its card says it can't reach the Chumby, and the iPhone's alarms
-# keep their times.
-sn) ring his; until_s 20; tap Close; clip 40; until_s 42; down_; until_s 45; finger 'Button "Snooze"'; say "Snooze on the card"; noclip 72; clip 86; noclip 125;;
+# keep their times. Stop pressed while it still says "Snoozing…" (15 s): it takes; one alarm stays, stopped there, and none is left.
+sn) ring his; until_s 20; tap Close; clip 40; until_s 42; down_; until_s 45; finger 'Button "Snooze"'; say "Snooze on the card"; sleep 3; card_stop; noclip 82; clip 88; until_s 130; its_stop "the last"; noclip 146; until_s 330;;
 # x. One touch, then out of reach; the Chumby back while the iPhone's alarm sounds, nobody touching (12-31: that took the alarm down): it
 # sounds on; then a touch gives the page back. y, z. Back the same way, then stopped, or snoozed, on the Chumby itself: the alarm goes.
 # h. Stopped on the Chumby itself, the page up.
@@ -168,7 +189,8 @@ h) ring his; until_s 60; touch_ 0.5 0.12 0.08; clip 96; until_s 100; ctl stop; n
 esac; clear_; }
 
 scene_() { local x=${1%%-*} P=${1#*-}; [ $P = $1 ] && P=up; pose $P; N=$x-$P; say "SCENE $1"
-[ "$PART" = gone ] && { gone_; return; }
+# (B, S: b and s below, among the scenes of a run that films the others)
+case $x in B) x=b; N=b-$P;; S) x=s; N=s-$P;; *) [ "$PART" = gone ] && { gone_; return; };; esac
 case $x in
 # a. The app in front, touched a minute in: Stop slid at 2:10. Upright, past the second backup's time (5 min), all quiet.
 a) ring his; film $N; shots 6 40; until_s 60; touch_ 0.5 0.12 0.08; shots 92; until_s 128; slide; few stopping; shots 150; [ $P = up ] && shots 250 312; cut_;;
@@ -212,7 +234,7 @@ b) ctl new_soon > /tmp/soon; AT=$(python3 -c 'import json;print(int(json.load(op
   for k in 1 2 3; do : > "$(box)/Documents/ci-lose"; sleep 8; grep "MAC test alarms taken away" /tmp/ring-stand.log | awk -v t=$((AT-400)) '$1>t' | grep -q . && break; W=16 open_ -tab 0; done
   W=16 open_ -tab 0; say "364 opened again over what iOS has left: $(grep "ALARMS iOS" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-10)"
   T 400 xcrun simctl install "$DEVICE" "$NEW"; W=16 open_ -tab 0; say "the new build opened: $(grep "ALARMS iOS" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-10)"
-  away; film $N; until_s 91; shots 95; until_s 104; alarm_stop; few stopping; shots 118 160 200; cut_;;
+  away; film $N; until_s 91; shots 95; until_s $((104+M/2)); alarm_stop; few stopping; shots 160 200; cut_;;
 # r. The Mac's quiet push with this build and its alarms lost, the app not opened: in the background, ended by the system, ended by him.
 # (the simulator refuses a push with nothing to show: here it has words, and the same rest)
 r) T 400 xcrun simctl install "$DEVICE" "$HOOK"

@@ -413,8 +413,8 @@ struct RingingCard: View {
     }
     var live: Shown? { model.sys.ringing.map { Shown(ring: $0, until: model.snoozeEnds, away: model.unreachable, seen: model.seenAt, at: model.ringBegan) } }
     var shown: Shown? { live ?? frozen }
-    // The key a press is on its way from: that key says so itself, "Stopping…" or "Snoozing…", and the other dims (12-31; his rule of
-    // 12-12). Kept as the card fades, so a Stop that landed never reads "Stop" again on its way out.
+    // The key a press is on its way from: that key says so itself, "Stopping…" or "Snoozing…". Behind a Stop, Snooze dims; Stop never
+    // dims behind a Snooze (12-31: the Chumby can still be ringing for the 15 s that takes, and Stop takes a press all the while). Kept as the card fades, so a Stop that landed never reads "Stop" again on its way out.
     enum Press { case stop, snooze }
     @State private var leavingAs: Press?
     var pressed: Press? {
@@ -422,7 +422,7 @@ struct RingingCard: View {
         return model.ringStopping || (w == RingFollow.waitingWords && RingDesk.pressing?.kind == .stop) ? .stop : .snooze
     }
     var body: some View {
-        content.modifier(SlotWords(leaving: slab && live == nil))
+        content
             .onAppear { frozen = live; leavingAs = pressed }
             .onChange(of: live) { _, s in if let s { frozen = s } }
             .onChange(of: pressed) { _, p in if p != nil || live != nil { leavingAs = p } }
@@ -458,7 +458,7 @@ struct RingingCard: View {
             // (never that it has stopped, or hasn't, which nobody knows; "Didn't stop" only when the Chumby had answered)
             let rest = RingOne.note(stopping: stopping, snoozing: snoozing, gaveUp: model.ringGaveUp, failed: failed) ?? (was ? s.until.map { "Snoozed until\n" + seenText($0) } ?? "Snoozed" : (s.at ?? s.seen).map { "Rang at\n" + seenText($0) } ?? "")   // (the alarm's own time, as the page and the iPhone's alarm say it; film, 12-31: "Rang at 11:02" of the 11:01)
             VStack(spacing: slab ? 10 : 14) {
-                ZStack { (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0)) : AnyLayout(VStackLayout(spacing: 3))) {
+                (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0)) : AnyLayout(VStackLayout(spacing: 3))) {
                     // The title cross-fades in place, as the ringing page's line does: the new word is on its way up as the
                     // old one goes, so the card is never without one (gate, 11-20: two blank frames between "Snoozed
                     // until" and "Stopping…").
@@ -481,9 +481,6 @@ struct RingingCard: View {
                             .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.01))))
                     }
                 }
-                // (Home's line changes as one when a Snooze lands: title and name out, then the new line in. Each on its own, "Snoozed
-                // until" was drawn through the name on its way; film, 12-31)
-                .id(slab && was).transition(.ringLine) }
                 // The way back to the full-screen ringing page once it was closed.
                 .frame(maxWidth: .infinity).contentShape(Rectangle())
                 .onTapGesture { model.ringScreen = true; model.ringHere() }
@@ -522,7 +519,7 @@ struct RingingCard: View {
                             if stopping { Text("Stopping…").foregroundStyle(ChumbyPalette.ink(scheme == .dark)).minimumScaleFactor(0.6).padding(.horizontal, 8).transition(.ringWord) } else {
                                 // (largest type, folded, on Alarms: the square and the word ran over the key's ends; there the word stands alone, 12-31)
                                 ViewThatFits(in: .horizontal) {
-                                    Label("Stop", systemImage: "stop.fill").fixedSize().padding(.horizontal, 8)
+                                    Label("Stop", systemImage: "stop.fill").labelStyle(.titleAndIcon).fixedSize().padding(.horizontal, 8)   // (left to itself, in a list it was the square alone)
                                     Text("Stop").minimumScaleFactor(0.7).padding(.horizontal, 8)
                                 }.transition(.ringWord)
                             }
@@ -534,7 +531,7 @@ struct RingingCard: View {
                             // reads right after pressing was 1.4 to 1 on the light card; 12-31)
                             .glassEffect(.regular.tint(ChumbyPalette.orange.opacity(stopping ? 0.45 : 1)).interactive(), in: Capsule())
                     }
-                    .buttonStyle(.plain).opacity(snoozing && !deaf ? 0.45 : 1).animation(.easeOut(duration: 0.2), value: press)
+                    .buttonStyle(.plain).animation(.easeOut(duration: 0.2), value: press)
                 }
                 .font(.custom("Trebuchet MS", size: 20 * labelScale).weight(.bold))
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { keysWide = $0 }
@@ -556,27 +553,9 @@ extension AnyTransition {
     static var ringWord: AnyTransition {
         .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.05)), removal: .opacity.animation(.easeOut(duration: 0.08)))
     }
-    static var ringLine: AnyTransition {
-        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.09)), removal: .opacity.animation(.easeOut(duration: 0.08)))
-    }
     // Stopped: the card is gone by opacity alone within 0.12 s, before the controls under it start up (ChumbyModel.stopSpring).
     static var ringCard: AnyTransition {
         .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .opacity.animation(.easeOut(duration: 0.2)))
-    }
-}
-
-// Home's slot at the end of a ring: the old card's words and keys are out in the first tenth of a second, its ground stays under the next
-// alarm's card as that comes in, and goes in the last tenth.
-// (told by the card itself, from the model: handed down through the transition it never reached the words; film, 12-31)
-struct SlotWords: ViewModifier {
-    let leaving: Bool
-    @Environment(\.accessibilityReduceMotion) private var calm
-    func body(content: Content) -> some View { content.opacity(leaving && !calm ? 0 : 1).animation(.easeOut(duration: ChumbyModel.slotMove / 3), value: leaving) }
-}
-extension AnyTransition {
-    static var slotCard: AnyTransition {
-        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)),
-                    removal: .opacity.animation(.easeIn(duration: ChumbyModel.slotMove / 3).delay(ChumbyModel.slotMove * 2 / 3)))
     }
 }
 
