@@ -566,8 +566,9 @@ struct Wall: View {
         .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.26), value: small)
         .task(id: art) {
-            guard let art, let u = URL(string: art), let i = await ImageStore.shared.load(u) else { small = nil; return }
-            small = ImageStore.shared.small(u, 16) ?? i
+            guard let art, let u = URL(string: art) else { small = nil; return }
+            await ImageStore.shared.prepare(u)
+            small = ImageStore.shared.small(u, 16)
         }
     }
 }

@@ -2558,7 +2558,11 @@ struct RemoteTab: View {
             // under the picture, and under the fold if the picture ends above it. The page's name and its keys are in the
             // system's top bar here (Page), so the whole height under the fold is the pad's: about 280 pt, its keys
             // beside its corners, the transport under it (gate on a3b1645: "about 300 upright").
-            let top: CGFloat = 8, k: CGFloat = 64, low: CGFloat = 6
+            // The four keys are bigger than flat's and stand in the columns of the transport's outer two, so all nine read as
+            // one set across the page: at 64 pt off the pad's corners they were small circles in two empty bands. A row of
+            // their own under the pad, as flat has, would cost the pad: the height under the fold is all spoken for (about
+            // 350 pt, a 267 pt pad), and a row of keys would leave it 190.
+            let top: CGFloat = 8, k: CGFloat = 76, low: CGFloat = 6
             // The transport as big as folded's, near enough (whole-app review 12-11: 51/60 pt upright against 63/75 folded,
             // the smallest keys in his main posture); the pad gives up about 12 pt for it.
             f.grid = RemoteGrid.keys(w, maxKey: 64); f.grid.play = min(f.grid.play, 72)
@@ -2572,7 +2576,8 @@ struct RemoteTab: View {
             f.pad = CGRect(x: cx + (w - P) / 2, y: y0 + extra, width: P, height: P)
             f.transport = CGRect(x: cx + (w - f.grid.width) / 2, y: f.pad.maxY + g + extra, width: f.grid.width, height: tp)
             f.apps = CGRect(x: cx, y: f.transport.maxY, width: w, height: 0); f.appsWidth = w; f.appsRows = 0
-            let kl = f.pad.minX - 12 - k, kr = f.pad.maxX + 12
+            let kl = min(f.pad.minX - 12 - k, f.transport.minX + f.grid.key / 2 - k / 2)
+            let kr = max(f.pad.maxX + 12, f.transport.maxX - f.grid.key / 2 - k / 2)
             f.keys = [CGRect(x: kl, y: f.pad.minY, width: k, height: k), CGRect(x: kr, y: f.pad.minY, width: k, height: k),
                       CGRect(x: kl, y: f.pad.maxY - k, width: k, height: k), CGRect(x: kr, y: f.pad.maxY - k, width: k, height: k)]
             return f
@@ -3327,7 +3332,8 @@ struct PosterOnBlur: View {
         }
         .task(id: url) {
             guard let url, soft == nil, ImageStore.shared.small(url, 16) == nil else { return }
-            if await ImageStore.shared.load(url) != nil { soft = ImageStore.shared.small(url, 16) }
+            await ImageStore.shared.prepare(url)
+            soft = ImageStore.shared.small(url, 16)
         }
     }
 }
@@ -4899,7 +4905,8 @@ final class AmbienceStore {
     private static let keptFile = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ambience.png")
     init() {
         #if canImport(UIKit)
-        if let d = try? Data(contentsOf: Self.keptFile), let i = UIImage(data: d) {
+        // Only a tiny copy is a wall: one kept whole by an older build is left alone, and the first reading brings its own.
+        if let d = try? Data(contentsOf: Self.keptFile), let i = UIImage(data: d), i.size.width * i.scale <= 64 {
             // Under the words' ceiling, as every wall is made now: one kept by an older build was not.
             image = ImageStore.calmed(i, weight: Soft.wallOpacity, cap: Soft.wall, blur: 0)
             key = UserDefaults.standard.string(forKey: "ambienceArt")
@@ -4954,10 +4961,10 @@ final class AmbienceStore {
     func prepare(_ art: String) async {
         guard !ready(art), let u = URL(string: art) else { return }
         await ImageStore.shared.prepare(u)
-        guard let i = ImageStore.shared.cached(u) else { return }
+        guard let small = ImageStore.shared.small(u, 6) else { return }
         let band = await ImageStore.shared.band(u)
         guard !ready(art) else { return }
-        recent.insert((art, ImageStore.shared.small(u, 6) ?? i, band), at: 0)
+        recent.insert((art, small, band), at: 0)
         if recent.count > 8 { recent.removeLast() }
     }
     // Nothing on: no picture, the app's own colour, faded on the picture's curve.
@@ -5008,12 +5015,14 @@ final class AmbienceStore {
         let hit = recent.firstIndex { $0.art == art }.map { recent.remove(at: $0) }
         var entry = hit ?? fromPicture(art)
         if entry == nil {
-            guard let u = URL(string: art), let i = await ImageStore.shared.load(u) else { return }
-            let band = await ImageStore.shared.band(u)
+            guard let u = URL(string: art) else { return }
             // Shrunk to a few pixels and stretched back: a heavy blur that costs nothing while scrolling. Made off the main
-            // thread with the picture itself.
-            let small = ImageStore.shared.small(u, 6) ?? i
-            entry = (art, small, band)
+            // thread with the picture itself, or here for one read back from the phone's own disk, which comes without its
+            // tiny copies: that one was put up whole, the cover's own windows as sharp blocks behind the pad and its moon as
+            // a sliver beside the picture (the pick films, folded and flat).
+            await ImageStore.shared.prepare(u)
+            guard let small = ImageStore.shared.small(u, 6) else { return }
+            entry = (art, small, await ImageStore.shared.band(u))
         }
         guard let entry else { return }
         recent.insert(entry, at: 0)

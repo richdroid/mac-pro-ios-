@@ -777,14 +777,14 @@ struct TitlePage: View {
                     Spacer(minLength: 8)
                     Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
                         WordsInTurn(text: st.startOver ? "Resume instead" : "Start over", alignment: .trailing) {
-                            Text($0).font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
-                                .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.85)
+                            Text($0).font(.body.weight(.semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.85)
                         }
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                            .padding(.horizontal, 18).frame(minHeight: 44).contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    // A key that looks like one, in the app's glass: it was a bare word in the page's smallest type.
+                    .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
                 }
-                .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+                .font(.body.weight(.medium)).foregroundStyle(.white.opacity(0.75))
                 .padding(.bottom, 6)
                 .opacity(wanted ? 1 : 0)
                 .allowsHitTesting(wanted)

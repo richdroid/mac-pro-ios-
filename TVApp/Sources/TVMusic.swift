@@ -79,7 +79,11 @@ struct MusicProgress: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let raw = music.playing ? music.position + ctx.date.timeIntervalSince1970 * 1000 - music.sampledAt : music.position
-            let now = steady(min(max(raw, 0), max(music.duration, 0)))
+            // A song that ran out a while ago is only what was played last: its bar goes back to its start, with its length at
+            // the right. It stood full, with "-0:00", for as long as the TV was off. Not in the first seconds past the end,
+            // where the next song is on its way.
+            let over = music.duration > 0 && raw - music.duration > 10_000
+            let now = over ? 0 : steady(min(max(raw, 0), max(music.duration, 0)))
             VStack(spacing: 0) {
                 ProgressTrack(fraction: music.duration > 0 ? now / music.duration : 0).frame(height: 28)
                 HStack {
