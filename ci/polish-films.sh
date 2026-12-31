@@ -61,6 +61,7 @@ for P in "$@"; do
     still caldaymissing live 2 caldaymissing 9
     for t in 0 1 2 3 4; do still tab$t live $t - 8; done
     still woke woke 3 wokescroll 10
+    still shifts live 2 shifts 14 -mac $H/macshifts; still shiftsfail live 2 shifts 14 -mac $H/macshiftsfail
   done; M=; xcrun simctl ui "$DEVICE" appearance light
   ask restart live 4 - "Restart widgets"; ask reboot live 4 - "Reboot the Chumby"; ask delete live 2 editor "Delete alarm"
   # B7. A pinned article's notice, touched: with the app open on Home, and with the app ended. (The question iOS asks first is
