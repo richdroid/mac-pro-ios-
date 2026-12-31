@@ -114,6 +114,9 @@ case $x in
 a) ring his; film $N; shots 6 40; until_s 60; touch_ 0.5 0.12 0.08; shots 92; until_s 128; slide; few stopping; shots 150; [ $P = up ] && shots 250 312; cut_;;
 # c. In another app: the iPhone's alarm, its Stop. d. Opened as it sounds. e. Put away.
 c) ring his; away; film $N; until_s 91; shots 95; until_s $((100+M)); alarm_stop; few stopping; shots 125 160; cut_;;
+# i, j. In another app, and nobody touches: the iPhone's alarm left to ring to three minutes. Two rings, the first and the second this
+# simulator draws. No picture is taken: iOS clears the top of the screen for one, and the alarm's banner with it.
+i|j) ring his; away; film $N; until_s 180; cut_;;
 d) ring his; away; film $N; until_s 95; front $APP; few opened; until_s 125; slide; few stopping; shots 145; cut_;;
 e) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 100; away; shots 104 162; alarm_stop; few stopping; shots 185; cut_;;
 # g. A second ring three minutes after the first, the first never stopped.
