@@ -43,7 +43,11 @@ struct ArtistInfo: Sendable {
 
     static func load(_ name: String, keptOnly: Bool = false) async -> ArtistInfo {
         var i = ArtistInfo()
-        if let j = try? await LastFM.shared.call("artist.getinfo", ["artist": name, "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly) {
+        // All three at once: one after another they were three answers' time.
+        async let info = try? LastFM.shared.call("artist.getinfo", ["artist": name, "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly)
+        async let like = try? LastFM.shared.call("artist.getsimilar", ["artist": name, "limit": "16", "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly)
+        async let songs = try? LastFM.shared.call("artist.gettoptracks", ["artist": name, "limit": "10", "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly)
+        if let j = await info {
             let a = j["artist"]
             i.listeners = a["stats"]["listeners"].int
             i.plays = a["stats"]["playcount"].int
@@ -53,10 +57,10 @@ struct ArtistInfo: Sendable {
             i.bioFull = Words.full(a["bio"]["content"].string)
             i.url = a["url"].string
         }
-        if let j = try? await LastFM.shared.call("artist.getsimilar", ["artist": name, "limit": "16", "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly) {
+        if let j = await like {
             i.similar = j["similarartists"]["artist"].array.map { Similar(name: $0["name"].text, match: Double($0["match"].text) ?? 0) }.filter { !$0.name.isEmpty }
         }
-        if let j = try? await LastFM.shared.call("artist.gettoptracks", ["artist": name, "limit": "10", "autocorrect": "1"], fresh: 86400, keptOnly: keptOnly) {
+        if let j = await songs {
             for t in j["toptracks"]["track"].array {
                 let title = t["name"].text
                 guard !title.isEmpty else { continue }

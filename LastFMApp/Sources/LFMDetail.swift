@@ -160,7 +160,7 @@ struct PageLayout<Head: View, Rest: View>: View {
                     // hub (caption top 70 px on hubs, 93 px here; audit item 16).
                     // (The 8 pt no longer comes: a capsRow page's top marker lies over its content.)
                     // Opened by a tap, the head alone is the page's first frame; the rest is built as it comes in (WithTurn).
-                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); WarmPart(1) { WithTurn { rest() } } }.padding(.top, TopBar.across() != nil ? 0 : S.head - 8)
+                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); WarmPart(1) { AfterTitle { WithTurn { rest() } } } }.padding(.top, TopBar.across() != nil ? 0 : S.head - 8)
                 }
             }
         }
@@ -310,7 +310,7 @@ struct PageHead<Byline: View>: View {
                 HubTitle(text: title, size: WP.pt(72))
             }
             }
-            Group {
+            AfterTitle {
                 if !cover {
                     VStack(alignment: .leading, spacing: S.inner) {
                         byline()
@@ -767,11 +767,14 @@ struct ArtistPage: View {
         let pre = Self.early.removeValue(forKey: name)
         let preInfo = Self.earlyInfo.removeValue(forKey: name)
         async let st = pre?.value ?? HistoryDB.pages.story(artist: name, median: median)
-        async let c = ArtistArt.ref(name)
+        let coverTask = Task(priority: .userInitiated) { [name] in await ArtistArt.ref(name) }
         let infoTask = preInfo ?? Task(priority: .userInitiated) { [name] in await ArtistInfo.load(name) }
-        async let inf = infoTask.value
-        // His own story (the phone's history, quick) before the page turns in: it turns in whole (PushTurn waits for this,
-        // 0.35 s at most), and only Last.fm's figures arrive later, in places already held.
+        // Last.fm's page with its cover and his own plays of its top songs.
+        let theirTask = Task(priority: .userInitiated) { [name] in
+            let i = await infoTask.value
+            return (i, await HistoryDB.reader.playsOf(artist: name, tracks: i.top.map(\.track)))
+        }
+        // His own story (the phone's history, quick) before the page turns in: it turns in whole (PushTurn waits for this).
         let story0 = await st
         guard !Task.isCancelled else { return }
         // The album that leads the page, with his story and before the turn: his most played of theirs is a question to the
@@ -779,36 +782,25 @@ struct ArtistPage: View {
         // page had landed, and "their best known" into "the one you play most").
         let own = story0.plays > 0 ? await HistoryDB.pages.cover(of: name) : nil
         guard !Task.isCancelled else { return }
-        let landed = TurnState.shared.quiet
         // He is looking at the page from the moment it begins to come in, not only once it has landed (run 198, tap-twice-portrait
-        // 49.5: Glass Harbor came in with the row's "Paper Machines" and turned into "Electric Rivers" over 0.4 s).
-        let seen = landed || TurnState.shared.arriving
+        // 49.5: Glass Harbor came in with the row's "Paper Machines" and turned into "Electric Rivers" over 0.4 s): the cover is changed
+        // now, before the page is shown, or not at all; once he is looking at one it stays for the visit.
+        if let own, let u = own.url, cover == nil || (!TurnState.shared.quiet && !TurnState.shared.arriving && cover?.album != own.album) {
+            cover = ArtRef(artist: name, album: own.album, url: u)
+        }
         let set = {
             story = story0
-            if let own, let u = own.url {
-                // Changed before the page is shown; once he is looking at a cover it stays for the visit.
-                if cover == nil || (!seen && cover?.album != own.album) { cover = ArtRef(artist: name, album: own.album, url: u) }
-                if cover?.album == own.album { lead = "the one you play most" }
+            if let own, own.url != nil, cover?.album == own.album { lead = "the one you play most" }
+        }
+        // What Last.fm said, in one step. `cv`: a cover only where the page has none yet: the one he is looking at stays (see above).
+        // Its top tracks each with his own plays of it, and covers from his history where he has them.
+        let told = { (i: ArtistInfo, mine: [String: Int], cv: ArtRef) in
+            let cover0 = cover ?? cv
+            var t = i.top
+            for k in t.indices {
+                if let hit = story0.top.first(where: { $0.track.lowercased() == t[k].track.lowercased() }) { t[k] = t[k].with(album: hit.album, image: hit.image) }
+                else { t[k] = t[k].with(album: cover0.album, image: cover0.url) }
             }
-        }
-        // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
-        // set at once so the turn-in's picture already has them (run 110).
-        if landed { withAnimation(.linear(duration: W8.fadeIn)) { set() } } else { set() }
-        PushTurn.shared.pageReady()
-        let cv = await c, i = await inf
-        // Last.fm's top tracks, each with his own plays of it, and covers from his history where he has them.
-        let mine = await HistoryDB.reader.playsOf(artist: name, tracks: i.top.map(\.track))
-        // A cover only where the page has none yet: the one he is looking at stays (see above).
-        let cover0 = cover ?? cv
-        var t = i.top
-        for k in t.indices {
-            if let hit = story0.top.first(where: { $0.track.lowercased() == t[k].track.lowercased() }) { t[k] = t[k].with(album: hit.album, image: hit.image) }
-            else { t[k] = t[k].with(album: cover0.album, image: cover0.url) }
-        }
-        await afterPush(opened)
-        guard !Task.isCancelled else { return }
-        // Faded in (WinJS fadeIn, 250 ms linear), never cut in (run 102 gate: lists and figures popped in together).
-        withAnimation(.linear(duration: W8.fadeIn)) {
             if cover == nil { cover = cv }
             // Last.fm's first album, for an artist he hasn't played: said only of that album.
             if lead == nil, story0.plays == 0, cover?.album == cv.album, !cv.album.isEmpty { lead = "their best known" }
@@ -818,12 +810,31 @@ struct ArtistPage: View {
             if !t.isEmpty || theirs.isEmpty { theirs = t }
             infoIn = true
         }
+        // The whole page at once if Last.fm is as quick (PushTurn.soon); else his own part first, and Last.fm's faded in after the push.
+        let quick = infoIn ? nil : await PushTurn.shared.soon(theirTask)
+        let quickCover = quick == nil ? nil : story0.plays > 0 && cover != nil ? cover : await PushTurn.shared.soon(coverTask)
+        guard !Task.isCancelled else { return }
+        let all = {
+            set()
+            if let quick { told(quick.0, quick.1, quickCover ?? cover ?? ArtRef(artist: name, album: "", url: nil)) }
+        }
+        // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
+        // set at once so the turn-in's picture already has them (run 110).
+        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { all() } } else { all() }
+        PushTurn.shared.pageReady()
+        let cv = await coverTask.value, (i, mine) = await theirTask.value
+        if quick == nil || (cover == nil && cv.url != nil) {
+            await afterPush(opened)
+            guard !Task.isCancelled else { return }
+            // Faded in (WinJS fadeIn, 250 ms linear), never cut in (run 102 gate: lists and figures popped in together).
+            withAnimation(.linear(duration: W8.fadeIn)) { told(i, mine, cv) }
+        }
         // The next visit leads with his most played album, whatever this one showed.
         Self.kept[name] = (own.flatMap { o in o.url.map { ArtRef(artist: name, album: o.album, url: $0) } } ?? cover, story)
         if Self.keptMore.count > 120 { Self.keptMore.removeAll() }
         Self.keptMore[name] = More(info: info, theirs: theirs, mine: mineOnTheirs, similar: Self.keptMore[name]?.similar,
                                    lead: own?.url != nil ? "the one you play most" : lead)
-        // Similar artists, his plays of each and their covers, shown together.
+        // Similar artists, his plays of each and their covers, shown together (under the fold in every posture: the page never waits for them).
         let counts = await HistoryDB.reader.playsOf(artists: i.similar.map(\.name))
         var sim = i.similar.prefix(14).map { Entry(kind: .artists, artist: $0.name, album: "", track: "", plays: counts[$0.name.lowercased()] ?? 0) }
         for k in sim.indices {
@@ -958,7 +969,7 @@ struct AlbumPage: View {
         // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
         if info == nil { let k = await AlbumInfo.load(artist: artist, album: album, keptOnly: true); if k.listeners != nil { info = k; infoIn = true } }
         async let st = HistoryDB.pages.story(artist: artist, album: album, median: LengthFill.shared.median)
-        async let inf = AlbumInfo.load(artist: artist, album: album)
+        let infoTask = Task(priority: .userInitiated) { [artist, album] in await AlbumInfo.load(artist: artist, album: album) }
         if let u = await HistoryDB.pages.artURL(artist, album) { image = u }
         let story0 = await st
         guard !Task.isCancelled else { return }
@@ -966,17 +977,24 @@ struct AlbumPage: View {
         // set at once so the turn-in's picture already has them (run 110).
         // Set in one step: each part of it fades in by itself (Enters, WaitsFor), and what decides where things stand never glides.
         // In an animation the whole page slid to its new places under parts already fading in (run 263, a song never played, folded).
-        story = story0
-        Self.kept[artist.lowercased() + "|" + album.lowercased()] = story0
-        PushTurn.shared.pageReady()
-        let i = await inf
-        await afterPush(opened)
-        guard !Task.isCancelled else { return }
-        withAnimation(.linear(duration: W8.fadeIn)) {
+        let told = { (i: AlbumInfo) in
             // An answer that didn't come never takes the place of one that was kept.
             if i.listeners != nil || info == nil { info = i }
             if image == nil { image = i.image }
             infoIn = true
+        }
+        // Last.fm's part with it if it is as quick (PushTurn.soon); else faded in after the push.
+        let quick = infoIn ? nil : await PushTurn.shared.soon(infoTask)
+        guard !Task.isCancelled else { return }
+        story = story0
+        if let quick { told(quick) }
+        Self.kept[artist.lowercased() + "|" + album.lowercased()] = story0
+        PushTurn.shared.pageReady()
+        let i = await infoTask.value
+        if quick == nil {
+            await afterPush(opened)
+            guard !Task.isCancelled else { return }
+            withAnimation(.linear(duration: W8.fadeIn)) { told(i) }
         }
         if i.listeners != nil {
             if Self.keptInfo.count > 200 { Self.keptInfo.removeAll() }
@@ -1013,7 +1031,7 @@ struct TrackPage: View {
     // What the last visit found: opened again, the page is whole in its first frame.
     struct Kept { var story: Story?; var info: TrackInfo?; var similar: [Entry]? }
     @MainActor static var kept: [String: Kept] = [:]
-    private static func key(_ s: Scrobble) -> String { s.artist.lowercased() + "|" + s.title.lowercased() }
+    static func key(_ s: Scrobble) -> String { s.artist.lowercased() + "|" + s.title.lowercased() }
     init(s: Scrobble) {
         self.s = s
         let k = Self.kept[Self.key(s)]
@@ -1037,7 +1055,8 @@ struct TrackPage: View {
             .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: StandInRule.pinImage(s.image, standIn: s.standIn)))) { EmptyView() }
         } rest: {
             TidePlace(story: story, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil, entrance: 8)
-            AfterTurn {
+            // With the page, not after it: half a second later it was a third arrival.
+            WithTurn {
             ForEach(order.order(there), id: \.self) { part in
             switch part {
             case .about:
@@ -1142,31 +1161,47 @@ struct TrackPage: View {
         // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
         if info == nil, let k = await TrackInfo.load(s, keptOnly: true) { info = k; infoIn = true }
         async let st = HistoryDB.pages.story(artist: s.artist, track: s.title, median: LengthFill.shared.median)
-        async let inf = TrackInfo.load(s)
+        let infoTask = Task(priority: .userInitiated) { [s] in await TrackInfo.load(s) }
+        // The songs like it, his plays of each and their covers.
+        let likeTask = Task(priority: .userInitiated) { [s] in
+            var sim = await TrackInfo.similar(s)
+            for k in sim.indices {
+                let n = await HistoryDB.reader.playsOf(artist: sim[k].artist, tracks: [sim[k].track])[sim[k].track.lowercased()] ?? 0
+                var e = Entry(kind: .tracks, artist: sim[k].artist, album: "", track: sim[k].track, plays: n, image: sim[k].image)
+                if e.image == nil, let c = await HistoryDB.reader.cover(of: e.artist) { e = e.with(album: c.album, image: c.url) }
+                sim[k] = e
+            }
+            return Array(sim.prefix(8))
+        }
         let story0 = await st
         guard !Task.isCancelled else { return }
         // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
         // set at once so the turn-in's picture already has them (run 110).
         // Set in one step: each part of it fades in by itself (Enters, WaitsFor), and what decides where things stand never glides.
         // In an animation the whole page slid to its new places under parts already fading in (run 263, a song never played, folded).
-        story = story0
-        if !infoIn { apart = true }
-        PushTurn.shared.pageReady()
-        let info0 = await inf
-        await afterPush(opened)
-        guard !Task.isCancelled else { return }
         // An answer that didn't come never takes the place of one that was kept.
-        withAnimation(.linear(duration: W8.fadeIn)) { if info0 != nil || info == nil { info = info0 }; infoIn = true }
-        if let d = info0?.duration { await HistoryDB.shared.keepLengths([(s.artist, s.title, d)]) }
-        var sim = await TrackInfo.similar(s)
-        for k in sim.indices {
-            let n = await HistoryDB.reader.playsOf(artist: sim[k].artist, tracks: [sim[k].track])[sim[k].track.lowercased()] ?? 0
-            var e = Entry(kind: .tracks, artist: sim[k].artist, album: "", track: sim[k].track, plays: n, image: sim[k].image)
-            if e.image == nil, let c = await HistoryDB.reader.cover(of: e.artist) { e = e.with(album: c.album, image: c.url) }
-            sim[k] = e
-        }
+        let told = { (i: TrackInfo?) in if i != nil || info == nil { info = i }; infoIn = true }
+        // Last.fm's part with it if it is as quick (PushTurn.soon), the songs like it too; else faded in after the push.
+        let quick = infoIn ? nil : await PushTurn.shared.soon(infoTask)
+        let quickLike = similarIn || (quick == nil && !infoIn) ? nil : await PushTurn.shared.soon(likeTask)
         guard !Task.isCancelled else { return }
-        withAnimation(.linear(duration: W8.fadeIn)) { similar = Array(sim.prefix(8)); similarIn = true }
+        story = story0
+        if let quick { told(quick) } else if !infoIn { apart = true }
+        if let quickLike { similar = quickLike; similarIn = true }
+        PushTurn.shared.pageReady()
+        let info0 = await infoTask.value
+        if quick == nil {
+            await afterPush(opened)
+            guard !Task.isCancelled else { return }
+            withAnimation(.linear(duration: W8.fadeIn)) { told(info0) }
+        }
+        if let d = info0?.duration { await HistoryDB.shared.keepLengths([(s.artist, s.title, d)]) }
+        let sim = await likeTask.value
+        guard !Task.isCancelled else { return }
+        if quickLike == nil {
+            await TurnState.settled()
+            withAnimation(.linear(duration: W8.fadeIn)) { similar = sim; similarIn = true }
+        }
         if Self.kept.count > 200 { Self.kept.removeAll() }
         Self.kept[Self.key(s)] = Kept(story: story, info: info, similar: similar)
     }

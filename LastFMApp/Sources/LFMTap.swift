@@ -25,6 +25,14 @@ extension Route {
         case .track(let s): return s.art
         }
     }
+    // Last.fm's page for it, asked for before the page is there (an answer on its way or a day old is not asked for twice: LastFM.call).
+    @MainActor func ask() {
+        switch self {
+        case .artist: break
+        case .album(let a, let l): if AlbumPage.keptInfo[a.lowercased() + "|" + l.lowercased()] == nil { Task(priority: .userInitiated) { _ = await AlbumInfo.load(artist: a, album: l) } }
+        case .track(let s): if TrackPage.kept[TrackPage.key(s)]?.info == nil { Task(priority: .userInitiated) { _ = await TrackInfo.load(s) } }
+        }
+    }
     var isSong: Bool { if case .track = self { true } else { false } }
     @MainActor var ground: ArtRef? {
         if let k = GroundKept.shared[groundKey] { return k }
@@ -92,7 +100,21 @@ extension Route {
             let area = f.width * f.height
             if best == nil || area < best!.area { best = (s.route, area) }
         }
-        guard case .artist(let a)? = best?.route, stories[a] == nil, ArtistPage.kept[a]?.story == nil else { return }
+        guard let best else { return }
+        // Typing, and his finger on what he found: the keyboard goes down from here, and is gone as the page comes. Asked at the lift it
+        // stood over the opened page for a third of a second (run 277, type-search). After the row has answered the finger.
+        if let k = KeyboardPlace.shared.frame, !k.contains(p) {
+            let at = CACurrentMediaTime()
+            CATransaction.flush()
+            DispatchQueue.main.async {
+                guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+                w.endEditing(true)
+                CATransaction.flush()
+                HitchLog.shared.note(String(format: "keyboard let go by %.0f ms after the finger came down", (CACurrentMediaTime() - at) * 1000))
+            }
+        }
+        best.route.ask()
+        guard case .artist(let a) = best.route, stories[a] == nil, ArtistPage.kept[a]?.story == nil else { return }
         ArtistPage.prefetch(a)
         guard let read = ArtistPage.early[a] else { return }
         Task { @MainActor in

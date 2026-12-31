@@ -1168,8 +1168,19 @@ do {
     // Run 271's own first turn: begun at 0.257, its word due soon after 1.54, where the layout had already begun: it is waited for.
     let near = play(setup: 0.257, word: 1.75, layout: 3.4, lasts: 0.93)
     check(near.letGo >= 1.75 && near.letGo < 1.8, "turn: a word a little late is waited for", "\(near)")
-    // The old page is never shown before that word; and nothing stands over the app for good, whatever the system says or leaves unsaid.
-    check(T.returns(ended: true) && !T.returns(ended: false), "turn: the old page comes back only when the turn is over")
+    // A quarter turn: its new page, made while it plays, is not shown before the system's word, is there the moment that word comes, and
+    // comes without it too; and nothing stands over the app for good, whatever the system says or leaves unsaid.
+    func quarter(word: Double?, made: Double, lasts: Double = 0.4) -> Double {
+        var t = 0.06 + made, on = 0
+        while t < 20 {
+            t += 1.0 / 60; on += 1
+            if T.comesIn(freed: t - 0.06, frames: Double(on) / 60, onTime: on, ended: word.map { t >= $0 } ?? false, sized: true, ran: t - 0.04, lasts: lasts, quarter: true) { return t }
+        }
+        return 99
+    }
+    check(quarter(word: 0.48, made: 0.2) >= 0.48 && quarter(word: 0.48, made: 0.2) < 0.52, "turn: its title is there as the turn ends")
+    check(quarter(word: 1.8, made: 0.2) >= 1.8 && quarter(word: 0.48, made: 1.0) < 1.14, "turn: never squeezed into a turn still going; a page long in the making as soon as it is made")
+    check(quarter(word: nil, made: 0.2) < 2.6 && quarter(word: 9, made: 0.2) < 2.6, "turn: a word that never comes holds the title 2 s, no longer")
     check(!T.givesUp(since: 5.5) && T.givesUp(since: 8.1), "turn: a turn that never ends is given up")
     for setup in [0.04, 1.2, 99] {
         for lasts in [0.0, 0.4, 1.0] {

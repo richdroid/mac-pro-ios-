@@ -491,6 +491,8 @@ struct W8TiltBody<L: View>: View {
     // Waits until no page is turning (polled: callers are a page's tasks, never a frame).
     static func settled() async { while !(await MainActor.run { TurnState.shared.quiet }) { try? await Task.sleep(nanoseconds: 50_000_000) } }
 }
+// An answer, once it is in (PushTurn.soon).
+@MainActor private final class Said<T> { var v: T? }
 // What a page doesn't need for its turn-in, drawn once the turn has landed (and kept from then on).
 struct AfterTurn<C: View>: View {
     @ViewBuilder let content: () -> C
@@ -891,6 +893,18 @@ extension EnvironmentValues {
     // `ground` on Back: the ground of the page he goes back to. Upright, what the leaving page uncovered was pure black for 0.3 to 0.4 s
     // while that page was laid out (run 207, tap-twice-portrait 59.8-60.1).
     func back(ground: (() -> AnyView)? = nil, _ move: @escaping () -> Void) { run("back", out: -80, in: 50, waits: false, ground: ground, move) }
+    // What Last.fm says of a page being opened comes with the page if it is in within this long of the lift; the rest of the page waits for
+    // it that long and no longer (figuresWait). Set after the page had come, each answer was a change of its own: the figures, then the
+    // listeners, then the songs (run 277, tap-artist and tap-album). Nil: not in by then, or nothing is being opened. No source: own.
+    nonisolated static let together = 0.5
+    func soon<T: Sendable>(_ t: Task<T, Never>) async -> T? {
+        guard busy || second != nil else { return nil }
+        let b = Said<T>(), until = liftedAt + Self.together
+        Task { @MainActor in b.v = await t.value }
+        while b.v == nil, CACurrentMediaTime() < until, !Task.isCancelled { try? await Task.sleep(nanoseconds: 6_000_000) }
+        HitchLog.shared.note(String(format: "page's Last.fm %@ %.0f ms after the lift", b.v == nil ? "not in" : "in", (CACurrentMediaTime() - liftedAt) * 1000))
+        return b.v
+    }
     // A detail page has its own figures laid out: it may turn in.
     func pageReady() {
         guard busy || second != nil, readyAt == nil else { return }
@@ -1804,6 +1818,7 @@ extension EnvironmentValues {
     func forward(_ what: String, waitsForPage: Bool = false, ground: (() -> AnyView)? = nil, front: (ref: ArtRef, song: Bool)? = nil, _ move: @escaping () -> Void) { move() }
     func back(_ move: @escaping () -> Void) { move() }
     func pageReady() {}
+    func soon<T: Sendable>(_ t: Task<T, Never>) async -> T? { nil }
     #endif
 }
 
@@ -2335,6 +2350,8 @@ struct PostureFreeze: ViewModifier {
     // The still fades into the new layout over 0.2 s, linear (run 176 review, #40: on the ease-out most of the fade fell
     // inside its first 0.1 s and the film showed one mixed frame, a cut; the review's ask, a true 0.2 s cross-fade).
     nonisolated static let fade = 0.2
+    // The new page's title and ground, over the old ground after a turn. No source: own.
+    nonisolated static let titleIn = 0.1
     // When the turn's own animation was handed to the system, and when the app was let go to its new size (12-23, below).
     private var turnAt: CFTimeInterval = 0
     private var freed: CFTimeInterval = 0
@@ -2356,8 +2373,6 @@ struct PostureFreeze: ViewModifier {
     private var target: CGSize = .zero
     // The page is out of the still for this turn (12-23, below).
     private var bare = false
-    // It has come back: the turn is over and the new page is not yet drawn. When it did.
-    private var backAt: CFTimeInterval = 0
 
     // Run 173 review (#40): the still stood 1.0-3.7 s. The app was held at its old size until the system's turn reported
     // done (600-2600 ms on CI: "posture release after 1943 ms"), and only then laid out; and the still kept its own size,
@@ -2412,9 +2427,6 @@ struct PostureFreeze: ViewModifier {
         guard abs(old.width - size.width) > 40 || abs(old.height - size.height) > 40 else { return }
         target = size
         turnAt = 0; freed = 0; endedAt = 0; firstFrame = 0; madeAt = 0
-        // (Another turn before the last one's page was drawn: the old page goes round as ground again.)
-        if backAt > 0, let snap = still { UIView.performWithoutAnimation { snap.layer.removeAllAnimations(); snap.transform = .identity; snap.alpha = 0 } }
-        backAt = 0
         serial += 1
         let id = serial
         lasts = min(1, max(0, coordinator.transitionDuration))
@@ -2465,9 +2477,20 @@ struct PostureFreeze: ViewModifier {
         coordinator.animate(alongsideTransition: { [weak self] _ in
             // The turn's own pass: the window has its new bounds now.
             guard let self, let w = self.cover?.window else { return }
-            if TurnRule.quarter(old, w.bounds.size) { self.pageLeaves() }
+            let quarter = TurnRule.quarter(old, w.bounds.size)
+            if quarter { self.pageLeaves() }
             self.fit(w.bounds.size, animated: true)
             self.turnAt = CACurrentMediaTime()
+            // The new page's ground and title alone are made while the turn plays, beneath the still, so they are there as it ends; what
+            // the page holds is made after they are seen (UnderTurn.titles). The whole page made here held the turn itself up (run
+            // 271), and made after it left bare ground (run 277). In the next turn of the main thread: the system's own set-up first.
+            if quarter {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, id == self.serial, self.cover != nil, self.freed == 0 else { return }
+                    UnderTurn.shared.titlesFirst(true)
+                    self.free("its ground and title first")
+                }
+            }
         }, completion: { [weak self] c in
             // Called off half-way, the window is back in the shape it had: that is the one to lay the app out for.
             if c.isCancelled, let self, id == self.serial, let w = self.cover?.window { self.target = w.bounds.size }
@@ -2486,37 +2509,15 @@ struct PostureFreeze: ViewModifier {
         snap.layer.add(a, forKey: "pageLeaves")
         HitchLog.shared.note(String(format: "posture page out of the turn at %.0f ms, its ground turns", (CACurrentMediaTime() - began) * 1000))
     }
-    // And back, once the turn has played and before the app is laid out anew: at its own size, from the top left corner, faded in
-    // over its own ground in a tenth of a second (TurnRule.stands; no scale: until 12-24 it came back shrunk). What he then looks at while the new page is made is the page he had. (Run 217: he
-    // looked at the ground alone, 0.8 to 2.8 s of it, most of it the making of the new page, not the turn.) Nothing squeezes it
-    // here: the window has its last shape. Sent to the screen at once: the layout that follows holds the main thread.
-    private func pageReturns() {
-        guard bare, backAt == 0, let snap = still, let w = cover?.window?.bounds.size, snap.bounds.width > 1, snap.bounds.height > 1 else { return }
-        backAt = CACurrentMediaTime()
-        let a = CABasicAnimation(keyPath: "opacity")
-        a.fromValue = 0; a.toValue = 1; a.duration = 0.1; a.timingFunction = CAMediaTimingFunction(name: .linear)
-        // The render server's to begin, whatever holds the main thread by then, and never begun if the new page is there first.
-        a.beginTime = backAt + TurnRule.settles; a.fillMode = .backwards
-        UIView.performWithoutAnimation {
-            snap.layer.removeAllAnimations()
-            snap.transform = .identity
-            snap.center = spot(w)
-            soften(w)
-            snap.alpha = 1
-        }
-        snap.layer.add(a, forKey: "pageReturns")
-        CATransaction.flush()
-        HitchLog.shared.note(String(format: "posture page back from %.0f ms, at its own size, unless the new one is drawn before", (backAt + TurnRule.settles - began) * 1000))
-    }
     // Where the still's middle belongs in a window of this size: in the middle while the page is out of it and its ground turns;
     // else from the top left corner, where the page it fades into has its own title.
     private func spot(_ w: CGSize) -> CGPoint {
-        guard let snap = still, !bare || backAt > 0 else { return CGPoint(x: w.width / 2, y: w.height / 2) }
+        guard let snap = still, !bare else { return CGPoint(x: w.width / 2, y: w.height / 2) }
         return TurnRule.stands(snap.bounds.size)
     }
     // Where the old page ends inside a larger window it runs out into its ground over its last stretch, never at a hard edge.
     private func soften(_ w: CGSize) {
-        guard let snap = still, !bare || backAt > 0 else { return }
+        guard let snap = still, !bare else { return }
         let b = snap.bounds.size, wide = w.width > b.width + 2, tall = w.height > b.height + 2
         guard wide != tall else {
             // Larger both ways (an unfolding) or not at all: one mask can only run one way; the taller gap is the one seen.
@@ -2554,7 +2555,6 @@ struct PostureFreeze: ViewModifier {
     // The app laid out at the window's own size, under the still.
     private func free(_ why: String) {
         guard cover != nil, freed == 0 else { return }
-        if TurnRule.returns(ended: endedAt > 0) { pageReturns() }
         freed = CACurrentMediaTime(); onTime = 0
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) { PostureHold.shared.letGo() }
@@ -2579,7 +2579,7 @@ struct PostureFreeze: ViewModifier {
         if animated { place(); return }
         UIView.performWithoutAnimation {
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            c.layer.removeAllAnimations(); if !self.bare || self.backAt > 0 { for k in snap.layer.animationKeys() ?? [] where k != "pageReturns" { snap.layer.removeAnimation(forKey: k) } }
+            c.layer.removeAllAnimations(); if !self.bare { snap.layer.removeAllAnimations() }
             place()
             self.soften(size)
             CATransaction.commit()
@@ -2610,6 +2610,7 @@ struct PostureFreeze: ViewModifier {
         cover = nil
         downAt = CACurrentMediaTime()
         c.removeFromSuperview()
+        UnderTurn.shared.titlesFirst(false)
         HitchLog.shared.note(String(format: "posture ended after %.0f ms: %@", (CACurrentMediaTime() - began) * 1000, why))
     }
     private func watch() {
@@ -2652,15 +2653,15 @@ struct PostureFreeze: ViewModifier {
         // The fade as soon as the new layout is on screen (the first frame made, the hub's late second pass, and one more) and the
         // turn is over: TurnRule.comesIn. A late word from the system holds nothing up.
         if firstFrame == 0 { firstFrame = now }
-        guard TurnRule.comesIn(freed: now - freed, frames: now - firstFrame, onTime: onTime, ended: endedAt > 0, sized: sized, ran: ran, lasts: lasts) else { return }
+        guard TurnRule.comesIn(freed: now - freed, frames: now - firstFrame, onTime: onTime, ended: endedAt > 0, sized: sized, ran: ran, lasts: lasts, quarter: bare) else { return }
         l.invalidate(); link = nil
         guard let c = cover else { return }
         cover = nil
         downAt = now + Self.fade
         if bare {
             let made = max(madeAt, firstFrame)
-            HitchLog.shared.note(String(format: "posture empty ground %.0f ms (the turn), then the old page %.0f ms: the new page made %.0f (our work), then %.0f to its fade", ((backAt > 0 ? min(now, backAt + TurnRule.settles) : now) - bareAt - Self.leave) * 1000,
-                                        (backAt > 0 ? max(0, now - backAt - TurnRule.settles) : 0) * 1000, (made - freed) * 1000, (now - made) * 1000) + (endedAt == 0 ? "; the turn's word still not in" : ""))
+            HitchLog.shared.note(String(format: "posture empty ground %.0f ms, %.0f of it after the turn's word: the title and ground made in %.0f", (now - bareAt - Self.leave) * 1000,
+                                        endedAt > 0 ? (now - endedAt) * 1000 : 0, (made - freed) * 1000) + (endedAt == 0 ? "; the turn's word still not in" : ""))
         }
         // And on his own phone, where no film is: how long from the notice to the new page's fade, and what it was made of.
         if MotionProbe.shared.on {
@@ -2670,7 +2671,17 @@ struct PostureFreeze: ViewModifier {
                                     "ms": ((now - began) * 1000).rounded(), "turn_ms": ((freed - began) * 1000).rounded(), "made_ms": ((max(madeAt, firstFrame) - freed) * 1000).rounded()])
         }
         HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the app let go) cpu %.0f ms", (now - began) * 1000, (now - freed) * 1000, ThreadCPU.ms() - beganCPU))
-        UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
+        UIView.animate(withDuration: bare ? Self.titleIn : Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
+        // On its way to the screen, then what the page holds.
+        CATransaction.flush()
+        if UnderTurn.shared.titles {
+            let shown = CACurrentMediaTime()
+            DispatchQueue.main.async {
+                UnderTurn.shared.titlesFirst(false)
+                // Twice round: what it holds is laid out by then.
+                DispatchQueue.main.async { DispatchQueue.main.async { HitchLog.shared.note(String(format: "posture what the page holds made in %.0f ms, under its title", (CACurrentMediaTime() - shown) * 1000)) } }
+            }
+        }
         // What the main thread was at through the turn, written out while it is still known (films only): unasked for, the new page's
         // making was in no log (run 271).
         let turned = began

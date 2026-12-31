@@ -184,7 +184,7 @@ struct RootView: View {
         // waits (0.35 s at most) for its own figures, so it turns in whole rather than assembling in steps.
         opener.go = { g in
             guard !PushTurn.shared.busy else { return }
-            if case .artist(let a) = g.route { ArtistPage.prefetch(a) }
+            if case .artist(let a) = g.route { ArtistPage.prefetch(a) } else { g.route.ask() }
             // The page's own ground, known from the row he pressed: under the leaving page from the tap (LFMTap.swift).
             let ground = g.route.ground
             PushTurn.shared.forward("page", waitsForPage: true, ground: { AnyView(PageGround(ref: ground, laid: true)) }, front: g.route.front.map { ($0, g.route.isSong) }) {

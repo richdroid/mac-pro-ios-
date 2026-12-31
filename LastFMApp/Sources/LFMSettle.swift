@@ -204,24 +204,18 @@ enum TurnRule {
         if sized, since > 0.05 { return "window at its size" }
         return since > noTurn ? "no turn came" : nil
     }
-    // Whether the old page may be shown again while the new one is made: only once the system has said that its turn is over. Until
-    // then a window of the new shape is drawn into the screen's old one, and a page in it stands squeezed (run 271, posture-inner
-    // 49.6 to 52.3, 2.7 s at 0.7 of its width). Without that word only its ground is there, which no shape can squeeze.
-    static func returns(ended: Bool) -> Bool { ended }
-    // And this long after that word: the glass itself turned up to 1.2 s after it (run 272, posture-inner: the word at 45.1, the glass
-    // from 46.0 to 46.3, the old page in it squeezed for 0.7 s). A new page made sooner comes in over the ground, and the old one never
-    // shows again. (1.2 s: over 0.3 s of it was seen before the new one, posture-home-inner of run 276; and only a page that takes long to
-    // make is worth going back for.) No source: own.
-    static let settles = 2.0
     // Whatever became of the turn, nothing of it stands over the app longer than this (its word never came, its window never took
     // the shape it was told of). No source: own.
     static let longest = 8.0
     static func givesUp(since: Double) -> Bool { since > longest }
     // When the new page comes in over the ground: it has been drawn (three frames on time, or 0.4 s of frames that are not), and
-    // the turn is over, by its word or by its length and as much again: never a moment more for a word that is late.
-    static func comesIn(freed: Double, frames: Double, onTime: Int, ended: Bool, sized: Bool, ran: Double?, lasts: Double) -> Bool {
+    // the turn is over, by its word or by its length and as much again: never a moment more for a word that is late. A quarter turn's new
+    // page is made while the turn still plays, and shown before that word it would stand squeezed in the old shape (run 271, posture-inner
+    // 49.6 to 52.3): there the word is waited for longer, though never for good.
+    static let word = 2.0
+    static func comesIn(freed: Double, frames: Double, onTime: Int, ended: Bool, sized: Bool, ran: Double?, lasts: Double, quarter: Bool = false) -> Bool {
         let late = freed > 1.5
-        let over = ended || ran.map { $0 > lasts * 2 + grace } ?? true
+        let over = ended || ran.map { $0 > (quarter ? lasts + word : lasts * 2 + grace) } ?? true
         return (onTime >= 3 || frames > 0.4 || late) && over && (sized || late)
     }
 }

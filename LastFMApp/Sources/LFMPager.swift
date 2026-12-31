@@ -543,7 +543,7 @@ struct Pager: View {
         return ScrollViewReader { proxy in
             WPScroll(keep: ScrollRule.section(push: pageKeep, name: caps ?? hero ?? "pager", header: p.header)) {
                 Color.clear.frame(height: 0).id("top")
-                p.content
+                AfterTitle { p.content }
                     // WP's PivotItem stands 28 px under the names (WP.pivotTop, 22 pt): at 12 pt a list began almost against
                     // their descenders (Richard, 12-23: "not enough space … too SQUISHED").
                     .padding(.top, max(0, (WP.flat() ? S.head : WP.pivotTop) - gap))

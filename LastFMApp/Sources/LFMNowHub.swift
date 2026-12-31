@@ -51,11 +51,36 @@ import QuartzCore
     // Faded in where it stands (WinJS fadeIn) on a page at rest; set at once while one is turning in.
     private static func put(_ change: () -> Void) { if TurnState.shared.quiet { Arrival.fade(change) } else { change() } }
 
+    // The next song's six answers, asked for as soon as it is known and before it is shown (Store.showHero), so its figures change with
+    // its name and cover, not after them (run 272, record-page: gone for 0.6 s, then cut in a tenth after the rest had come).
+    private struct Six: Sendable { var his: Story, artistStory: Story, albumStory: Story, track: TrackInfo?, artist: ArtistInfo, album: AlbumInfo }
+    @ObservationIgnored private var ahead: (key: String, six: Six?)?
+    private static func name(_ s: Scrobble) -> String { "\(s.artist)|\(s.title)|\(s.album)".lowercased() }
+    // Only while the hub's own figures are wanted, and until this long has passed: then the song comes without them.
+    func ready(_ s: Scrobble, within: Double) async {
+        let k = Self.name(s), until = CACurrentMediaTime() + within
+        guard full, !whose.isEmpty, whose != k else { return }
+        if ahead?.key != k {
+            ahead = (k, nil)
+            Task { let six = await Self.ask(s); if ahead?.key == k { ahead?.six = six } }
+        }
+        while ahead?.key == k, ahead?.six == nil, CACurrentMediaTime() < until { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+    private static func ask(_ s: Scrobble) async -> Six {
+        let median = LengthFill.shared.median
+        async let his = HistoryDB.pages.story(artist: s.artist, track: s.title, median: median)
+        async let ars = HistoryDB.pages.story(artist: s.artist, median: median)
+        async let als = s.album.isEmpty ? Story() : HistoryDB.pages.story(artist: s.artist, album: s.album, median: median)
+        async let ti = TrackInfo.load(s)
+        async let ai = ArtistInfo.load(s.artist)
+        async let li = s.album.isEmpty ? AlbumInfo() : AlbumInfo.load(artist: s.artist, album: s.album)
+        return await Six(his: his, artistStory: ars, albumStory: als, track: ti, artist: ai, album: li)
+    }
     @ObservationIgnored private var full = false
     // `full: false` (home's tile): only the song's own numbers, two quiet calls, so a launch never queues twenty
     // requests ahead of the history read and the poll. The hub asks for everything.
     func load(_ s: Scrobble, full want: Bool = true) {
-        let k = "\(s.artist)|\(s.title)|\(s.album)".lowercased()
+        let k = Self.name(s)
         if k == key, full || !want { return }
         key = k
         full = want
@@ -85,14 +110,17 @@ import QuartzCore
             #endif
         }
         if !same || track == nil { answered = false; apart = false; moreIn = false }
+        // Read ahead of the song (and Last.fm answered): they come as the last one's have gone.
+        let six = ahead.flatMap { $0.key == k && $0.six?.track != nil ? $0.six : nil }
+        if ahead?.key == k { ahead = nil }
         task = Task {
             let median = LengthFill.shared.median
-            let his = Task { await HistoryDB.pages.story(artist: s.artist, track: s.title, median: median) }
-            async let ars = HistoryDB.pages.story(artist: s.artist, median: median)
-            async let als = s.album.isEmpty ? Story() : HistoryDB.pages.story(artist: s.artist, album: s.album, median: median)
-            async let ti = TrackInfo.load(s)
-            async let ai = ArtistInfo.load(s.artist)
-            async let li = s.album.isEmpty ? AlbumInfo() : AlbumInfo.load(artist: s.artist, album: s.album)
+            let his = Task { if let six { six.his } else { await HistoryDB.pages.story(artist: s.artist, track: s.title, median: median) } }
+            async let ars = if let six { six.artistStory } else { HistoryDB.pages.story(artist: s.artist, median: median) }
+            async let als = if let six { six.albumStory } else { s.album.isEmpty ? Story() : HistoryDB.pages.story(artist: s.artist, album: s.album, median: median) }
+            async let ti = if let six { six.track } else { TrackInfo.load(s) }
+            async let ai = if let six { six.artist } else { ArtistInfo.load(s.artist) }
+            async let li = if let six { six.album } else { s.album.isEmpty ? AlbumInfo() : AlbumInfo.load(artist: s.artist, album: s.album) }
             let early = Task { [weak self] in
                 let t0 = await his.value
                 if let self, !same, !self.whose.isEmpty { await self.since(Self.together) }

@@ -22,6 +22,10 @@ import CoreText
     @ObservationIgnored var wide: Bool?
     @ObservationIgnored private var left = false
     @ObservationIgnored private var job: Task<Void, Never>?
+    // After a turn the new page is made in two steps: its ground and its title, which are on the screen as the turn ends, and then,
+    // under them, what it holds (AfterTitle). Made whole, it left bare ground for as long as that took: 0.5 to 3.4 s (run 277).
+    private(set) var titles = false
+    func titlesFirst(_ on: Bool) { if titles != on { titles = on } }
     static var turning: Bool {
         #if canImport(UIKit)
         PostureStill.shared.isUp
@@ -69,6 +73,20 @@ import CoreText
         if let s = stage, s.shown < 99 { s.shown = 99 }
     }
     func behind() { away = true }
+}
+
+// What a page holds, for one made in a turn of the phone: there once its title and ground are on the screen (UnderTurn.titles), faded in
+// (WinJS's fadeIn). Made at any other time it is simply there and listens to nothing.
+struct AfterTitle<C: View>: View {
+    @ViewBuilder let content: () -> C
+    @State private var late = UnderTurn.shared.titles
+    // Shown once, it stays through every later turn: only a page made anew comes in two steps.
+    @State private var shown = false
+    var body: some View {
+        if !late || shown || !UnderTurn.shared.titles {
+            content().transition(late ? .opacity.animation(.linear(duration: W8.fadeIn)) : .identity).onAppear { if late, !shown { shown = true } }
+        }
+    }
 }
 
 struct HomeView: View {
@@ -257,7 +275,7 @@ private struct MetroHub: View {
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 80 * u) {
                             tile("now", .nowPlaying, nil, w: heroW, h: H) {
-                                MetroHero(u: u, edge: heroEdge, rowTop: contentTop + sub, tile: tRest, gap: gapRest, bar: heroBar)
+                                AfterTitle { MetroHero(u: u, edge: heroEdge, rowTop: contentTop + sub, tile: tRest, gap: gapRest, bar: heroBar) }
                             }
                                 .modifier(EnterPage(index: 0, u: u))
                                 .id("z-hero")
@@ -402,7 +420,7 @@ private struct MetroHub: View {
         return VStack(alignment: .leading, spacing: 0) {
             if let o = opens, let key { Button { go(key, o.0, o.1) } label: { head.contentShape(Rectangle()) }.buttonStyle(W8Press()) }
             else { head.modifier(EnterPage(index: tilesEnter ? i : -1, u: u)) }
-            WarmPart(i) { c() }.modifier(TurnstileOut(index: key.map { Home.order($0) } ?? -1, count: Home.count))
+            WarmPart(i) { AfterTitle { c() } }.modifier(TurnstileOut(index: key.map { Home.order($0) } ?? -1, count: Home.count))
         }
         .modifier(EnterPage(index: tilesEnter ? -1 : i, u: u))
     }
@@ -1082,7 +1100,7 @@ private struct HomePanorama: View {
 
     // A section: its name (WP7's panorama header, Semilight 42.667 px, lowercase), then its content, which scrolls on its
     // own under the name.
-    private func section<C: View>(_ name: String, key: String, _ i: Int, _ w: CGFloat, _ h: CGFloat, _ side: (leading: CGFloat, trailing: CGFloat), @ViewBuilder _ content: () -> C) -> some View {
+    private func section<C: View>(_ name: String, key: String, _ i: Int, _ w: CGFloat, _ h: CGFloat, _ side: (leading: CGFloat, trailing: CGFloat), @ViewBuilder _ content: @escaping () -> C) -> some View {
         // The header over its items with WP7's PanoramaItem air under it (its header's bottom margin, ~26 px), so a list
         // scrolled up under it reads as scrolled, not as a word jammed under "menu" (Richard's home shot, 11-27).
         // WP7.5's music+videos hub measured (fidelity-audit-1214 F7): the section header ~67-72 px, the equal of the items
@@ -1098,7 +1116,7 @@ private struct HomePanorama: View {
                     .modifier(TurnstileOut(index: Home.order(key), count: Home.count))
                     .accessibilityAddTraits(.isHeader)
             }
-            let body = content()
+            let body = AfterTitle { content() }
                 // The cover sections leave whole with their names (run 77: "just played" stayed through the leave).
                 .modifier(TurnstileOut(index: key == "h-played" || key == "h-repeat" ? Home.order(key) : -1, count: Home.count))
             WPScroll(section: (i, 4)) {
@@ -1995,7 +2013,7 @@ struct W8Hub: View {
                                     ScrollView(.vertical) {
                                         // The pages were written with a 24 pt margin of their own: the section's edge is its column's.
                                         let order = sections.firstIndex { $0.id == p.id } ?? 0
-                                        WarmPart(order) { if stands(order) { p.content } }.padding(.horizontal, -S.margin).padding(.bottom, foot)
+                                        WarmPart(order) { if stands(order) { AfterTitle { p.content } } }.padding(.horizontal, -S.margin).padding(.bottom, foot)
                                             .frame(width: w, alignment: .topLeading)
                                             .overlay(alignment: .top) { Color.clear.frame(height: 1).id("w8.top") }
                                             .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("w8.foot") }
@@ -2061,7 +2079,9 @@ struct W8Hub: View {
                     .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? 4000 : 0) }
                     .task {
                         guard made < Int.max else { return }
-                        while UnderTurn.turning, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
+                        while UnderTurn.turning || UnderTurn.shared.titles, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
+                        // (What is in sight has faded in first.)
+                        try? await Task.sleep(nanoseconds: 300_000_000)
                         for i in sections.indices where !stands(i) { made = i + 1; try? await Task.sleep(nanoseconds: 60_000_000) }
                         made = .max
                     }
