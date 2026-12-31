@@ -600,10 +600,8 @@ private struct PanIndicator: View {
         }
         return false
     }
-    // Now playing, his most opened (and open flat Start's hero), then the other hubs a tile opens, then his pages, then the home a
-    // fold to landscape will show: built for real, off screen, a part at a time (OffscreenWarm). What a tap on Start opens
-    // comes before the pages a row in it opens: the first hub made at its tap moved at 798 ms forty seconds in, 326 to 517 ms
-    // after (run 267, walk-start-portrait 40.9). (An ImageRenderer makes nothing of a page that lives in a scroll view.)
+    // The pages a row or a tile opens, then the home a fold to landscape will show: built for real, off screen, a part at a
+    // time (OffscreenWarm). (An ImageRenderer makes nothing of a page that lives in a scroll view.)
     static func run(pane: Bool) async {
         #if canImport(UIKit)
         guard await still(), HomeLeave.shared.chosen == nil else { return }
@@ -613,12 +611,9 @@ private struct PanIndicator: View {
         // every film, where the early taps land: range-custom-portrait's first tap came at 1.0 s, beside "warm libraries
         // 467 ms", and moved at 1135 ms).
         OffscreenWarm.snapshots()
-        let key = "\(Hub.nowPlaying.rawValue)|\(pane)"
-        // (-noHubWarm YES: without it, for the build's comparison of the first tap with and without.)
-        if !done.contains(key), !UserDefaults.standard.bool(forKey: "noHubWarm"), await rest(), HomeLeave.shared.chosen == nil {
-            let hub = HubView(hub: .nowPlaying, panel: nil).environment(\.paneLayout, pane)
-            if await OffscreenWarm.host("hub nowPlaying\(pane ? " w8" : "")", hub, parts: 4) { done.insert(key) }
-        }
+        // Now playing's hub is not made ahead: it had to make the first tap faster at 1 s and at 2 s, and did only at 2 (run 278,
+        // the same machine, eight rounds: 707 ms with and 700 without at 1 s, before it has begun; 469 and 601 at 2; 452 and 629
+        // at 5).
         await DetailWarm.run(pane: pane)
         if !Task.isCancelled { await Totals.warm() }
         // Last, folded or upright: the home a fold to landscape will show (Windows 8's hub), so the first fold doesn't
