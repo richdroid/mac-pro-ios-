@@ -113,7 +113,7 @@ case $x in
 # a. The app in front, touched a minute in: Stop slid at 2:10. Upright, past the second backup's time (5 min), all quiet.
 a) ring his; film $N; shots 6 40; until_s 60; touch_ 0.5 0.12 0.08; shots 92; until_s 128; slide; few stopping; shots 150; [ $P = up ] && shots 250 312; cut_;;
 # c. In another app: the iPhone's alarm, its Stop. d. Opened as it sounds. e. Put away.
-c) ring his; away; film $N; until_s 91; shots 95; until_s 100; alarm_stop; few stopping; shots 125 160; cut_;;
+c) ring his; away; film $N; until_s 91; shots 95; until_s $((100+M)); alarm_stop; few stopping; shots 125 160; cut_;;
 d) ring his; away; film $N; until_s 95; front $APP; few opened; until_s 125; slide; few stopping; shots 145; cut_;;
 e) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 100; away; shots 104 162; alarm_stop; few stopping; shots 185; cut_;;
 # g. A second ring three minutes after the first, the first never stopped.
@@ -128,10 +128,11 @@ t) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; shots 1
 x) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; ctl down; shots 80 95 110 125 140 155; ctl up; cut_;;
 # n. The app left open with nobody there, then everything out of reach: Stop on the iPhone's alarm, a minute, two; the second backup, never
 # stopped, comes at 5 min; Stop, and three minutes with nothing. o. The same from another app.
-n) ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop; few stopping; shots 180 230 290 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
+n) ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop; few stopping; shots 180 230 290 304; until_s $((308+M)); alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
 o) ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
 # p. Left open with nobody there, the iPhone's alarm up over it (untouched, u): one short touch on Stop on Home's ringing card. m. Held 0.8 s.
-p) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
+p) [ "$PART" = old364 ] && T 400 xcrun simctl install "$DEVICE" "$OLD"
+  ring his; film $N; until_s $((212+M/2)); shot $N-before; [ "$PART" = old364 ] && { slide; sleep 3; }; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
 m) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"' 0.8; few stopping; shots 235; cut_;;
 # k. The page closed by him, then Stop on Home's card.
 k) ring his; film $N; shots 8; until_s 20; tap "Close"; sleep 4; shot $N-home; finger 'Button "Stop"'; few stopping; shots 50 100; cut_;;
@@ -211,12 +212,23 @@ print(x,y,0.03,x-k/w,y-k/h,s,0)"); sleep 2.6; done
   done; scene aringrun;;
 esac; }
 NEW=$PWD/build-sim/Build/Products/Release-iphonesimulator/Chumby.app; OLD=$PWD/../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app; HOOK=$PWD/../hook/build-sim/Build/Products/Release-iphonesimulator/Chumby.app
+# In these two runs the banner is left alone for a minute at least before a press, and iOS's own log is kept whole.
+FULL=0; case $PART in oslog|old364) FULL=1;; esac; [ $FULL = 1 ] && M=60 || M=0
+# What iOS itself writes about alarms, all of it, set and cancel too, as it happens; and whether the app's process is there, every second.
+if [ $FULL = 1 ]; then
+  xcrun simctl spawn "$DEVICE" log stream --level debug --style compact --predicate 'process == "mobiletimerd" OR subsystem CONTAINS[c] "AlarmKit"' > dist/os-all.log 2>&1 & STREAM=$!
+  ( while sleep 1; do echo "$(date +%H:%M:%S) $(pgrep -f 'Chumby.app/Chumby' | tr '\n' ' ')"; done > dist/pids.txt ) & PIDS=$!
+fi
 permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }
 up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
 for x in "$@"; do
   scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-$PART.log; up_ dist/ring-stand-$PART.log
+  if [ $FULL = 1 ]; then
+    xcrun simctl spawn "$DEVICE" log show --start "$(date -r $((AT+80)) '+%Y-%m-%d %H:%M:%S')" --style compact --predicate 'process == "SpringBoard" AND (eventMessage CONTAINS[c] "alarm" OR eventMessage CONTAINS[c] "aperture" OR eventMessage CONTAINS[c] "activity")' 2>/dev/null | cut -c1-400 | tail -8000 > dist/os-screen-$x.log
+    cp dist/os-all.log os-all.log; cp dist/pids.txt pids.txt; zip -qj os-$x.zip os-all.log pids.txt dist/os-screen-$x.log; up_ os-$x.zip
+  fi
   for f in dist/*.mp4; do [ -f $f ] && up_ $f && rm $f; done
 done
-cp /tmp/mock.log dist/mock.log; trace
+[ $FULL = 1 ] && kill $STREAM $PIDS 2>/dev/null; cp /tmp/mock.log dist/mock.log; trace
 xcrun simctl spawn "$DEVICE" log show --last 90m --style compact --predicate 'process == "mobiletimerd"' 2>/dev/null | grep -i -E "alert|due|dismiss" | cut -c1-220 | tail -1500 > dist/os-alarms.log
 ls -l dist
