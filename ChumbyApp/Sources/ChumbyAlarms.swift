@@ -458,7 +458,7 @@ struct RingingCard: View {
             // (never that it has stopped, or hasn't, which nobody knows; "Didn't stop" only when the Chumby had answered)
             let rest = RingOne.note(stopping: stopping, snoozing: snoozing, gaveUp: model.ringGaveUp, failed: failed) ?? (was ? s.until.map { "Snoozed until\n" + seenText($0) } ?? "Snoozed" : (s.at ?? s.seen).map { "Rang at\n" + seenText($0) } ?? "")   // (the alarm's own time, as the page and the iPhone's alarm say it; film, 12-31: "Rang at 11:02" of the 11:01)
             VStack(spacing: slab ? 10 : 14) {
-                (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0)) : AnyLayout(VStackLayout(spacing: 3))) {
+                ZStack { (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0)) : AnyLayout(VStackLayout(spacing: 3))) {
                     // The title cross-fades in place, as the ringing page's line does: the new word is on its way up as the
                     // old one goes, so the card is never without one (gate, 11-20: two blank frames between "Snoozed
                     // until" and "Stopping…").
@@ -481,6 +481,9 @@ struct RingingCard: View {
                             .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.01))))
                     }
                 }
+                // (Home's line changes as one when a Snooze lands: title and name out, then the new line in. Each on its own, "Snoozed
+                // until" was drawn through the name on its way; film, 12-31)
+                .id(slab && was).transition(.ringLine) }
                 // The way back to the full-screen ringing page once it was closed.
                 .frame(maxWidth: .infinity).contentShape(Rectangle())
                 .onTapGesture { model.ringScreen = true; model.ringHere() }
@@ -552,6 +555,9 @@ extension AnyTransition {
     // the old one is all but gone before the new one can be read, and the line is never blank.
     static var ringWord: AnyTransition {
         .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.05)), removal: .opacity.animation(.easeOut(duration: 0.08)))
+    }
+    static var ringLine: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.09)), removal: .opacity.animation(.easeOut(duration: 0.08)))
     }
     // Stopped: the card is gone by opacity alone within 0.12 s, before the controls under it start up (ChumbyModel.stopSpring).
     static var ringCard: AnyTransition {
