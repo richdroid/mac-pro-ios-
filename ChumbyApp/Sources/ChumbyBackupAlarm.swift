@@ -29,7 +29,10 @@ private enum Kit {
     static var state: Auth { auth(AlarmManager.shared.authorizationState) }
     static var listed: [UUID]? { (try? AlarmManager.shared.alarms).map { $0.map(\.id) } }
     static func request() async -> Auth { auth((try? await AlarmManager.shared.requestAuthorization()) ?? .denied) }
-    static func cancel(_ id: UUID) { try? AlarmManager.shared.cancel(id: id) }
+    // False when iOS refused and still has it (RingOne.stillThere).
+    @discardableResult static func cancel(_ id: UUID) -> Bool {
+        do { try AlarmManager.shared.cancel(id: id); return true } catch { return !RingOne.stillThere(id, listed: listed) }
+    }
     static var ids: [UUID] { ((try? AlarmManager.shared.alarms) ?? []).map(\.id) }
     // The ones sounding now (12-11: never cancelled by a plan, only by a Stop or Snooze).
     static var alerting: Set<UUID> { Set(((try? AlarmManager.shared.alarms) ?? []).filter { $0.state == .alerting }.map(\.id)) }
@@ -95,7 +98,7 @@ private enum Kit {
     #else
     static var state: Auth { .denied }
     static func request() async -> Auth { .denied }
-    static func cancel(_ id: UUID) {}
+    @discardableResult static func cancel(_ id: UUID) -> Bool { true }
     static var ids: [UUID] { [] }
     static var listed: [UUID]? { nil }
     static var alerting: Set<UUID> { [] }
@@ -589,7 +592,7 @@ final class ChumbyBackupAlarm: ObservableObject {
     @discardableResult private func sweep() -> Int {
         guard Kit.state == .authorized, let listed = Kit.listed else { return 0 }
         let gone = unplanned(listed)
-        for id in gone { Kit.cancel(id) }
+        for id in gone { takeAway(id) }
         if !gone.isEmpty, let after = Kit.listed { return unplanned(after).count }
         return 0
     }
@@ -717,7 +720,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         var kept = r.entries
         var failed: [BackupPlan.Entry] = []
         for e in r.add {
-            taken.remove(e.id)
+            taken.remove(e.id); owed.remove(e.id)
             do { if lane == .shown { try await Kit.scheduleShown(e) } else { try await Kit.schedule(e) } } catch {
                 // 12-08: this used to be swallowed, and a backup that never armed was found only after he overslept
                 kept.removeAll { $0.id == e.id }; failed.append(e)
@@ -744,8 +747,24 @@ final class ChumbyBackupAlarm: ObservableObject {
         if ends { Self.markHandled((off ? r00.cancel : cancel).map(\.ringAt).filter { at in !r00.add.contains { $0.ringAt == at } }) }
         // The list is saved before anything is taken away: ended in between, the app would not know the new one as its own.
         switch lane { case .early: early = kept; case .shown: shownList = kept; case .main: entries = kept; case .again(let i): setAgain(i, kept) }
-        for e in cancel { Kit.cancel(e.id); taken.insert(e.id) }
+        for e in cancel { takeAway(e.id) }
         setNext()
+    }
+    // One iOS won't take away is not gone (12-31: it was counted as gone, "iPhone alarm gone" beside one still sounding). It
+    // counts for as long as it sounds, and is asked for again.
+    private var owed = Set<UUID>(), asking: Task<Void, Never>?
+    private func takeAway(_ id: UUID) {
+        guard !Kit.cancel(id) else { taken.insert(id); owed.remove(id); return }
+        if owed.insert(id).inserted { RingTrace.note("iOS kept an alarm called off, asked again") }
+        guard asking == nil else { return }
+        asking = Task {
+            for wait in [1.0, 2, 4, 8, 15] where !owed.isEmpty {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                queue { [self] in for id in Array(owed) { takeAway(id) }; sounds(soundsNow) }
+                await done()
+            }
+            asking = nil
+        }
     }
     private static var inFront: Bool {
         #if canImport(UIKit)

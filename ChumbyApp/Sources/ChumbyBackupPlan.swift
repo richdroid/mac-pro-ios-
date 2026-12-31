@@ -711,6 +711,9 @@ enum RingOne {
             return BackupPlan.Result(entries: x.0.filter { e in !gone.contains { $0.id == e.id } }, cancel: gone, add: [])
         }
     }
+    // iOS refused to take one away: whether it has it still. An alarm already gone is refused too, and that one is gone; with no word
+    // from iOS it is taken to be there.
+    static func stillThere(_ id: UUID, listed: [UUID]?) -> Bool { listed?.contains(id) ?? true }
     // Which alarms sound, of those iOS tells of: its word can come late, and one this app has taken away sounds no more
     // (12-30, on film: "up, gone" heard in the second after the page had taken the ring, which put the page down again).
     static func sounding(_ told: Set<UUID>, taken: Set<UUID>) -> Set<UUID> { told.subtracting(taken) }

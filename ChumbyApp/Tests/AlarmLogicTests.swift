@@ -2701,6 +2701,7 @@ do {
     }
     // iOS's late word of one taken away
     let x = UUID(), y = UUID()
+    expect(RingOne.stillThere(x, listed: [x, y]) && !RingOne.stillThere(x, listed: [y]) && RingOne.stillThere(x, listed: nil), "refused: there while iOS lists it, or doesn't say")
     expect(RingOne.sounding([x], taken: [x]).isEmpty && RingOne.sounding([x, y], taken: [x]) == [y], "one taken away is not sounding, whatever iOS still tells")
     }
     expect(RingOne.held([held, main], now: w.addingTimeInterval(200)) == nil, "nothing due: nothing is touched")
