@@ -100,7 +100,7 @@ struct HomeView: View {
         guard !PushTurn.shared.busy else { return }
         // A swipe begun on a tile or word, or one let go while the panorama still moves, is never a tap (WP7; gate on
         // build 71: a quick flick across the menu open flat opened History).
-        if TouchTravel.swiped || HomeSwipe.moving { TouchTravel.swiped = false; return }
+        if (TouchTravel.swiped && TouchClock.shared.pans) || HomeSwipe.moving { TouchTravel.swiped = false; return }
         open.hub(hub, panel)
     }
 }
@@ -487,7 +487,9 @@ private struct PanIndicator: View {
     // Run 166's open-flat push still spent 1,963 ms making the now-playing hub (walk-hub-open t 55.63: a quarter of it in
     // swift_conformsToProtocol, SF Symbols read from the catalog) because this drew every hub as a pivot at 390x844 only.
     private static var done: Set<String> = []
-    static func quiet(pushed: Bool = false) -> Bool {
+    // `tiles` false: a tile's turn is left out of it, for one that waits a turn out rather than ending at it.
+    static func quiet(pushed: Bool = false, tiles: Bool = true) -> Bool {
+        if tiles, TileClock.moving { return false }
         guard !Store.shared.scrolling, !HomeSwipe.moving, HomeLeave.shared.chosen == nil, !NavTransit.shared.inFlight,
               PostureHold.shared.frozen == nil, !PushTurn.shared.busy,
               TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 1 else { return false }
@@ -513,8 +515,10 @@ private struct PanIndicator: View {
         }
         return false
     }
-    // Start has come in and stood untouched for 2.5 s together: nothing is made beside its coming in, nor under an early tap (it
-    // began a second after Start was made). Late frames count as moving, for the first ten seconds at most.
+    // Start has come in and stands still, its frames on time (late ones count as moving, for the first ten seconds at most): nothing
+    // is made beside its coming in. From then on it takes turns with the tiles (TileClock.moving), whose first turn is 2.5 s off.
+    // (It stood 2.5 s here too, so the first part and the first tile's turn began together.)
+    private static let calmFor = 0.6
     private static func still() async -> Bool {
         let began = Date()
         var calm = began
@@ -524,7 +528,7 @@ private struct PanIndicator: View {
             let now = Date()
             if !quiet() || LaunchHandover.up { calm = now }
             else if now.timeIntervalSince(t) > 0.2, now.timeIntervalSince(began) < 10 { calm = now }
-            if now.timeIntervalSince(calm) >= 2.5 { return !Task.isCancelled }
+            if now.timeIntervalSince(calm) >= calmFor { return !Task.isCancelled }
         }
         return false
     }
@@ -535,7 +539,7 @@ private struct PanIndicator: View {
     static func run(pane: Bool) async {
         #if canImport(UIKit)
         guard await still(), HomeLeave.shared.chosen == nil else { return }
-        HitchLog.shared.note("warm begins, Start still for 2.5 s")
+        HitchLog.shared.note("warm begins, Start at rest")
         // No library preload and no effects warm any more (run 176: neither shortened what it was for — the first fold kept
         // its stall, start-edit kept its Metal pipeline compile, 357 of 396 samples — and both ran in the first seconds of
         // every film, where the early taps land: range-custom-portrait's first tap came at 1.0 s, beside "warm libraries
@@ -546,7 +550,6 @@ private struct PanIndicator: View {
             let hub = HubView(hub: .nowPlaying, panel: nil).environment(\.paneLayout, pane)
             if await OffscreenWarm.host("hub nowPlaying\(pane ? " w8" : "")", hub, parts: 4) { done.insert(key) }
         }
-        for h in made where h != .nowPlaying && HomeLeave.shared.chosen == nil { await make(h, pane: pane, pushed: false) }
         await DetailWarm.run(pane: pane)
         if !Task.isCancelled { await Totals.warm() }
         // Last, folded or upright: the home a fold to landscape will show (Windows 8's hub), so the first fold doesn't
@@ -586,14 +589,13 @@ extension HubWarm {
         }
         #endif
     }
-    // What a fold or a turn will show of the hub that is open: its other layout, and that of the pages its rows open. Made for the
+    // What a fold or a turn will show of the hub that is open: its other layout. Made for the
     // first time inside the turn it took 5.4 s, 1.4 of empty ground and 3.9 of the old page, and 1.9 the next time (run 267,
     // posture-inner 30.4 and 89.0). Home sees to its own.
     static func other(_ h: Hub, pane: Bool) async {
         let b = Win.bounds.size, long = max(b.width, b.height), short = min(b.width, b.height)
         let size = pane ? CGSize(width: short, height: long) : CGSize(width: long, height: short)
         await make(h, pane: !pane, size: size, pushed: true)
-        if !Task.isCancelled { await DetailWarm.run(pane: !pane, size: size) }
     }
 }
 
@@ -801,6 +803,11 @@ extension HubWarm {
         let size = given ?? Win.bounds.size
         guard size.width > 100, size.height > 100,
               let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return false }
+        // Nothing is made ready when the app already holds this much: what it makes stays with it (run 271, edge-back: 153 MB with
+        // Charts open, then the warm-ups of Start on top of it, 190 in all; 142 without them).
+        let holds = HitchLog.footprintMB()
+        guard holds < MemoryBudget.roomFor else { HitchLog.shared.note(String(format: "warm %@ left out, %.0f MB held", name, holds)); return false }
+        TileClock.shared.rests(0.2)
         let stage = WarmStage()
         var t0 = CACurrentMediaTime()
         let h = UIHostingController(rootView: v.environment(\.turnstileArrived, true).environment(\.offscreen, true).environment(\.warmStage, stage)
@@ -820,10 +827,13 @@ extension HubWarm {
             if part > 0 {
                 // Its last part drawn, and any touch that waited behind it heard.
                 try? await Task.sleep(nanoseconds: 20_000_000)
+                // (A tile turning is waited out between two parts; a finger, or anything else that moves, ends it.)
+                for _ in 0..<100 where TileClock.moving && !Task.isCancelled && HubWarm.quiet(pushed: pushed, tiles: false) { try? await Task.sleep(nanoseconds: 50_000_000) }
                 guard !Task.isCancelled, HubWarm.quiet(pushed: pushed) else {
                     HitchLog.shared.note("warm \(name) stopped at part \(part) of \(parts)")
                     return false
                 }
+                TileClock.shared.rests(0.2)
                 t0 = CACurrentMediaTime()
                 stage.shown = part
             }
@@ -1097,16 +1107,16 @@ private struct PanoramaBackground: View {
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
                 Color.black
-                if let ref {
+                GroundDissolve(pick: ref.map { GroundPick(ref: $0, treat: $0.isPhoto ? nil : .muted) }) { p in
+                    let ref = p.ref
                     // An artist's photo as it is; a cover (no photo of them found) as every hub's ground has it, its lettering
                     // taken out (ArtStore's .muted): "Tender Horizons" stood behind "last.fm" as a second title (run 182).
                     Group { if ref.isPhoto { ArtView(ref, px: 1000, corner: 0) } else { TreatedArt(ref, .muted) } }
                         .frame(width: side, height: side)
                         .offset(y: (g.size.height - side) / 2)
-                        .id(ref.key)
-                        .transition(.opacity)
                 }
                 // WP7: "dark, soft, low-contrast… a semi-transparent black filter".
+                // (The gradient itself, lighter at the top than at the foot, is the app's own: a panorama had a picture or one flat colour.)
                 // Darker since 12-04 (Richard's home shot: a busy cover full bleed muddied every word and tile; his phone read the
                 // shirt at 88/255 behind the menu): Zune HD's panorama kept its picture well under the text.
                 LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0), .init(color: .black.opacity(0.72), location: 0.35),
@@ -1115,7 +1125,6 @@ private struct PanoramaBackground: View {
             }
             .frame(width: side, height: g.size.height, alignment: .topLeading)
             .clipped()
-            .animation(.easeInOut(duration: Ground.fade), value: ref?.key)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -1160,24 +1169,23 @@ struct StartTiles: View {
     return v.scaled(l > 0.42 ? 0.42 / l : 1).color
 }
 
-// A tile's words over the accent: a figure large and light, a line under it (WP7's tile back).
+// The words of a tile's back: a figure large and light, a line or two under it, from the tile's top as Windows Phone's flip tile has
+// them (BackContent, three lines at most, jj662925); the tile's name stands at its foot (LiveTile).
 struct TileWords: View {
     let big: String
     let line: String
-    var small: String? = nil
     var body: some View {
         // Sized from the tile's own height (set for a 150 pt tile): on the sideways hub's 90 pt tiles the words ran into
         // the tile's name ("scrobbles" over "profile", "83 plays this week" over "charts"; run 94, posture-home 12 s).
         GeometryReader { g in
             let k = min(1, max(0.6, g.size.height / 150))
             VStack(alignment: .leading, spacing: 0) {
-                if let small { Text(small.lowercased()).font(.zune(size: 15 * k)).foregroundStyle(Z.subtle).lineLimit(1) }
                 Text(big).font(.zune(size: 40 * k, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
                 if !line.isEmpty { Text(line).font(.zune(size: max(11, 16 * k), .regular)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8) }
             }
-            // At the tile's foot, where its picture is darkest (LiveTile); the picture is seen above them.
-            .padding(.horizontal, 10 * k).padding(.bottom, 8 * k)
-            .frame(width: g.size.width, height: g.size.height, alignment: .bottomLeading)
+            .padding(.horizontal, 10).padding(.top, g.size.height * 0.045)
+            .frame(width: g.size.width, height: max(1, g.size.height - 27), alignment: .topLeading)
+            .clipped()
         }
     }
 }
@@ -1425,7 +1433,7 @@ struct TodayLiveTile: View {
         let covers = Quickplay.albums(store.recent.filter { ($0.date ?? .distantPast) >= store.dayBegan }).map(\.art)
         LiveTile(id: "today", name: "today", fill: tileColor(covers.first ?? store.shown?.art),
                  w8Face: W8Face(icon: "calendar", header: n == 1 ? "1 play today" : "\(number(n)) plays today",
-                                body: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days") in a row" }, picture: !covers.isEmpty, backdrop: covers.first)) {
+                                body: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days") in a row" }, picture: !covers.isEmpty, backdrop: BackPick.other("today", covers))) {
             if covers.isEmpty { TileIcon(name: "calendar") } else { FlipMosaic(tile: "today", refs: covers, shape: .four, px: 160) }
         } back: {
             // Two whole lines, never "47 in / a row" broken across them (run 185, walk-start-portrait; the 12-23 rule: nothing
@@ -1442,10 +1450,10 @@ struct ChartsLiveTile: View {
         if let a = store.insights.week.first {
             let covers = Self.covers(store.insights.week)
             LiveTile(id: "charts", name: "charts", fill: tileColor(covers.first),
-                     w8Face: W8Face(icon: "chart.bar", header: a.name, body: "no. 1 this week\n\(number(a.plays)) plays", picture: true, backdrop: covers.first)) {
+                     w8Face: W8Face(icon: "chart.bar", header: a.name, body: "no. 1 this week\n\(number(a.plays)) plays", picture: true, backdrop: BackPick.other("charts", Array(covers.prefix(1)) + BackPick.of(a.name, covers[0])))) {
                 FlipMosaic(tile: "charts", refs: covers, shape: .lead, px: 200)
             } back: {
-                TileWords(big: a.name, line: "\(number(a.plays)) plays this week", small: "no. 1")
+                TileWords(big: a.name, line: "no. 1 this week,\n\(number(a.plays)) plays")
             }
         } else if store.recent.count >= 2 {
             let covers = Self.recent(store.recent)
@@ -1478,7 +1486,7 @@ struct LibraryLiveTile: View {
         // His recent albums and the week's, more than the cells so every turn brings a new one.
         let pool = Self.pool(store)
         LiveTile(id: "library", name: "library", fill: tileColor(pool.first),
-                 w8Face: W8Face(icon: "square.stack", header: store.profile.map { number($0.artists) }, body: "artists in your library", picture: !pool.isEmpty, backdrop: pool.last)) {
+                 w8Face: W8Face(icon: "square.stack", header: store.profile.map { number($0.artists) }, body: "artists in your library", picture: !pool.isEmpty, backdrop: BackPick.other("library", pool))) {
             if pool.isEmpty { TileIcon(name: "square.stack") } else { FlipMosaic(tile: "library", refs: pool, px: 140) }
         } back: {
             TileWords(big: store.profile.map { number($0.artists) } ?? "–", line: "artists in your library")
@@ -1533,7 +1541,7 @@ struct HistoryLiveTile: View {
         let last = store.recent.first { !$0.nowPlaying }
         let covers = Quickplay.albums(Array(store.recent.dropFirst())).map(\.art)
         LiveTile(id: "history", name: "history", fill: tileColor(covers.first ?? last?.art),
-                 w8Face: W8Face(icon: "clock.arrow.circlepath", header: last?.title, body: last.map { "\($0.artist)\n\(when($0.date))" }, picture: !covers.isEmpty, backdrop: covers.dropFirst().first ?? covers.first)) {
+                 w8Face: W8Face(icon: "clock.arrow.circlepath", header: last?.title, body: last.map { "\($0.artist)\n\(when($0.date))" }, picture: !covers.isEmpty, backdrop: BackPick.other("history", covers))) {
             if covers.isEmpty { TileIcon(name: "clock.arrow.circlepath") } else { FlipMosaic(tile: "history", refs: covers, shape: .four, px: 160) }
         } back: {
             TileWords(big: last.map { $0.title } ?? "–", line: last.map { "\($0.artist) · \(when($0.date))" } ?? "")
@@ -1553,15 +1561,17 @@ struct ScrobbleLiveTile: View {
         let icon = on ? "dot.radiowaves.left.and.right" : connected ? "pause.circle" : "link"
         let sent = on ? Scrobbler.shared.log.first { $0.kind == .scrobbled } : nil
         let waiting = Scrobbler.shared.queue.count
+        // On, the song it sent last; else no song in particular: a record the tiles beside it don't show.
         let song = sent.flatMap { n in store.recent.first { $0.artist == n.artist && $0.title == n.title } } ?? store.recent.first { !$0.nowPlaying } ?? store.shown
         let big = on ? (sent.map(\.title) ?? "on") : connected ? "off" : "not connected"
         let line = on ? (waiting > 0 ? "\(waiting) waiting to be sent" : sent.map { "\($0.artist), sent \(when(Date(timeIntervalSince1970: $0.at)))" } ?? "sends what you play here")
             : connected ? "what you play here isn’t sent" : "connect to send what you play here"
+        let pic = on ? song?.art : BackPick.other("scrobbling", Quickplay.albums(store.recent).map(\.art)) ?? song?.art
         LiveTile(id: "scrobbling", name: on ? "scrobbling" : connected ? "scrobbling off" : "scrobbling", fill: Color(red: 0, green: 0.45, blue: 0.47),
-                 w8Face: W8Face(icon: icon, badge: waiting > 0 ? waiting : nil, header: big, body: line, picture: song != nil, backdrop: song?.art)) {
-            if let song {
+                 w8Face: W8Face(icon: icon, badge: waiting > 0 ? waiting : nil, header: big, body: line, picture: pic != nil, backdrop: pic)) {
+            if let pic {
                 ZStack {
-                    TileCover(ref: song.art, px: 300).environment(\.tileFoot, nil).grayscale(on ? 0 : 1)
+                    TileCover(ref: pic, px: 300).environment(\.tileFoot, nil).grayscale(on ? 0 : 1)
                     // (Even, and enough for white words on any cover: 0.55 takes white itself to 4.5:1.)
                     Color.black.opacity(0.56)
                     TileIcon(name: icon, onCover: true)

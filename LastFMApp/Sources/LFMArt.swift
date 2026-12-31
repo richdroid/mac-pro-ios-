@@ -345,10 +345,10 @@ final class ArtStore: @unchecked Sendable {
         case tinted(Palette.RGB)         // now playing over the artist's photo: the photo in the cover's colour
         var tag: String {
             switch self {
-            // (3: a cover's shapes softened away too; the looks kept on disk before are not used.)
+            // (3: a cover's shapes softened away too; the looks kept on disk before are not used. duo 4: its light places held down for the quiet words.)
             case .muted: return "muted3"
-            case .duotone: return "duo3"
-            case .tinted(let c): return String(format: "duo3-%02x%02x%02x", Int(c.r * 255), Int(c.g * 255), Int(c.b * 255))
+            case .duotone: return "duo4"
+            case .tinted(let c): return String(format: "duo4-%02x%02x%02x", Int(c.r * 255), Int(c.g * 255), Int(c.b * 255))
             }
         }
     }
@@ -378,7 +378,7 @@ final class ArtStore: @unchecked Sendable {
                     "inputRVector": CIVector(x: c.r, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: c.g, z: 0, w: 0),
                     "inputBVector": CIVector(x: 0, y: 0, z: c.b, w: 0)])
             // Now playing's words lie straight on it: a yellow or white cover's colour is held down as well.
-            ci = Self.capped(ci, context: context, luma: Self.groundLuma * 0.85)
+            ci = Self.quieted(Self.capped(ci, context: context, luma: Self.groundLuma * 0.85), context: context)
         }
         guard let out = context.createCGImage(ci, from: ci.extent).map(Self.ready) else { return nil }
         images.setObject(CGImageBox(out), forKey: "\(ref.key)@\(t.tag)" as NSString, cost: out.bytesPerRow * out.height)
@@ -429,6 +429,26 @@ final class ArtStore: @unchecked Sendable {
         let luma = (0.2126 * Double(px[0]) + 0.7152 * Double(px[1]) + 0.0722 * Double(px[2])) / 255
         guard luma > backdropLuma else { return img }
         let k = CGFloat(backdropLuma / luma)
+        return img.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: k, w: 0)])
+    }
+    // Its light places held down as well, not only its mean: over a light cover the figures' captions and the names of the pages
+    // beside were 2 or 3 to 1 (QuietGroundRule).
+    private static func quieted(_ img: CIImage, context: CIContext) -> CIImage {
+        let n = 24, e = img.extent
+        guard e.width > 1, e.height > 1 else { return img }
+        let small = img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: CGFloat(n) / e.height, kCIInputAspectRatioKey: e.height / e.width])
+        var px = [UInt8](repeating: 0, count: 4 * n * n)
+        context.render(small, toBitmap: &px, rowBytes: 4 * n, bounds: CGRect(x: 0, y: 0, width: n, height: n), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let values = (0..<n * n).map { i -> Double in
+            // As light as a grey of this value.
+            let l = NowTileRule.light((Double(px[i * 4]) / 255, Double(px[i * 4 + 1]) / 255, Double(px[i * 4 + 2]) / 255))
+            return l <= 0.0031308 ? l * 12.92 : 1.055 * pow(l, 1 / 2.4) - 0.055
+        }
+        let k = CGFloat(QuietGroundRule.keeps(values))
+        guard k < 1 else { return img }
         return img.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
             "inputBVector": CIVector(x: 0, y: 0, z: k, w: 0)])

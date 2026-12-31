@@ -28,6 +28,19 @@ import QuartzCore
     private(set) var answered = false
     private(set) var apart = false
     private(set) var moreIn = false
+    // Another song has come on and its figures are not here yet: the last one's have left with its name, and nothing stands in their
+    // places until the new ones come, together. (They stood a second under the new name, then both sets were drawn over each other
+    // for a tenth of a second: run 271, record-page 39.70 to 40.60, 81.80 to 82.90.) No source for the times: own.
+    private(set) var changing = false
+    static let leave = 0.10, come = 0.15, together = 0.30
+    @ObservationIgnored private var changed: CFTimeInterval = 0
+    private func unveil() { if changing { withAnimation(.linear(duration: Self.come)) { changing = false } } }
+    private static func still(_ change: () -> Void) { var t = Transaction(); t.disablesAnimations = true; withTransaction(t, change) }
+    // Until `s` seconds after the song changed.
+    private func since(_ s: Double) async {
+        let left = changed + s - CACurrentMediaTime()
+        if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1e9)) }
+    }
     @ObservationIgnored private var task: Task<Void, Never>?
     // Faded in where it stands (WinJS fadeIn) on a page at rest; set at once while one is turning in.
     private static func put(_ change: () -> Void) { if TurnState.shared.quiet { Arrival.fade(change) } else { change() } }
@@ -48,15 +61,20 @@ import QuartzCore
                 let (t0, t1) = await (ts, ti)
                 guard !Task.isCancelled else { return }
                 Self.put { trackStory = t0; track = t1; whose = k; answered = t1 != nil; apart = false; moreIn = false }
+                unveil()
                 if t1 == nil { key = "" }
             }
             return
         }
-        // The last song's numbers stay until the next one's are in, then swap together (no blank line between songs). But the
-        // phone's own story of the song never waits for Last.fm on a page that has nothing yet, nor for longer than a second under
-        // another song's numbers: it is read on the phone, and all six answers were waited for before one figure was shown (run
-        // 255, now playing upright: four seconds of the cover over an empty page).
+        // The last song's numbers go as its name goes, and the next one's come as one: the phone's own story and whatever Last.fm has
+        // said within a third of a second. The story never waits longer than that for Last.fm: it is read on the phone, and all six
+        // answers were waited for before one figure was shown (run 255, now playing upright: four seconds of the cover over an
+        // empty page).
         let same = whose == k
+        if same { unveil() } else if !whose.isEmpty {
+            changed = CACurrentMediaTime()
+            if !changing { withAnimation(.linear(duration: Self.leave)) { changing = true } }
+        }
         if !same || track == nil { answered = false; apart = false; moreIn = false }
         task = Task {
             let median = LengthFill.shared.median
@@ -68,7 +86,7 @@ import QuartzCore
             async let li = s.album.isEmpty ? AlbumInfo() : AlbumInfo.load(artist: s.artist, album: s.album)
             let early = Task { [weak self] in
                 let t0 = await his.value
-                if let self, !same, !self.whose.isEmpty { try? await Task.sleep(nanoseconds: Arrival.named) }
+                if let self, !same, !self.whose.isEmpty { await self.since(Self.together) }
                 guard let self, !Task.isCancelled, self.key == k, !self.answered else { return }
                 // On a page with nothing yet, set in one step: its parts fade in where they stand, and the places don't glide.
                 let fill = {
@@ -76,19 +94,21 @@ import QuartzCore
                     if !same { self.track = nil; self.artist = nil; self.album = nil; self.artistStory = nil; self.albumStory = nil; self.tagReach = nil }
                     self.whose = k; self.apart = true
                 }
-                if self.whose.isEmpty { fill() } else { Self.put(fill) }
+                if self.whose.isEmpty { fill() } else if self.changing { Self.still(fill); self.unveil() } else { Self.put(fill) }
             }
             let (a0, l0, t1, a1, l1) = await (ars, als, ti, ai, li)
             let t0 = await his.value
             early.cancel()
+            if changing { await since(Self.leave + 0.02) }
             guard !Task.isCancelled else { return }
-            Self.put {
+            let all = { [self] in
                 trackStory = t0; artistStory = a0; albumStory = s.album.isEmpty ? nil : l0
                 // (An answer that didn't come never takes the place of one the page has for this very song.)
                 if t1 != nil || whose != k { track = t1 }
                 artist = a1; album = s.album.isEmpty ? nil : l1
                 whose = k; answered = true
             }
+            if changing { Self.still(all); unveil() } else { Self.put(all) }
             // Last.fm didn't answer: this song isn't done with, so the next look (the page opened again) asks again. It was
             // taken as answered, and a song begun underground kept its empty figures until another came on.
             if t1 == nil { full = false; key = "" }
@@ -121,6 +141,11 @@ import QuartzCore
             }
         }
     }
+}
+
+// What now playing says of a song: not there while the next song's is on its way (NowStats.changing).
+extension View {
+    func ofSong() -> some View { opacity(NowStats.shared.changing ? 0 : 1) }
 }
 
 // A page's worth of big numbers, Zune's way: the figure large and light, what it counts in small capitals under it.
@@ -198,9 +223,9 @@ struct NowPlayingHub: View {
         var out = [Panel(0, playing ? "playing" : "played") {
             VStack(alignment: .leading, spacing: S.section) { hero(layout, playing: playing, whole: whole) }
         }]
-        if !whole { out.append(Panel(1, "song") { SongStats() }) }
-        out.append(Panel(2, "artist") { ArtistStats() })
-        if !(store.shown?.album.isEmpty ?? true) { out.append(Panel(3, "album") { AlbumStats() }) }
+        if !whole { out.append(Panel(1, "song") { SongStats().ofSong() }) }
+        out.append(Panel(2, "artist") { WarmPart(2) { ArtistStats().ofSong() } })
+        if !(store.shown?.album.isEmpty ?? true) { out.append(Panel(3, "album") { WarmPart(3) { AlbumStats().ofSong() } }) }
         return out
     }
 
@@ -210,12 +235,12 @@ struct NowPlayingHub: View {
     @ViewBuilder private func hero(_ layout: NowHero.Layout, playing: Bool, whole: Bool = false) -> some View {
         if store.trouble { TroubleNote().padding(.horizontal, S.margin).clearOfStrip() }
         if store.shown != nil {
-            NowHero(layout: layout, titled: false, beside: whole).clearOfStrip()
+            WarmPart(0) { NowHero(layout: layout, titled: false, beside: whole).clearOfStrip() }
             // Under the cover, so below Back's box: the page's width (BigFigures, below).
             if whole {
-                NowSong(playing: playing, wide: layout == .wide)
+                WarmPart(1) { NowSong(playing: playing, wide: layout == .wide).ofSong() }
             } else {
-                NowFigures().padding(.horizontal, S.margin)
+                NowFigures().ofSong().padding(.horizontal, S.margin)
                 if let s = store.shown {
                     // Zune HD's now playing: the artist's name huge, faint and lowercase, drifting while the song plays, in a band
                     // of its own over the artists like them, so nothing is ever written across it.

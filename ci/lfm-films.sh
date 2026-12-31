@@ -5,12 +5,14 @@
 # repeats, and films that showed what another shows (home-swipe, home-now, home-pan beside home-wrap, home-peek-drag, tap-track,
 # pan-name, home-open-pan-nobg). What each film is for: /tmp/rot183-claims.md and warden-checklist.md.
 
-# Presses by a thumb that rolls 8, 14 and 24 pt before it lifts: on a row and on Back, on the heart, on a tile. Does the first one answer?
+# Presses by a thumb that rolls 14 and 24 pt before it lifts, each thing in a film of its own, with plain taps between: a row, Back, the
+# heart, a tile. Up to 10 pt is a tap everywhere; past it the page under the thumb is seen to follow, or the press lands.
 # $1: the posture's end of the name, $2 the display, $3 where Back is.
 films_rolled() {
-  STEPS="rollaim=8,row1,0.4,0.75:7 shot:2 roll=8,$3:1 shot:2 rollaim=14,row1,0.4,0.75:1 shot:2 roll=14,$3:1 shot:2 rollaim=24,row1,0.4,0.75:1 shot:2 roll=24,$3:1 shot:2" film rolled-row$1 $2 34 -tab 1 -kind 0
-  STEPS="rollaim=8,heart,0.55,0.35:7 shot:1 rollaim=14,heart,0.55,0.35:2 shot:1 rollaim=24,heart,0.55,0.35:2 shot:1" film rolled-heart$1 $2 20 -tab 0 -pose track
-  STEPS="rollaim=8,tile-now,0.3,0.34:7 shot:2 roll=8,$3:1 shot:2 rollaim=14,tile-now,0.3,0.34:1 shot:2 roll=14,$3:1 shot:2 rollaim=24,tile-now,0.3,0.34:1 shot:2" film rolled-tile$1 $2 30 -hub home
+  STEPS="rollaim=14,row1,0.4,0.75:7 shot:3 tap=$3:1 shot:2 rollaim=24,row1,0.4,0.75:1 shot:3" film rolled-row$1 $2 26 -tab 1 -kind 0
+  STEPS="aim=row1,0.4,0.75:7 roll=14,$3:3 shot:3 aim=row1,0.4,0.75:1 roll=24,$3:3 shot:3" film rolled-back$1 $2 28 -tab 1 -kind 0
+  STEPS="rollaim=14,heart,0.55,0.35:7 shot:2 rollaim=24,heart,0.55,0.35:2 shot:2" film rolled-heart$1 $2 18 -tab 0 -pose track
+  STEPS="rollaim=14,tile-now,0.3,0.34:7 shot:3 tap=$3:1 shot:3 rollaim=24,tile-now,0.3,0.34:1 shot:3" film rolled-tile$1 $2 28 -hub home
 }
 
 # Songs in twos off one record, each two off another: on Start's tile, then on now playing's own page. Same record, the
@@ -20,15 +22,15 @@ films_record() {
   STEPS="shot:6 shot:5 shot:5 shot:5" film record-page$1 $2 32 -hub nowPlaying -mockAdvance 7 -mockRecord YES
 }
 
-# A tile tapped 1, 2 and 5 s after Start is drawn at a launch, the first thing touched (a tap at a place, not at a name: the wait for
-# a name to stand still would be a second and a half of the time being measured). First with no kept picture of Start, as after
-# an update, then on the kept one. $1: the posture's end of the name, $2 the display, $3 the tile's place.
+# A tile tapped 1, 2 and 5 s after Start is drawn at a launch, the first thing touched, the touch made ready before the app is opened
+# (early_touch). First with no kept picture of Start, as after an update, then on the kept one. $1: the posture's end of the name, $2 the
+# display, $3 the tile's place.
 films_first_tap() {
   local w c
   for w in 1 2 5; do
     c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) && rm -rf "$c/Library/Caches/launch"
-    STEPS="ready=start-drawn:0 tap=$3:$w shot:3 shot:2" film first-tap-cold$w$1 $2 14 -hub home
-    STEPS="ready=start-drawn:0 tap=$3:$w shot:3 shot:2" film first-tap-kept$w$1 $2 14 -hub home
+    EARLY=$3,$w STEPS="shot:14 shot:2" film first-tap-cold$w$1 $2 18 -hub home
+    EARLY=$3,$w STEPS="shot:14 shot:2" film first-tap-kept$w$1 $2 18 -hub home
   done
 }
 
@@ -99,6 +101,8 @@ films_upright() {
   # First and second visit in one launch: row 1's artist, Back by the bar's button, row 2's artist.
   STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:1 aim=row2,0.4,0.8:3 shot:2" film tap-twice-portrait 3 24 -tab 1 -kind 0
   STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:2" film tap-album-portrait 3 16 -tab 1 -kind 1
+  # A row with no picture on it, opened and left: its page's plain place comes with its name.
+  STEPS="aim=row1,0.4,0.75:7 shot:2 tap=0.06,0.04:2 shot:2" film tap-bare-portrait 3 16 -tab 1 -kind 1 -mockNoArt YES
   # Friends' listening as recommendations (#109): Discover turned back to "friends", down the page, a row's Apple Music.
   Y=0.6 STEPS="shot:8 sideback:1 shot:3 slow:1 shot:2 fling:1 shot:2 flingback:2 aim=apple1,0.9,0.4:2 shot:4 comeback:2 shot:1 shot:3" film friends-walk-portrait 3 38 -hub discover
   # The heart (#69, the 12-22 audit): loved and unloved quickly, then a send that fails: put back with its note.
@@ -161,8 +165,9 @@ films_upright() {
   # Every tile turned to its words, for its stills: what each back stands on, and whether it reads there.
   STEPS="shot:6 shot:2" film home-backs-portrait 3 10 -hub home -tileBacks YES -nowSize medium -tilesStill YES
   STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-portrait 3 16 -hub charts
-  # The same with the page underneath left in the window, unseen, while another stands over it (UnderPage), beside the one above.
-  STEPS="shot:4 edgeslow:4 shot:1 shot:3" film edge-back-keep-portrait 3 16 -hub charts -keepUnder YES
+  # From Start, so that there is a page under the one dragged: as it is, then with that page left in the window, unseen (UnderPage).
+  STEPS="aim=tile-charts,0.8,0.5:7 shot:3 edgeslow:3 shot:1 shot:3" film edge-back-start-portrait 3 24 -hub home
+  STEPS="aim=tile-charts,0.8,0.5:7 shot:3 edgeslow:3 shot:1 shot:3" film edge-back-keep-portrait 3 24 -hub home -keepUnder YES
   STEPS="aim=row1,0.4,0.75:7 shot:3 edge:1 shot:1 shot:3" film back-swipe-slow-portrait 3 20 -tab 1 -kind 0
   films_first_tap -portrait 3 0.13,0.645
   films_rolled -portrait 3 0.06,0.04
@@ -201,6 +206,9 @@ films_upright() {
   STEPS="slow:6 shot:2 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-inner 3 44 -tab 1
   upright
   STEPS="shot:4 landscape:6 shot:2 partial:6 shot:2 open:6 shot:2 portrait:6 shot:2" film posture-home-inner 3 44 -hub home
+  upright
+  # The turn each way on a song's page.
+  STEPS="landscape:8 shot:2 portrait:6 shot:2" film posture-song-inner 3 26 -tab 0 -pose track
   upright
   # Folded shut and opened again on a page scrolled down (A6, #41: the same page and row after; #40: how long each takes).
   # The outer display is filmed by posture-fold-page in films_folded; this one is the inner.

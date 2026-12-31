@@ -29,6 +29,49 @@ enum NowTileRule {
     }
 }
 
+// How much even black a tile's cover needs under the words on its back, and no more: none on a cover that is dark already (at an
+// even 0.6 a dark cover was words on flat colour). `grid`: the cover's light, place by place (TileToneRule). A plain cover until white is 5:1 on
+// its lightest place, as the now playing tile's ground is; one with light and dark places side by side (stripes, a figure) until its
+// lightest is 10:1, or the words cross its edges at one contrast here and another there. Not known yet: as for a white one.
+enum TileShadeRule {
+    static let zoom = 1.6
+    static func dark(_ grid: [UInt8]?, wide: Double = 1) -> Double {
+        let n = TileToneRule.side
+        guard let grid, grid.count == n * n else { return need(1, 10) }
+        // What of the cover the tile shows: its middle, `zoom` closer in (BackCover); of a wide tile, a band across it.
+        func cells(_ share: Double) -> ClosedRange<Int> {
+            let half = min(0.5, share / zoom / 2)
+            return max(0, Int((0.5 - half) * Double(n)))...min(n - 1, Int(((0.5 + half) * Double(n)).rounded(.up)) - 1)
+        }
+        var most = 0.0, least = 1.0
+        for j in cells(1 / max(1, wide)) { for i in cells(1) { let l = Double(grid[j * n + i]) / 255; most = max(most, l); least = min(least, l) } }
+        return need(most, (most + 0.05) / (least + 0.05) > 3 ? 10 : 5)
+    }
+    // Black laid over at `a` scales the picture's values by 1 - a, and its light by about that to the power 2.2.
+    private static func need(_ light: Double, _ contrast: Double) -> Double {
+        let most = 1.05 / contrast - 0.05
+        return light <= most ? 0 : 1 - pow(most / light, 1 / 2.2)
+    }
+}
+
+// Now playing's ground under the page's quiet words (60 % white): `light` of its lightest places, under the least of the page's
+// own wash (a quarter black), no more than what leaves those words 4.5:1. How much of its values the picture keeps.
+enum QuietGroundRule {
+    static let quiet = 0.6, wash = 0.25
+    static func contrast(ground v: Double) -> Double {
+        let g = v * (1 - wash), over = quiet + (1 - quiet) * g
+        return (NowTileRule.light((over, over, over)) + 0.05) / (NowTileRule.light((g, g, g)) + 0.05)
+    }
+    // The brightest grey those words are 4.6:1 on.
+    static let most: Double = { var v = 1.0; while contrast(ground: v) < 4.6, v > 0 { v -= 0.002 }; return v }()
+    // `values`: the picture's places, 0 to 1; all but the lightest twentieth of them count.
+    static func keeps(_ values: [Double]) -> Double {
+        guard !values.isEmpty else { return 1 }
+        let v = values.sorted()[min(values.count - 1, values.count * 19 / 20)]
+        return v <= most ? 1 : most / v
+    }
+}
+
 // Whether white words read on a stretch of a cover as it is, with nothing under them: the cover as an 8 by 8 grid of its light
 // (0...255 of relative luminance, the top row first), the stretch in shares of its side. White is 4.5:1 or better on all but the
 // lightest seventh of it (a small bright mark is no ground).

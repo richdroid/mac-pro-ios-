@@ -183,6 +183,10 @@ final class TouchClock: @unchecked Sendable {
     // The last press travelled over 12 pt on the glass: a pan or a swipe, never a tap, whatever the content under it did
     // (run 140's slow host: a pan pushed an album; its travel was queued behind the stall and the lift read as a tap).
     var swiped: Bool { lock.lock(); defer { lock.unlock() }; return travel > 12 }
+    // Whether the lift now under way opens nothing: its finger went too far to be a tap, or a page went with it (RollRule).
+    @MainActor var pans: Bool {
+        !RollRule.lands(travel: Double(press.travel), followed: Store.shared.scrolling || HomeSwipe.moving || PagerSwipe.moving)
+    }
     // For the hitch log at a hold: how long the press has been down, how far it went, how many fingers.
     var summary: String {
         lock.lock(); defer { lock.unlock() }

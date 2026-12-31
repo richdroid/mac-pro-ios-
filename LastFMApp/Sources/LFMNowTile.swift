@@ -252,7 +252,7 @@ struct NowLiveTile: View {
         let a = narrow ? max(18, h * 0.133) : max(22, min(34, h * 0.19)), b = max(15, min(20, h * 0.095))
         return ZStack(alignment: .topLeading) {
             f.ground
-            if onCover { BackCover(ref: f.art); Color.black.opacity(0.6) }
+            if onCover { BackGround(ref: f.art) }
             Group {
                 if w8 {
                     ViewThatFits(in: .vertical) {
@@ -260,11 +260,16 @@ struct NowLiveTile: View {
                         said(f, .w8UI(18 * u), 23 * u, .w8UI(14.67 * u), 20 * u, lines: 3)
                     }
                     .padding(.top, 12 * u)
+                } else if narrow {
+                    // Three lines at most, as every tile's back (jj662925): two of the song and one of the artist, a long name a size
+                    // smaller before it is cut.
+                    let t = TileNames.width(f.title, a) > (z.width - 20) * 1.85 ? b : a
+                    said(f, .zune(size: t), t * 1.18, .zune(size: b), b * 1.18, lines: 2).padding(.top, h * 0.045)
                 } else {
                     ViewThatFits(in: .vertical) {
-                        said(f, .zune(size: a, narrow ? .regular : .light), a * 1.18, .zune(size: b), b * 1.18, lines: 3, artistLines: 2)
-                        said(f, .zune(size: a, narrow ? .regular : .light), a * 1.18, .zune(size: b), b * 1.18, lines: 3)
-                        said(f, .zune(size: a, narrow ? .regular : .light), a * 1.18, .zune(size: b), b * 1.18, lines: 2)
+                        said(f, .zune(size: a, .light), a * 1.18, .zune(size: b), b * 1.18, lines: 3, artistLines: 2)
+                        said(f, .zune(size: a, .light), a * 1.18, .zune(size: b), b * 1.18, lines: 3)
+                        said(f, .zune(size: a, .light), a * 1.18, .zune(size: b), b * 1.18, lines: 2)
                     }
                     .padding(.top, h * 0.045)
                 }

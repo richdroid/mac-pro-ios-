@@ -289,6 +289,58 @@ private struct PressBody<L: View>: View {
         if section || tile || pane { W8TiltBody(label: label, pressed: pressed) } else { TiltBody(label: label, pressed: pressed) }
     }
 }
+// A small button that nothing pans by: the heart, the rings under the cover. It has its touch to itself from the moment the finger is
+// down, so a thumb that rolls on it presses it and never drags the page from under it; let go well off it, it does nothing.
+struct FirmPress: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { FirmBody(label: configuration.label, go: configuration.trigger) }
+}
+private struct FirmBody<L: View>: View {
+    let label: L
+    let go: () -> Void
+    @State private var down = false
+    var body: some View {
+        PressBody(label: label, pressed: down)
+            #if canImport(UIKit)
+            .gesture(FirmTouch(down: $down, go: go))
+            #else
+            .onTapGesture(perform: go)
+            #endif
+    }
+}
+#if canImport(UIKit)
+private struct FirmTouch: UIGestureRecognizerRepresentable {
+    @Binding var down: Bool
+    let go: () -> Void
+    // How far off its edge a finger may lift and still have pressed it: UIKit's own buttons allow about 70 points; own.
+    static let reach: CGFloat = 30
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let g = UILongPressGestureRecognizer()
+        g.minimumPressDuration = 0
+        g.delegate = context.coordinator
+        return g
+    }
+    func handleUIGestureRecognizerAction(_ g: UILongPressGestureRecognizer, context: Context) {
+        let c = context.coordinator, w = g.location(in: nil)
+        switch g.state {
+        case .began: c.from = w; down = true
+        case .changed: if hypot(w.x - c.from.x, w.y - c.from.y) > Self.reach + 22, down { down = false }
+        case .ended:
+            let on = down
+            down = false
+            if on { go() }
+        case .cancelled, .failed: down = false
+        default: break
+        }
+    }
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var from = CGPoint.zero
+        // Every pan about it waits for it, and so never begins; the tilt's own recogniser goes on beside it.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy o: UIGestureRecognizer) -> Bool { o is UIPanGestureRecognizer }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { !(o is UIPanGestureRecognizer) }
+    }
+}
+#endif
 private struct TiltBody<L: View>: View {
     let label: L
     let pressed: Bool
@@ -679,7 +731,15 @@ struct WPPaging: ScrollTargetBehavior {
     // Until when a tile is turned to its words or a cell of its mosaic is turning: the two never happen at once in one tile.
     @ObservationIgnored private var busy: [String: Date] = [:]
     func isBusy(_ id: String) -> Bool { (busy[id] ?? .distantPast) > Date() }
-    func hold(_ id: String, _ seconds: Double) { busy[id] = max(busy[id] ?? .distantPast, Date().addingTimeInterval(seconds)) }
+    // `moving`: how much of that time it is seen to move (all of it, unless said).
+    func hold(_ id: String, _ seconds: Double, moving: Double? = nil) { busy[id] = max(busy[id] ?? .distantPast, Date().addingTimeInterval(seconds)); moves(moving ?? seconds) }
+    // One clock for what moves on Start and what is made ready out of sight: nothing is made while anything moves (`moving`), and
+    // nothing begins to move while something is made (`rests`). A tile's turn stood crooked for half a second under a part that
+    // took as long (run 271, first-tap-cold1 13.77 to 14.27).
+    @ObservationIgnored private var movingUntil = Date.distantPast
+    func moves(_ seconds: Double) { movingUntil = max(movingUntil, Date().addingTimeInterval(seconds)) }
+    static var moving: Bool { shared.movingUntil > Date() }
+    func rests(_ seconds: Double) { quietUntil = max(quietUntil, Date().addingTimeInterval(seconds)) }
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var holders = 0
     @ObservationIgnored private var quietUntil = Date.distantPast
@@ -727,7 +787,7 @@ struct WPPaging: ScrollTargetBehavior {
                 if !still, Date() >= self.quietUntil,
                    let id = self.live.keys.filter({ stalled[$0] == nil && !self.isBusy($0) && self.seen($0) }).randomElement() {
                     // Its words are up until it has turned back: 0.85 s there, 2.5 s of them, 0.85 s back; W8.1's peek 2 s each way.
-                    self.hold(id, w8 ? W8.peek * 3 : 4.3)
+                    self.hold(id, w8 ? W8.peek * 3 : 4.3, moving: w8 ? W8.peek : 0.9)
                     self.turn(id).count += 1
                     stalled[id] = 3
                     #if canImport(UIKit)
@@ -821,9 +881,8 @@ struct LiveTile<Front: View, Back: View>: View {
     // Its Windows 8.1 face (W8 mode): the official templates instead of WP7's words (Richard, 12-04 on the open-flat Start:
     // "these tiles look nothing like windows 8 … the colored text only tiles r literally knockoff territory").
     var w8Face: W8Face? = nil
-    // The back's words with the tile's name at their foot, as Windows Phone's flip tile had them (jj206971), on the picture darkened
-    // evenly; else the words alone at the foot, the picture darkened under them and clearer above. (They stood on the
-    // picture's dark colour, flat, from 12-24: a tile's face is never words on a colour.)
+    // Open flat alone: the words on the picture's own dark colour. (Elsewhere every back is one: the words from its top, the name at
+    // its foot, on the picture darkened.)
     var flat = false
     // The name with what it names ("top artist, ..."), on the picture's face where that fits whole.
     var whole: String? = nil
@@ -884,14 +943,13 @@ struct LiveTile<Front: View, Back: View>: View {
                 ZStack(alignment: .topLeading) {
                     // The words above the falling picture are on that picture darkened, never on a flat colour (run 130 gate:
                     // "Faultlines / Hollow Pines" on flat brown for seconds).
-                    // Darkened to 0.8 (run 134 gate: the words read over the dot mosaics with no ground at 0.6).
                     ZStack {
                         base
-                        if let b = w8Face?.backdrop { BackCover(ref: b) } else { front().frame(width: g.size.width, height: h).clipped() }
-                        // (0.8 with a backdrop too: at 0.66 the words had the contrast and still couldn't be read over a cover of
-                        // dots, run 267, home-pan-portrait 40 to 70. The picture itself stands whole right under them.)
-                        Color.black.opacity(0.8)
+                        // As dark as that cover needs (BackGround): at an even 0.8 the wide tiles' words stood on what was all but
+                        // a flat colour. A mosaic of many covers, 0.8 (run 134 gate: not read over the dots at 0.6).
+                        if let b = w8Face?.backdrop { BackGround(ref: b) } else { front().frame(width: g.size.width, height: h).clipped(); Color.black.opacity(0.8) }
                         back()
+                        label(name)
                     }
                         .frame(width: g.size.width, height: h)
                         .clipped()
@@ -928,23 +986,24 @@ struct LiveTile<Front: View, Back: View>: View {
                 // colour (Richard, 12-08: "the text only tiles look stupid"): the tile's own backdrop (one cover, never its bars or
                 // its mosaic: run 135 gate, the bars and a ghost "769" read through the words). No picture yet: the solid ground.
                 if let b = w8Face?.backdrop {
-                    BackCover(ref: b)
-                    // One even darkness, no ramp anywhere: light enough that it is still seen to be a picture, dark enough for its
-                    // words wherever they stand (white on a white cover is 4.5:1 at 0.56).
-                    Color.black.opacity(0.6)
+                    // One even darkness, no ramp anywhere, as much as this cover needs for its words wherever they stand.
+                    BackGround(ref: b)
                 } else {
                     (ground == .clear ? Z.magenta : ground).mix(with: .black, by: 0.45)
                 }
                 back().frame(width: g.size.width, height: g.size.height)
             }
             // The name on the picture as it is where white reads there, else on a band (TileFoot, FootBand).
-            // Only on the picture's side and on a flat back: the darkened back's words say what the tile is (run 135 gate: "this
-            // week" under its words).
-            Text(name).font(.zune(size: WP.pt(17), .regular)).foregroundStyle(.white).lineLimit(1)
-                .padding(.leading, 10).padding(.bottom, 6)
-                .opacity(named && (isFront || flat) ? 1 : 0)
+            // On both sides, in one place and one size (Windows Phone's flip tile: Title and BackTitle, jj206971), the words of the
+            // back from its top (BackContent).
+            label(name).opacity(named ? 1 : 0)
         }
         .frame(width: g.size.width, height: g.size.height)
+    }
+    private func label(_ name: String) -> some View {
+        Text(name).font(.zune(size: WP.pt(17), .regular)).foregroundStyle(.white).lineLimit(1)
+            .padding(.leading, 10).padding(.bottom, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
     // Windows 8.1's tile (Tile and toast visual assets, MSDN hh781198; the tile template catalog, hh761491): 150 px medium,
     // 310x150 wide, 70 px small at 100 %, everything here in those pixels times the tile's own scale. The static face is the
@@ -1001,8 +1060,7 @@ struct LiveTile<Front: View, Back: View>: View {
                             ZStack {
                                 colour
                                 if flat, let b = f.backdrop { NowFace.ground(b, playing: true) }
-                                else if let b = f.backdrop { BackCover(ref: b) } else if f.picture { front() }
-                                if !flat, f.backdrop != nil || f.picture { Color.black.opacity(0.68) }
+                                else if let b = f.backdrop { BackGround(ref: b) } else if f.picture { front(); Color.black.opacity(0.68) }
                             }
                             .frame(width: size.width, height: size.height).clipped()
                         }
@@ -1035,6 +1093,7 @@ struct LiveTile<Front: View, Back: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private func turn() {
+        clock.moves(w8 ? W8.peek : 0.9)
         if w8, w8Face != nil {
             // Up to the words, and back to the picture 2 s after (run 130 gate: open flat the tiles sat on their words 30 s).
             guard face % 2 == 0 else { return }
@@ -1044,6 +1103,7 @@ struct LiveTile<Front: View, Back: View>: View {
             // Heard once the picture has left the tile: the next one takes its place there, unseen (W8.1's cycle tile).
             DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek) { turned?(1) }
             DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek + 2) {
+                clock.moves(W8.peek)
                 withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek) { turned?(0) }
                 // The name back once the words have gone below the foot.
@@ -1055,7 +1115,7 @@ struct LiveTile<Front: View, Back: View>: View {
         case .peek:
             withAnimation(Self.hub) { drop = (drop + 1) % 3 }
             // Never left down: all the way down, it comes back up 2.5 s later (run 130 gate: words alone for seconds).
-            if drop == 2 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.85 + 2.5) { if drop == 2 { withAnimation(Self.hub) { drop = 0 } } } }
+            if drop == 2 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.85 + 2.5) { if drop == 2 { clock.moves(0.9); withAnimation(Self.hub) { drop = 0 } } } }
         case .flip:
             let from = angle.truncatingRemainder(dividingBy: 360)
             var t = Transaction(); t.disablesAnimations = true

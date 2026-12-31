@@ -240,6 +240,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AB: ${{ steps.two.outputs.a }} ${{ steps.two.outputs.b }}
+          BACK_FIRST: ${{ contains(github.event.head_commit.message, '[back and first]') }}
         run: |
           set +e
           mkdir -p dist

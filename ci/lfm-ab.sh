@@ -25,7 +25,7 @@ ab_install() {
 ab_age() { awk 'NR==1{printf "%d", $3; exit}' "$1/Library/Caches/hitches.txt" 2>/dev/null; }
 ab_until() { local n=0 a; while [ $n -lt 240 ]; do a=$(ab_age "$1"); [ "${a:-0}" -ge $2 ] && return 0; sleep 0.25; n=$((n + 1)); done; echo "never ran $2 s"; return 1; }
 
-ab_args() { case $1 in row) echo "-tab 1 -kind 0";; tile) echo "-hub home";; esac; }
+ab_args() { case $1 in row|back) echo "-tab 1 -kind 0";; tile|first*) echo "-hub home";; esac; }
 
 # Where the row and the tile are, in each build (Start's tiles stand higher since a57359d).
 ab_places() {
@@ -59,6 +59,53 @@ ab_tap() {
   xcrun simctl terminate "$DEVICE" $APP
 }
 
+# Back by a tap: the row's page opened, 4 s for it to be whole and at rest, Back, then 4 s more.
+ab_back() {
+  local p=$1 i=$2 b=$3 c h n
+  ab_app $b; c=$(ab_box); h=$c/Library/Caches/hitches.txt; hitches clear
+  eval "at=\$AT_${b}_row"
+  [ -n "$at" ] || return 1
+  xcrun simctl launch "$DEVICE" $APP -hitchLog YES $(ab_args back) > /dev/null
+  ab_until "$c" 8
+  $D "$DEVICE" touch $at 0.05 || echo "tap failed $p back $i $b"
+  n=0; while [ $n -lt 100 ] && ! grep -q 'turn page .*moves at' "$h" 2>/dev/null; do sleep 0.25; n=$((n + 1)); done
+  ab_until "$c" $(($(ab_age "$c") + 4))
+  $D "$DEVICE" touch $AB_BACK 0.05 || echo "back failed $p $i $b"
+  n=0; while [ $n -lt 100 ] && ! grep -q 'turn back .*moves at' "$h" 2>/dev/null; do sleep 0.25; n=$((n + 1)); done
+  [ $n -ge 100 ] && echo "no way back $p $i $b"
+  ab_until "$c" $(($(ab_age "$c") + 4))
+  { echo "# $p back $i $b load $(sysctl -n vm.loadavg)"; cat "$h"; } > dist/ab/$p-back-$i-$b.txt
+  xcrun simctl terminate "$DEVICE" $APP
+}
+# The first tap of a launch, landing on a tile 1 or 2 s after Start is drawn (early_touch), with no kept picture of Start.
+ab_first() {
+  local p=$1 w=$2 i=$3 b=$4 c h n
+  ab_app $b; c=$(ab_box); h=$c/Library/Caches/hitches.txt; hitches clear; rm -rf "$c/Library/Caches/launch"
+  eval "at=\$AT_${b}_tile"
+  [ -n "$at" ] || return 1
+  early_touch $AB_DISPLAY "${at/ /,},$w"
+  xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES $(ab_args first) > /dev/null
+  n=0; while [ $n -lt 160 ] && ! grep -q 'turn hub .*moves at' "$h" 2>/dev/null; do sleep 0.25; n=$((n + 1)); done
+  [ $n -ge 160 ] && echo "no hub $p first$w $i $b"
+  ab_until "$c" $(($(ab_age "$c") + 5))
+  { echo "# $p first$w $i $b load $(sysctl -n vm.loadavg)"; cat "$h"; } > dist/ab/$p-first$w-$i-$b.txt
+  xcrun simctl terminate "$DEVICE" $APP
+  wait $EARLY_PID 2>/dev/null
+}
+# [ab A B] [only upright] [back and first]: those two alone, upright.
+ab_back_first() {
+  local i w b
+  AB_BACK="0.06 0.04" AB_DISPLAY=3
+  ab_places upright
+  for i in $(seq 1 ${AB_N:-14}); do
+    for b in A B; do ab_back upright $i $b; done
+    for w in 1 2; do for b in A B; do ab_first upright $w $i $b; done; done
+    [ $((i % 4)) = 0 ] && { python3 ci/lfm-ab.py dist/ab > ab-results.txt; ab_publish; }
+  done
+  python3 ci/lfm-ab.py dist/ab | tee ab-results.txt
+  ab_publish
+}
+
 ab_round() {
   local p=$1 i s b
   ab_places $p
@@ -79,6 +126,12 @@ ab_run() {
   mkdir -p dist/ab
   sim_setup ""
   ab_install
+  if [ "$BACK_FIRST" = true ]; then
+    ab_app A; upright
+    for b in A B; do ab_app $b; shot ab-ready-$b 3 40 -tab 0; shot ab-ready-discover-$b 3 20 -tab 3; done
+    ab_back_first; crash_reports; ab_publish
+    return
+  fi
   ab_app A; folded
   for b in A B; do ab_app $b; shot ab-ready-$b 1 40 -tab 0; shot ab-ready-discover-$b 1 20 -tab 3; done
   ab_round folded

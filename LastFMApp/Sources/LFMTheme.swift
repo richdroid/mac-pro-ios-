@@ -309,21 +309,19 @@ struct Backdrop: View {
                 if ref == nil {
                     LinearGradient(colors: [.white.opacity(0.10), .white.opacity(0.03), .black], startPoint: .topTrailing, endPoint: .bottomLeading)
                 }
-                if let ref {
-                    let side = max(g.height, g.width) * 1.08
+                let side = max(g.height, g.width) * 1.08
+                GroundDissolve(pick: ref.map { GroundPick(ref: $0, treat: .muted) }) { p in
                     // Dim and desaturated, as WP7.5's artist pages set their photo behind the pivot.
                     // The desaturation baked into the picture (no filter on a screen-sized layer). A new picture is a new
                     // layer faded over the old (Ground's slow cross-fade), never swapped in one frame.
-                    TreatedArt(ref, .muted)
+                    TreatedArt(p.ref, .muted)
                         .frame(width: side, height: side)
                         .clipped()
                         // Never short of the left edge: open flat the screen is wider than tall (gate on build 78: a
                         // black strip down the left behind ROTATION).
                         .offset(x: min(0, g.width - side * 0.82), y: -side * 0.06)
-                        .id(ref.key)
-                        // The new picture fades in over the old, which stays whole until it has (both fading at once showed
-                        // the black under them: run 107, upright).
-                        .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.05).delay(Ground.fade))))
+                }
+                if ref != nil {
                     // One even wash, a little deeper at the top (the small capitals, the clock) and toward the foot (the lists).
                     // It was all but black across the top and at the foot to bury the cover's own title; the title is taken
                     // out of the picture itself now (ArtStore.calm).
@@ -342,6 +340,51 @@ struct Backdrop: View {
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)
+    }
+}
+
+// A ground's picture changing for another: the one there stands whole, untouched, until the new one is decoded and then until
+// the new one has faded in over it; only then is it let go. Nothing leaves by a transition: a view on its way out of a stack is
+// drawn behind what stays in it, here behind the stack's black, so the old picture was gone in one frame and the new one came up
+// out of black (run 271: record-tile 40.90, record-page 39.70 and 81.80, posture-inner 42.10; run 267 the same).
+// `treat` nil: a photo as it is.
+struct GroundPick: Equatable { let ref: ArtRef; let treat: ArtStore.Treat? }
+private struct GroundLayer: Identifiable { let id: Int; let pick: GroundPick; var on: Bool }
+struct GroundDissolve<C: View>: View {
+    let pick: GroundPick?
+    @ViewBuilder let picture: (GroundPick) -> C
+    @State private var layers: [GroundLayer]
+    @State private var serial = 1
+    @Environment(\.accessibilityReduceMotion) private var still
+    init(pick: GroundPick?, @ViewBuilder picture: @escaping (GroundPick) -> C) {
+        self.pick = pick; self.picture = picture
+        _layers = State(initialValue: pick.map { [GroundLayer(id: 0, pick: $0, on: true)] } ?? [])
+    }
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(layers) { l in picture(l.pick).opacity(l.on ? 1 : 0).zIndex(Double(l.id)) }
+        }
+        .task(id: pick) { await change() }
+    }
+    private func change() async {
+        guard let pick else { if !layers.isEmpty { layers = [] }; return }
+        guard layers.last?.pick != pick else { return }
+        // The first of all has nothing to fade in over.
+        if layers.isEmpty { layers = [GroundLayer(id: 0, pick: pick, on: true)]; return }
+        // Its picture first, so its very first frame is whole.
+        if let t = pick.treat { _ = await ArtStore.shared.treated(pick.ref, t) } else { _ = await ArtStore.shared.image(pick.ref, px: 1000) }
+        guard !Task.isCancelled else { return }
+        let n = serial
+        serial += 1
+        // Laid out and drawn once unseen, then faded in.
+        layers.append(GroundLayer(id: n, pick: pick, on: false))
+        try? await Task.sleep(nanoseconds: 34_000_000)
+        guard let i = layers.firstIndex(where: { $0.id == n }) else { return }
+        TileClock.shared.moves(Ground.fade)
+        withAnimation(still ? .linear(duration: W8.crossFade) : .easeInOut(duration: Ground.fade)) { layers[i].on = true } completion: {
+            // Whatever lies under one that is whole.
+            layers.removeAll { $0.id < n }
+        }
     }
 }
 
@@ -418,19 +461,18 @@ struct NowBackdrop: View {
                     let side = max(g.height, g.width) * 1.05
                     // WP7's now playing (study §2): the artist's photo, one per artist, held while his songs play and
                     // faded to the next artist's once it's ready (Ground.now), never a cover per song. Baked look, no filter.
-                    if let pick = Ground.now.pick {
+                    GroundDissolve(pick: Ground.now.pick.map { GroundPick(ref: $0.ref, treat: $0.treat) }) { pick in
                         // Drifting slowly (Windows Phone 8's and Windows 8's now playing: the artist's picture alive behind
                         // the song, never still, never quick): Core Animation's, so no frame of it is the main thread's.
-                        Drifting(key: pick.ref.key + pick.treat.tag) {
-                            TreatedArt(pick.ref, pick.treat).frame(width: side, height: side)
+                        let treat = pick.treat ?? .muted
+                        Drifting(key: pick.ref.key + treat.tag) {
+                            TreatedArt(pick.ref, treat).frame(width: side, height: side)
                         }
                             .frame(width: side, height: side)
                             .clipped()
                             // Never short of the left edge: open flat the screen is wider than tall and 0.85 of the side
                             // left a black strip down the left pane.
                             .offset(x: min(0, g.width - side * 0.85), y: g.height - side)
-                            .id(pick.ref.key + pick.treat.tag)
-                            .transition(.opacity)
                     }
                     // Darker down the lower half, under the figures and the body text.
                     LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0), .init(color: .black.opacity(0.25), location: 0.38),

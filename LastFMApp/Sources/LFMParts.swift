@@ -59,7 +59,7 @@ struct Opens<C: View>: View {
             if PinMenu.shared.swallowsTap() { return }
             // A pan's lift opens nothing (run 140 whole-app review, blocker 2: on a slow host a pan pushed an album), nor a
             // hold's whose menu is on its way; a lift before the menu was due is the tap (TouchClock.liftIsHolds).
-            if TouchClock.shared.swiped || TouchClock.shared.liftIsHolds() { return }
+            if TouchClock.shared.pans || TouchClock.shared.liftIsHolds() { return }
             if case .artist(let a) = route, let seed { Seed.art[a] = seed }
             if case .album(let a, let l) = route, let seed, seed.url != nil { Seed.art[a + "|" + l] = seed }
             // The row itself lifts out as the page grows in (continuum, LFMTransit.swift).

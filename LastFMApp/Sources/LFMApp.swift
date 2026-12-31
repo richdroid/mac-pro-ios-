@@ -394,6 +394,7 @@ struct RootView: View {
     private func armBack() {
         #if canImport(UIKit)
         let stack = $path
+        PushTurn.shared.groundHere = { RootView.ground(stack.wrappedValue.last) }
         Task { @MainActor in
             for wait in [0.05, 0.45, 1.2] {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))

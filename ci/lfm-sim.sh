@@ -10,10 +10,11 @@ sim_setup() {
   xcrun simctl boot "$DEVICE"
   xcrun simctl bootstatus "$DEVICE" -b
   [ -n "$1" ] && xcrun simctl install "$DEVICE" "$1"
+  local PWD0=$PWD
   # devicehubctl 0.9.0 alongside the pin, for its hinge only: a fold through SpringBoard's own test service that never
   # touches DeviceHub (probe run 162: open flat and closed both landed with DeviceHub listing no controls).
   git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dhh && (cd /tmp/dhh && git checkout -q 698df05 && swift build -c release 2>&1 | tail -1) & local hpid=$!
-  git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+  git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && python3 $PWD0/ci/lfm-dh-arm.py Sources/devicehubctl/main.swift && swift build -c release 2>&1 | tail -1)
   # Only this build waited for: a bare wait would also wait on the step's tee (exec > >(tee ...)) and never return.
   wait $hpid
   D=/tmp/dh/.build/release/devicehubctl H=/tmp/dhh/.build/release/devicehubctl
@@ -332,6 +333,20 @@ aim_at() {
   echo "$xy"
 }
 
+# A touch made ready before the app is opened: X,Y,SECONDS after Start is drawn (its line in the launch log, in every build since
+# 12-28), on the display being filmed. early_wait: until it is ready to go.
+early_touch() {
+  local c shape=$POSE_SIZE side=outer
+  [ $1 = 3 ] && side=inner
+  c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null)
+  rm -f /tmp/dh-armed "$c/Library/Caches/launch-log.txt"
+  IFS=, read -r ex ey es <<< "$2"
+  DH_ARM="$c/Library/Caches/launch-log.txt" DH_LINES="home drawn, picture fades|home made over its ground" DH_AFTER=$es DH_SHAPE=$shape \
+    $D "$DEVICE" touch $ex $ey 0.05 --display $side & EARLY_PID=$!
+  local n=0; while [ ! -f /tmp/dh-armed ] && [ $n -lt 160 ]; do sleep 0.25; n=$((n + 1)); done
+  [ -f /tmp/dh-armed ] || echo "early touch not ready after 40 s"
+}
+
 # One film: name, display, seconds, then the app's own arguments; steps run while it records (STEPS="cmd:wait ...").
 # A step may carry a place: tap=0.4,0.6:2 taps there after 2 s. Its stills (lfm-NAME-T.png, lfm-NAME-end.png) are taken
 # as it runs. The pose is looked at before each, and the film after: one in the wrong pose, or with nothing on it, is filmed once
@@ -364,6 +379,7 @@ film_once() {
   echo "== film $name $(date -u +%T)"
   hitches clear
   local lc; lc=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null) && rm -f "$lc/Library/Caches/launch-log.txt"
+  [ -n "${EARLY:-}" ] && early_touch $display "$EARLY"
   xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$display --force dist/lfm-$name.mp4 > /dev/null 2>&1 & REC=$!
   sleep 3
   xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES "$@"
@@ -457,7 +473,7 @@ film_once() {
   hitches $name
   # How long each tap waited, in the app's own words, for the run's summary: when the first thing moved ("answers at") and
   # when the page that comes began to ("moves at"), for hubs, pages and Back.
-  grep -hoE "turn (hub|page|back) (answers at|moves at|w8 moves at|continuum moves at|continuum back moves at|page in at|cover in at) [0-9]+ ms(, with its title; the rest of the page at [0-9]+ ms)?" dist/hitches-$name.txt 2>/dev/null | sed "s/^/MOVES $name: /" >> dist/lands.txt || true
+  grep -hoE "turn (hub|page|back) (answers at|moves at|w8 moves at|continuum moves at|continuum back moves at|picture back, moves at|page in at|cover in at) [0-9]+ ms(, with its title; the rest of the page at [0-9]+ ms)?" dist/hitches-$name.txt 2>/dev/null | sed "s/^/MOVES $name: /" >> dist/lands.txt || true
   # A long drag (a page dragged back from the edge), in numbers: for every press of a second or more that travelled 100 pt, the
   # frames drawn in each whole second under the finger (least and mean, of the 60 a second the simulator draws), the longest
   # frame, and how many times a second a page was laid out again ("laid": near none when the pages rest as they move). The
