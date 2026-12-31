@@ -60,9 +60,9 @@ turned() {
 # (still -moved), and whether what was typed is still there (still -typed). Ends open upright.
 turntyping() {
   local IFS=$' \t\n' n=$1 p=$2 open=$3 f=$4 k t d r1 r3; shift 4
+  curl -s -m 5 http://127.0.0.1:$p/from-now > /dev/null      # its stand-in begins afresh: an earlier film may have signed in
   turned wide; clearsmooth
   xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=3 --force dist/macpro-$n-open.mp4 > /dev/null 2>&1 & r3=$!
-  xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/macpro-$n-folded.mp4 > /dev/null 2>&1 & r1=$!
   sleep 3
   xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:$p -swipeLog YES "$@" > /dev/null; sleep 10
   ( IFS=';'; for t in $open; do
@@ -74,8 +74,9 @@ turntyping() {
     case $k in
       1-*) turned tall ;;
       2-*) turned wide ;;
-      3-*) $D "$DEVICE" pose closed; d=1 ;;
-      4-*) $D "$DEVICE" pose open ;;
+      # The outer display gives no film before the phone is folded (its recorder ended at once, 12-31).
+      3-*) $D "$DEVICE" pose closed; d=1; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/macpro-$n-folded.mp4 > /dev/null 2>&1 & r1=$! ;;
+      4-*) kill -INT $r1; ended $r1; $D "$DEVICE" pose open ;;
     esac
     sleep 5; echo "$n $k at $(date +%T)"
     xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-$k-moved.png > /dev/null 2>&1
@@ -83,7 +84,7 @@ turntyping() {
     sleep 2; typing x || echo "typing failed in $n $k" | tee -a dist/PROBLEMS.txt
     sleep 1; xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-$k-typed.png > /dev/null 2>&1
   done
-  kill -INT $r3 $r1; ended $r3 $r1; kept dist/macpro-$n-open.mp4 dist/macpro-$n-folded.mp4
+  kill -INT $r3; ended $r3; kept dist/macpro-$n-open.mp4 dist/macpro-$n-folded.mp4
   xcrun simctl terminate "$DEVICE" $MAC || true
   smooth $n; turned tall
 }
@@ -184,6 +185,9 @@ jailfilms() {
   claudetyping $d "$x"
   # M7: the apps he added.
   installfilms $d "$x"
+  # Apple's sheet turned and folded while typing (12-31: its stand-in was signed in already in the upright run).
+  [ $d = 3 ] && { turntyping turn-apple 9142 "tap apple.signin;tap apple.email" apple.email -tab 1; turned wide; }
   # Status on 364, last, since the app is swapped.
   [ -d "$BEFORE" ] && swapin "$BEFORE" && { shot warm364$x $d 20 -tab 0; { ! $whole || PORT=9001 shot was-status$x $d 12 -tab 0; }; awayagain was- $d $x; } || echo "no build of 364 to compare with" | tee -a dist/PROBLEMS.txt
+  [ $d = 3 ] && [ -d "$BEFORE" ] && turntyping was-turn-apple 9142 "tap apple.signin;tap apple.email" apple.email -tab 1
 }

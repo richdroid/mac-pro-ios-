@@ -1,5 +1,5 @@
 name: Mac Pro films, one list (mp-1230)
-# Branch-only: ci/jail-films.sh. Open upright alone: a machine missing for another posture cannot hold it up. The build before beside this one.
+# Branch-only: ci/jail-films.sh. One posture a run (upright on 12-31, then folded, then open flat): a machine missing for another cannot hold it up. The build before beside this one.
 on:
   push:
     branches: [mp-1230]
@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        posture: [portrait]
+        posture: [folded]
     steps:
       - uses: actions/checkout@v4
         with:
