@@ -19,9 +19,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # "[effects]" in the title: only the system's symbol effects, each in a small app of its own (ci/tv-evening/effects), no films.
+      # "[effects]" in the title: last, the system's symbol effects, each in a small app of its own (ci/tv-evening/effects).
       - name: Project
-        if: ${{ !contains(github.event.head_commit.message, '[effects]') }}
         run: |
           swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
           brew install xcodegen
@@ -30,7 +29,6 @@ jobs:
           sed -i '' 's/onAppear { BackFinder.start();/onAppear { Eyes.start(); BackFinder.start();/' TVApp/Sources/TVViews.swift
           xcodegen generate
       - name: Build for the simulator
-        if: ${{ !contains(github.event.head_commit.message, '[effects]') }}
         run: |
           set -o pipefail
           mkdir -p dist
@@ -74,7 +72,6 @@ jobs:
           DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
           xcrun simctl list devices available | grep -m1 "$DEVICE"
           xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
-          case "$SAID" in *'[effects]'*) T 5400 bash ci/tv-evening/effects/run.sh "$DEVICE" "$PWD/dist" 10; echo "effects ended $?"; T 60 xcrun simctl shutdown "$DEVICE"; exit 0 ;; esac
           for a in TV; do T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/$a.app || true; done
           git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 \
             && F=$(grep -rl 'args\[1\] == "touch" || args\[1\] == "drag"' Sources) \
@@ -91,17 +88,19 @@ jobs:
             Z now
             T 400 xcrun simctl install "$DEVICE" ../before/build-sim/Build/Products/Release-iphonesimulator/TV.app && Z before
             T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/TV.app || POSES=none
-            kill $M 2>/dev/null ;;
+            kill $M 2>/dev/null; STANDS=1 ;;
           esac
           for P in openup closed open; do
             case $P in
-              openup) $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; d=3 ;;
+              # Turned once: a second turn laid it on its side.
+              openup) [ -n "$STANDS" ] || { $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; }; d=3 ;;
               closed) $D "$DEVICE" rotate 3 || true; sleep 5; $D "$DEVICE" pose closed || true; d=1 ;;
               open) $D "$DEVICE" pose open || true; d=3 ;;
             esac
             sleep 5; echo "== $P"
             case " ${POSES:-openup closed open} " in *" $P "*) python3 ci/tv-evening/evening.py "$DEVICE" "$D" $P $d dist $PARTS ;; esac
           done
+          case "$SAID" in *'[effects]'*) T 3300 bash ci/tv-evening/effects/run.sh "$DEVICE" "$PWD/dist" 10; echo "effects ended $?" ;; esac
           cp ~/Library/Logs/DiagnosticReports/TV-*.ips dist/ 2>/dev/null; for f in dist/TV-*.ips; do [ -f "$f" ] && mv "$f" "$f.txt"; done
           xcrun simctl spawn "$DEVICE" log show --last 25m --style compact --predicate 'eventMessage CONTAINS "local.macpro.TV" AND (eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "exited" OR eventMessage CONTAINS[c] "jetsam")' 2>/dev/null | tail -60 > dist/ends.txt
           cp /tmp/mock.log dist/mock.log 2>/dev/null

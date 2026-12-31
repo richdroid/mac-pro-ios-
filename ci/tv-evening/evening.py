@@ -34,7 +34,7 @@ class Film:
     def say(s, *a): line = f'{time.time() - s.t0:7.2f} ' + ' '.join(map(str, a)); print(s.name, line, flush=True); s.log.write(line + '\n'); s.log.flush()
     def launch(s, tab, *more, fresh=True):
         s.say('launch' if fresh else 'back to the app')
-        a = ['xcrun', 'simctl', 'launch'] + (['--terminate-running-process'] if fresh else []) + [U, APP] + ['-address', BASE, '-tab', str(tab), '-handLog', 'YES', '-flickFeel', 'YES', '-beat', 'YES', *more]
+        a = ['xcrun', 'simctl', 'launch'] + (['--terminate-running-process'] if fresh else []) + [U, APP] + ['-address', BASE, '-tab', str(tab), '-handLog', 'YES', '-flickFeel', 'YES', '-beat', 'YES', '-swipeLog', 'YES', *more]
         s.box = sh('xcrun', 'simctl', 'get_app_container', U, APP, 'data').stdout.strip() + '/Library/Caches/'
         if fresh and os.path.exists(s.box + 'hand-log.txt'): os.remove(s.box + 'hand-log.txt')
         # Once the app came up without a word of what it was started with, on its own saved tab and address: looked at, and started again.
@@ -52,11 +52,7 @@ class Film:
         while time.time() < end:
             if os.path.exists(f): t = open(f).read(); os.remove(f); return [l.split('\t') for l in t.splitlines()]
             time.sleep(.02)
-        s.say('NOT answered: the app is busy or gone'); s.stuck(); return []
-    def stuck(s):  # what its main thread is doing, on this machine: twice a film at most, and not while it is still starting
-        s.looks = getattr(s, 'looks', 0)
-        if s.looks < 2 and time.time() - s.t0 > 20 and s.pid.isdigit():
-            s.looks += 1; sh('sample', s.pid, '1', '-mayDie', '-file', f'{OUT}/{s.name}-stuck{s.looks}.txt'); s.say('its threads are in', f'{s.name}-stuck{s.looks}.txt')
+        s.say('NOT answered: the app is busy or gone'); return []
     def type(s, words): s.say('types', words); return s.ask('type ' + words, 20)
     def all(s): return [e for e in s.ask() if len(e) >= 6 and not e[0].startswith('#')]
     def find(s, rx, seen=None, top=0.0, foot=1.0):
@@ -70,7 +66,10 @@ class Film:
                 return f[0]
             time.sleep(.1)
         s.say(f'NOT seen in {most} s: {rx}'); return None
-    def screen(s, why=''): s.say('screen', why, '| ' + ' | '.join((e[0] + ('=' + e[1] if e[1] else '') + (' (off)' if e[6:7] == ['off'] else ''))[:70] for e in s.all()[:60]))
+    def screen(s, why=''):
+        w = next((e for e in s.ask() if e[0] == '#window'), None)
+        if w and abs(float(w[2]) - W) + abs(float(w[3]) - H) > 4: s.say(f'NOT standing as told: {POSE} is {W} by {H}, this is {w[2]} by {w[3]}. No more films this way'); s.end(); os._exit(3)
+        s.say('screen', why, '| ' + ' | '.join((e[0] + ('=' + e[1] if e[1] else '') + (' (off)' if e[6:7] == ['off'] else ''))[:70] for e in s.all()[:60]))
     def touch(s, e, hold='0.08'): hub('touch', e[2], e[3], hold)
     def tap(s, rx, most=8, rest=1.0, **k):
         e = s.wait(rx, most, note=False, **k)
@@ -89,6 +88,9 @@ class Film:
     def end(s):
         for f in ('hand-log.txt', 'pic-log.txt', 'hitch-log.txt'):
             if os.path.exists(s.box + f): s.log.write(f'--- {f}\n' + open(s.box + f).read())
+        # What the picture was drawn from and when a reading landed; and where the main thread stood whenever it had no turn for 0.3 s.
+        if os.path.exists(s.box + 'swipe-log.txt'): s.log.write('--- the picture\n' + ''.join(l for l in open(s.box + 'swipe-log.txt') if ' pic ' in l))
+        if os.path.exists(s.box + 'stacks.txt'): s.log.write('--- without a turn\n' + open(s.box + 'stacks.txt').read()[:60000])
         notes = re.findall(r'(?m)^(\S+) note said: (.*)$', open(s.box + 'hand-log.txt').read()) if os.path.exists(s.box + 'hand-log.txt') else None
         b = beats(s); slow = [(round(x[0] - x[1] - s.t0, 2), round(x[1], 2)) for x, y in zip(b, b[1:] + [(0, 0)]) if x[1] > 1 and y[1] < x[1]]; gaps = [(round(x[0] - s.t0, 2), round(y[0] - x[0], 2)) for x, y in zip(b, b[1:]) if y[0] - x[0] > 1.5]
         s.say('THE APP stood still (film second, for how long):', slow if b else 'no lines from it', '| THE MACHINE did:', gaps)
@@ -337,6 +339,7 @@ def first():  # opened FZ_N times with the TV out, each time from nothing: the f
         sh('xcrun', 'simctl', 'terminate', U, APP); box = sh('xcrun', 'simctl', 'get_app_container', U, APP, 'data').stdout.strip()
         if box: sh('rm', '-rf', box + '/Library/Caches'); os.makedirs(box + '/Library/Caches', exist_ok=True)
         f.launch(0); e = f.wait('^Home$', 25); f.wait('Can.t reach the TV', 30); time.sleep(2.5)
+        if i == 0: f.screen('the TV out')
         if not e: continue
         for k in (1, 2):
             t = time.time(); f.touch(e); time.sleep(2.5); long, where = standing(f, t); worst.append((i + 1, k, long))
