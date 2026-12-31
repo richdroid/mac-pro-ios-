@@ -519,7 +519,7 @@ struct RingingCard: View {
                             if stopping { Text("Stopping…").foregroundStyle(ChumbyPalette.ink(scheme == .dark)).minimumScaleFactor(0.6).padding(.horizontal, 8).transition(.ringWord) } else {
                                 // (largest type, folded, on Alarms: the square and the word ran over the key's ends; there the word stands alone, 12-31)
                                 ViewThatFits(in: .horizontal) {
-                                    Label("Stop", systemImage: "stop.fill").fixedSize().padding(.horizontal, 8)
+                                    Label("Stop", systemImage: "stop.fill").labelStyle(.titleAndIcon).fixedSize().padding(.horizontal, 8)   // (left to itself, in a list it was the square alone)
                                     Text("Stop").minimumScaleFactor(0.7).padding(.horizontal, 8)
                                 }.transition(.ringWord)
                             }
