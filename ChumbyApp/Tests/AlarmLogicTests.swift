@@ -2360,10 +2360,12 @@ do {
         ("chumby-backup", ["alert": "chumby-backup", "for": ringAt], came), ("later", ["alert": "chumby-backup", "for": ringAt + 900], came), ("none", ["alert": "chumby-backup"], came),
         (id, ["alert": id, "ring": ["at": ringAt], "for": ringAt], came), (id + "-\(Int(ringAt / 60))", ["alert": id, "ring": ["at": ringAt]], came), ("chumby-skip", ["alert": "chumby-skip", "for": ringAt], came), ("chumby-pin-1", ["pin": "1"], came)]
     func gone(_ w: Any?) -> [String] { RingTidy.gone(w, from: told) }
-    expect(gone(["gone": "chumby-backup", "for": ringAt]) == ["chumby-backup"] && gone(["gone": "chumby-backup", "for": ringAt, "at": ringAt - 3600]) == ["chumby-backup"], "an alarm moved: the notice about its old time alone")
+    expect(gone(["gone": "chumby-backup", "for": ringAt, "at": ringAt - 3600]) == ["chumby-backup"], "an alarm moved: the notice about its old time alone")
     expect(gone(["gone": "chumby-backup", "for": ringAt, "at": ringAt - 7300]).isEmpty, "held back by iOS: a notice that came after it was sent stays")
-    expect(gone(["gone": id, "for": ringAt]).isEmpty && gone(["gone": "chumby-skip", "for": ringAt]).isEmpty, "a ring's notice is never taken this way, nor any other kind")
-    expect(gone(["gone": "chumby-backup"]).isEmpty && gone(["for": ringAt]).isEmpty && gone(nil).isEmpty && gone("chumby-backup").isEmpty && gone(["gone": "chumby-backup", "for": ringAt + 60]).isEmpty, "half a word, or another time: nothing")
+    expect(gone(["gone": "chumby-backup", "for": ringAt + 60, "at": ringAt - 3600]).isEmpty, "another time: nothing")
+    expect(gone(["gone": "chumby-backup", "for": ringAt]).isEmpty, "not said when it was sent: nothing")
+    expect(gone(["gone": id, "for": ringAt, "at": ringAt - 3600]).isEmpty && gone(["gone": "chumby-skip", "for": ringAt, "at": ringAt - 3600]).isEmpty, "a ring's notice is never taken this way, nor any other kind")
+    expect(gone(["gone": "chumby-backup", "at": ringAt - 3600]).isEmpty && gone(["for": ringAt, "at": ringAt - 3600]).isEmpty && gone(nil).isEmpty && gone("chumby-backup").isEmpty, "half a word: nothing")
 
     // Two rings close together: what was the first's goes, the other's stays (a Stop that got through too late).
     let first = RingSend.Tie(name: "Work", at: ringAt)

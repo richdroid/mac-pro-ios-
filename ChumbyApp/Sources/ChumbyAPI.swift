@@ -2075,10 +2075,9 @@ enum RingTidy {
     // 12-31: the alarm was moved, deleted or skipped, so the "No iPhone backup for …" about its old time goes (push.js backupNoticeLeft:
     // {gone: "chumby-backup", for: the ring's second, at: when that was sent}). That notice and no other, whatever `gone` says: never a
     // ring's, nor the one about another time. A push iOS held back takes nothing away that came after it was sent (a skip undone, and
-    // the same ring told of again).
+    // the same ring told of again); one that doesn't say when it was sent takes nothing.
     static func gone(_ word: Any?, from told: [(id: String, info: [AnyHashable: Any], came: Date)]) -> [String] {
-        guard let w = word as? [String: Any], w["gone"] as? String == "chumby-backup", let at = num(w["for"]) else { return [] }
-        let sent = num(w["at"]) ?? .infinity
+        guard let w = word as? [String: Any], w["gone"] as? String == "chumby-backup", let at = num(w["for"]), let sent = num(w["at"]) else { return [] }
         return told.filter { n in
             n.info["ring"] == nil && (n.info["alert"] as? String ?? n.id) == "chumby-backup" && num(n.info["for"]) == at && n.came.timeIntervalSince1970 <= sent
         }.map(\.id)
