@@ -12,8 +12,8 @@ concurrency:
 jobs:
   ring:
     env:
-      PART: ${{ fromJSON('{"alarm-1231-page":"page","alarm-1231-gone":"gone","alarm-1231-line":"switch"}')[github.ref_name] }}
-      SCENES: ${{ fromJSON('{"alarm-1231-page":"p-up v-up v-folded p-folded","alarm-1231-gone":"n-up n-folded o-up","alarm-1231-line":"s-up s-folded c-up"}')[github.ref_name] }}
+      PART: ${{ fromJSON('{"alarm-1231-page":"page","alarm-1231-gone":"gone","alarm-1231-line":"switch","alarm-1231-polish":"polish"}')[github.ref_name] }}
+      SCENES: ${{ fromJSON('{"alarm-1231-page":"p-up v-up v-folded p-folded","alarm-1231-gone":"n-up n-folded o-up","alarm-1231-line":"s-up s-folded c-up","alarm-1231-polish":"up folded flat"}')[github.ref_name] }}
     runs-on: xcode-27
     timeout-minutes: 200
     steps:
@@ -27,7 +27,8 @@ jobs:
         run: |
           swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
           brew install xcodegen
-          sed -i '' 's|MacAddress: ""|MacAddress: "http://127.0.0.1:9055"|' project.yml
+          M=http://127.0.0.1:9055; [ $PART = polish ] && M=http://127.0.0.1:9000/macpins   # (a Mac with pins)
+          sed -i '' "s|MacAddress: \"\"|MacAddress: \"$M\"|" project.yml
           xcodegen generate
       - name: Build for the simulator
         if: env.PART != 'old364'
@@ -64,7 +65,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view alarm-1230 >/dev/null 2>&1 || gh release create alarm-1230 --target "$GITHUB_SHA" --prerelease --title "Alarms (alarm-1230-*)" --notes "Branch-only logs and films. Not a build to install." || true
-          bash ci/alarm-films.sh $SCENES
+          bash ci/$([ $PART = polish ] && echo polish || echo alarm)-films.sh $SCENES
       - name: Publish
         if: always()
         timeout-minutes: 30

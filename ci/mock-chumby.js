@@ -874,7 +874,7 @@ function chumbyScene(q, s) {
     return false;
   }
   if (a === 'shot' && !/^\/slow\//.test(q.url)) return shot();
-  const m = q.url.match(/^\/(aring\w*|ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|livepin[a-z]*|liveringing|livestale|livelate|liveslow|livestill|livequeued|liveended\d*|livenoway\d*|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday|noalarm)\//);
+  const m = q.url.match(/^\/(aring\w*|late\d+[a-z]*|ringing|snoozed|dead|slow|failonce[a-z]*|fail|live|livepin[a-z]*|liveringing|livestale|livelate|liveslow|livestill|livequeued|liveended\d*|livenoway\d*|livemany|skipped|playing|night|songchange|orphan|onceonly|calonly|moved|precedencedaily|precedencepast|precedence|livenapfail|livenap|nap|missed|soundsreal|soundsmany|soundsfail|soundsslow|soundsplay|soundsrefused|woke|stopslow|stopnever|stopsong|airplaying|toneslow|tonefail|birdsongfail|birdsong|quietday|noalarm)\//);
   if (!m) return false;
   const scene = m[1];
   // failonce…: a live copy of the sample whose first save is turned down after 3 s ("can't write") and whose next is
@@ -887,6 +887,12 @@ function chumbyScene(q, s) {
   // livepin… (12-25): a live copy whose panel takes 12 s to pin a skip or let one go, as a real panel can take 10 to 20 s: the
   // answer says "pending" with the skip as it was, and a=state changes 12 s later. Each name is its own copy.
   if (scene.startsWith('livepin') && !chumbyLive[scene]) chumbyLive[scene] = { sys: { ...data.sys, ring: '' }, state: JSON.parse(JSON.stringify(data.state)) };
+  // late11, late20, late3 (with letters after, a copy each): every save is taken at once, its answer N seconds later (12-31).
+  if (scene.startsWith('late')) {
+    if (!chumbyLive[scene]) chumbyLive[scene] = { sys: { ...data.sys, ring: '' }, state: JSON.parse(JSON.stringify(data.state)) };
+    standLog(`${scene} ${q.method} ${a}`);
+    if (q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), parseInt(scene.slice(4)) * 1000); return s; }; }
+  }
   if (scene === 'livenap' && q.method === 'POST') { const end = s.end.bind(s); s.end = (...x) => { setTimeout(() => end(...x), 4000); return s; }; }
   const json = v => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(v)); return true; };
   // The Chumby's backup (12-23, the 12-24 device build's answers; a plain alarm beep since that evening, "Backup beep" in

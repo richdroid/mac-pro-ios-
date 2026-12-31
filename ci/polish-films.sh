@@ -1,0 +1,86 @@
+#!/bin/bash
+# What jumps, what is slow and what is asked, filmed on this branch alone (alarm-1231-polish): polish-films.sh POSTURE...
+# Each film's name is NAME-POSTURE; every one starts the app afresh from a pose of its own (ChumbyModel.pose).
+set +e
+mkdir -p dist; date; exec > >(tee dist/sim.log) 2>&1
+rm -f /tmp/ring-stand.log; nohup node ci/mock-chumby.js > /tmp/mock.log 2>&1 &
+sleep 2
+APP=local.macpro.Chumby; H=http://127.0.0.1:9000
+T() { local lim=$1; shift; "$@" & local p=$!; ( sleep $lim; kill -9 $p 2>/dev/null && echo "TIMED OUT ($lim s): $*" ) & local w=$!; wait $p; local r=$?; kill $w 2>/dev/null; return $r; }
+say() { echo "== $(date +%H:%M:%S) $*"; python3 -c "import sys,time;print('%.2f'%time.time(),time.strftime('%H:%M:%S'),'FILM',*sys.argv[1:])" "$*" >> /tmp/ring-stand.log; }
+DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
+xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/Chumby.app
+git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
+D=/tmp/dh/.build/release/devicehubctl
+open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
+xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState discharging --batteryLevel 100
+$D "$DEVICE" pose closed; sleep 5; d=1; POSE=folded
+pose() {
+  [ "$POSE" = "$1" ] && return
+  case $POSE-$1 in
+    folded-up) $D "$DEVICE" pose open; sleep 5; $D "$DEVICE" rotate 1;;
+    folded-flat) $D "$DEVICE" pose open;;
+    up-flat) $D "$DEVICE" rotate 3;;
+    flat-up) $D "$DEVICE" rotate 1;;
+    up-folded) $D "$DEVICE" rotate 3; sleep 5; $D "$DEVICE" pose closed;;
+    flat-folded) $D "$DEVICE" pose closed;;
+  esac
+  POSE=$1; d=3; [ $1 = folded ] && d=1; sleep 6; say "posture $1"
+}
+open_() { T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP "$@" > /dev/null; }
+end_() { kill -INT $REC; wait $REC; say "end $N"; }
+# name, scene, tab, pose, seconds from the launch; anything more goes to the app
+film() { N=$1-$POSE; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
+  open_ -address $H/$2 -tab $3 -pose $4 -swipeLog YES "${@:6}"; sleep $5; end_
+  cp "$(xcrun simctl get_app_container "$DEVICE" $APP data)/Library/Caches/swipe-log.txt" dist/$N-swipe.txt 2>/dev/null; }
+# name, scene, tab, pose, seconds: one picture
+still() { open_ -address $H/$2 -tab $3 -pose $4 "${@:6}"; sleep $5; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$1-$POSE${M:+-$M}.png > /dev/null 2>&1; say "still $1-$POSE${M:+-$M}"; }
+tap() { T 40 $D "$DEVICE" tap "$1" > /dev/null 2>&1 && say "tapped $1" || { say "no $1 to tap"; return 1; }; }
+# a question asked from a page, and its box
+ask() { still $1-before $2 $3 $4 ${7:-9}; tap "$5"; sleep 1.5; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$1-$POSE.png > /dev/null 2>&1; say "asked $1"; }
+push() { printf '%s' "$1" > /tmp/p.json; xcrun simctl push "$DEVICE" $APP /tmp/p.json; }
+
+for P in "$@"; do
+  pose $P
+  # B1. A change that the Chumby takes 11 s, then 20 s, to answer; moved for one ring; the same with one failure.
+  if [ $P != flat ]; then
+    film slow11 late11$P 2 editsavedemo 34; film slow20 late20$P 2 editsavedemo 44
+    film refused failonce$P 2 editsavedemo 26
+    film once11 late11once$P 0 backusualdemo 40
+  else film save late3flat 2 editsavedemo 22; fi
+  # B3. Back to usual on Home; the list after the keyboard.
+  film backusual livepin$P 0 backusualdemo 34
+  film typing live 4 typing 22
+  # B2. The nap's switch on a slow Chumby, and refused.
+  film nap livenap 2 napswitch 26; curl -s $H/reset > /dev/null; film napfail livenapfail 2 napswitch 22; curl -s $H/reset > /dev/null
+  # B5. The editors, light and dark. B4. The questions.
+  for M in light dark; do
+    xcrun simctl ui "$DEVICE" appearance $M
+    still editor live 2 editor 9; still editornew live 2 editornew 9; still justonce live 0 justonce 9; still reskip skipped 2 reskip 11
+    still caldaymissing live 2 caldaymissing 9
+    for t in 0 1 2 3 4; do still tab$t live $t - 8; done
+    still woke woke 3 wokescroll 10
+  done; M=; xcrun simctl ui "$DEVICE" appearance light
+  ask restart live 4 - "Restart widgets"; ask reboot live 4 - "Reboot the Chumby"; ask delete live 2 editor "Delete alarm"
+  # B7. A pinned article's notice, touched: with the app open on Home, and with the app ended. (The question iOS asks first is
+  # answered at the place it is drawn at, known from the alarm films.)
+  if [ $P != flat ]; then
+    xcrun simctl spawn "$DEVICE" defaults write $APP address "$H/live"
+    open_ -tab 2; sleep 12; for k in 1 2; do T 30 $D "$DEVICE" --display $([ $P = up ] && echo inner || echo outer) touch 0.567 0.574 0.08; sleep 2; done
+    PIN=$(curl -s $H/macpins/api/chumby/pins | jq -r '.pins[0].id'); say "pin $PIN"
+    for K in open ended; do
+      open_ -tab 0; sleep 9; [ $K = ended ] && { T 40 xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null; sleep 3; xcrun simctl terminate "$DEVICE" $APP; }
+      N=pin$K-$P; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
+      push "{\"aps\":{\"alert\":{\"title\":\"Pinned\",\"body\":\"A pinned article\"}},\"alert\":\"chumby-pin-$PIN\",\"pin\":\"$PIN\"}"; sleep 2.5
+      T 60 $D "$DEVICE" --display $([ $P = up ] && echo inner || echo outer) touch 0.45 0.07 0.08; say "touched the notice"; sleep 14
+      T 60 $D "$DEVICE" tap Back > /dev/null 2>&1; sleep 4; end_
+    done
+  fi
+  cp /tmp/ring-stand.log dist/
+  for f in dist/*-$P.mp4 dist/ring-stand.log; do [ -f $f ] && cp $f dist/polish-$(basename $f) && gh release upload alarm-1230 dist/polish-$(basename $f) --clobber; done
+  (cd dist && zip -q ../polish-stills-$P.zip *-$P*.png *-$P-swipe.txt); gh release upload alarm-1230 polish-stills-$P.zip --clobber
+  rm -f dist/polish-*
+done
+cp /tmp/mock.log dist/; ls -l dist
+grep -q "FILM end" dist/ring-stand.log
