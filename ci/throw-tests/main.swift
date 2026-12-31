@@ -361,5 +361,53 @@ do {
     let back = try? JSONDecoder().decode(WatchedRecord.self, from: JSONEncoder().encode(r))
     check(back == r, "kept and read back the same")
 }
+// The two ways a tick could be wrong or missing, as he lives them.
+do {
+    let k = WatchedRecord.key
+    func ticks(_ r: WatchedRecord) -> [Int] { (1...16).filter { r.seen(2, $0) } }
+    var away = WatchedRecord()
+    away.list(k(2, 9), progress: 0.34); away.list(k(2, 12), progress: 0.12)
+    check(ticks(away) == Array(1...11), "three episodes watched at the TV with the phone away: E9 to E11 ticked, E12 not")
+    var next = WatchedRecord()
+    next.list(k(2, 9), progress: 0.34); next.go(to: k(2, 9), jumped: true)
+    next.go(to: k(2, 10), jumped: true); next.list(k(2, 9), progress: 0.4); next.list(k(2, 10), progress: 0.01)
+    check(ticks(next) == Array(1...8), "Next episode pressed ten minutes into one: not ticked")
+}
+// The TV off, or gone, and he throws or presses all the same (OutRule).
+do {
+    typealias R = OutRule
+    var said: Double?, t = 0.0
+    while t < 12 { if said == nil, R.start(elapsed: t, known: true, heard: false) == .out { said = t }; t += 0.1 }
+    check((said ?? 99) < 2, "a throw at a TV known to be out: said within 2 s of his letting go")
+    check(R.start(elapsed: 1.9, known: false, heard: false) == .reaching, "not known: \"Reaching the TV…\" within 2 s")
+    check(R.start(elapsed: 7.9, known: false, heard: false) == .reaching && R.start(elapsed: 8, known: false, heard: false) == .out, "not known: 8 s of silence is a failure")
+    check([0, 1.5, 9, 60].allSatisfy { R.start(elapsed: $0, known: true, heard: true) == .wait && R.start(elapsed: $0, known: false, heard: true) == .wait }, "heard from: the start is the TV's own")
+    check(R.press < 2 && R.press > 1.5, "a press with no word from the TV: said within 2 s, never inside a slow reading")
+    check(!R.doubted(missed: false, offline: false, asking: nil) && !R.doubted(missed: false, offline: false, asking: 0.6), "a TV that answers is not in doubt")
+    check(R.doubted(missed: true, offline: false, asking: nil) && R.doubted(missed: false, offline: true, asking: nil) && R.doubted(missed: false, offline: false, asking: 2), "a missed reading, an offline one or one not back: in doubt")
+}
+// The next episode's source: the one playing (SourceRule).
+do {
+    typealias S = SourceRule.Source
+    let now = S(addon: "A", quality: "1080p", hdr: "", file: "Sample.Show.S02E12.1080p.WEB-DL.x264-GRP.mkv")
+    let same = S(addon: "A", quality: "1080p", hdr: "", file: "Sample.Show.S02E13.1080p.WEB-DL.x264-GRP.mkv")
+    let other = S(addon: "A", quality: "1080p", hdr: "", file: "Sample.Show.S02E13.1080p.BluRay.x265-ZZZ.mkv")
+    let big = S(addon: "A", quality: "4K", hdr: "HDR", file: "Sample.Show.S02E13.2160p.WEB-DL.HDR-GRP.mkv")
+    let elsewhere = S(addon: "B", quality: "1080p", hdr: "", file: same.file)
+    check(SourceRule.pick(now, from: [big, other, elsewhere, same]) == 3, "the same release from the same add-on first")
+    check(SourceRule.pick(now, from: [big, other, elsewhere]) == 2, "then the same release from another")
+    check(SourceRule.pick(now, from: [big, other]) == 1, "then the same add-on at the same size")
+    check(SourceRule.pick(now, from: [big]) == nil && SourceRule.pick(now, from: []) == nil, "else none: the best is taken")
+    check(SourceRule.pick(now, from: [other, other]) == 0, "the first of equals")
+    check(SourceRule.pick(S(file: "no size in it"), from: [S(file: "nor here"), big]) == nil, "a file that names no release is like no other")
+}
+// How long is left (LeftRule): never seconds.
+do {
+    typealias L = LeftRule
+    check(L.words(left: 2460, past: 0) == "41 min left" && L.words(left: 61, past: 0) == "2 min left", "minutes, rounded up as the cards'")
+    check([60, 59, 12, 1, 0.4].allSatisfy { L.words(left: $0, past: 0) == "1 min left" }, "the last minute stays the last minute")
+    check(L.words(left: 0, past: 6) == "1 min left" && L.words(left: 0, past: 20) == nil, "ended: it stands until the next line, and not for ever")
+    check(stride(from: 0.0, through: 7200, by: 0.5).allSatisfy { !(L.words(left: $0, past: 0) ?? "").contains(":") }, "no clock at any moment")
+}
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

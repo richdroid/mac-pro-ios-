@@ -136,6 +136,8 @@ final class TVModel {
     @ObservationIgnored private(set) var reachedAt = Date.distantPast
     // The TV is known to be out of reach: by the Mac's own word, or the Mac's own silence past its grace.
     static func tvOut(_ m: TVModel) -> Bool { !m.reachable || (!m.staleStatus && m.status?.online == false) }
+    // Whether the TV is in doubt now, before anything is said of it (OutRule): a press then shows nothing ahead of the TV.
+    var reachDoubted: Bool { OutRule.doubted(missed: failingSince != nil, offline: offlineSince != nil || Self.tvOut(self), asking: loadingSince.map { Date().timeIntervalSince($0) }) }
     private func missed() {
         guard !Task.isCancelled else { return }
         let now = Date()
@@ -371,9 +373,47 @@ final class TVModel {
         // And the last one's letting go, held until its landing has been drawn (landStart), is not to end this one.
         landWait = nil
         landedToken = nil; heardAs = nil; unheardEnd = nil; endedLost = false
+        watchReach(target.lineage, title: s.title)
         whenLanded { [self] in withAnimation(.easeOut(duration: 0.2)) { starting = s } }
     }
     func startPhase(_ p: String) { whenLanded { [self] in startPhaseNow(p) } }
+    // A throw the TV isn't there to take (OutRule): said within a moment when the TV is known to be out, and never "Sending…" for
+    // the Mac's own long wait on it. The send itself is left to its line: should the TV take it after all, the words go
+    // (startPlayedNow), and a retry of a throw said to have failed never goes (startStream).
+    @ObservationIgnored private var outWatch: Task<Void, Never>?
+    @ObservationIgnored private var outFrom: (title: String, at: Date)?
+    // The Mac has said it has this throw ("got"): what is silent is the TV behind it.
+    @ObservationIgnored var startGot = false
+    private func watchReach(_ lineage: UUID, title: String) {
+        outWatch?.cancel(); startGot = false
+        // The stream looked for first and then sent is one throw, counted from his release.
+        let from: Date
+        if let o = outFrom, o.title == title, starting != nil, starting?.failed == false, Date().timeIntervalSince(o.at) < 6 { from = o.at } else { from = Date() }
+        outFrom = (title, from)
+        var known = Self.tvOut(self)
+        outWatch = Task { [weak self] in
+            var asked = Date.distantPast
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard let self, !Task.isCancelled, self.startOpen, self.startingTarget?.lineage == lineage else { return }
+                // Still in the air: nothing is said over it.
+                guard self.airborne == nil, let st = self.starting else { continue }
+                guard !st.failed, !st.played else { return }
+                let stepped = ![nil, "reaching", "start"].contains(st.phase)
+                // Found to be out since, by the app's own readings: as good as known.
+                known = known || Self.tvOut(self)
+                switch OutRule.start(elapsed: Date().timeIntervalSince(from), known: known, heard: stepped || self.tvReadAt > from) {
+                case .wait: if stepped || self.tvReadAt > from { return }
+                case .reaching: if st.phase == nil || st.phase == "start" { self.startPhase("reaching") }
+                case .out:
+                    HandLog.note(String(format: "no word from the TV %.2f s after the throw%@", Date().timeIntervalSince(from), known ? " (known to be out of reach)" : ""))
+                    if known ? !self.reachable : !self.startGot && self.heardAt < from { self.startUnreached() } else { self.startTVDown("tv-offline") }
+                    return
+                }
+                if Date().timeIntervalSince(asked) > 1 { asked = Date(); Task { await self.load() } }
+            }
+        }
+    }
     private func startPhaseNow(_ p: String) {
         guard starting != nil else { return }
         if ["retry", "again", "covered"].contains(p) { starting?.tryKind = p; if p == "retry" { starting?.tries += 1 } }
@@ -839,14 +879,18 @@ final class TVModel {
     // The Remote's button and the build's pause flow both come here.
     func togglePlay(shown: Bool?) {
         guard let p = shown else { key("play"); return }
-        holdPlay(!p)
+        // With the TV in doubt the key goes and the glyph stays: "paused" over a film that plays on is a lie, and the next press
+        // would then send the opposite. A reading turns it, or the words come (watchPress).
+        if reachDoubted { HandLog.note("the TV is in doubt: the play key shows nothing ahead of it") } else { holdPlay(!p) }
         // Mint's song, ended or with Mint not in front: a bare resume goes to whichever app holds the TV's media key (often
         // not Mint), so Mint is brought up first and then told to carry on (audit of 5b7b503).
         if !p, !videoIsCurrent, !otherAirPlay, let m = nowMusic, songEnded(m) || status?.app != "com.codex.musicwebtv" {
-            let pressed = playHeld?.at
+            let pressed = playHeld?.at, pressedOn = Date()
             Task {
+                watchPress("play")
                 do { try await TVBridge.post("music-now", timeout: 15) }
                 catch {
+                    if pressEnded(since: pressedOn) { return }
                     // Mint couldn't be brought up: a bare resume would go to some other app, so nothing more is sent, and the
                     // glyph goes back at once.
                     if playHeld?.at == pressed { playHeld = nil }
@@ -858,6 +902,61 @@ final class TVModel {
             return
         }
         key(p ? "pause" : "resume")
+    }
+    private(set) var outPresses = 0
+    func pressedWhileOut() {
+        outPresses += 1; Haptic.fire(.warn); HandLog.note("a dimmed key pressed: the TV is looked for")
+        Task { await load() }
+    }
+    // MARK: a press the TV may not be there to take
+    // The Mac takes a key whether or not the TV behind it is there, so its yes is no answer. The TV is read again after a press,
+    // and with no word from it since, that is said, once, where the press's own answer would have been; what the press showed
+    // ahead of the TV goes back with it (OutRule). Until now the keys went dead for the half minute before the TV is said to be out.
+    @ObservationIgnored private var pressWatch: Task<Void, Never>?
+    @ObservationIgnored private var pressFirst = Date()
+    @ObservationIgnored private var pressLast = Date()
+    // The last time a press was answered with words: whatever its line still comes to is not said again.
+    @ObservationIgnored private var pressSaidAt = Date.distantPast
+    // Whether that press has had its words already; if not, it has them now and the watch says nothing more.
+    func pressEnded(since pressed: Date) -> Bool {
+        if pressSaidAt >= pressed { return true }
+        pressWatch?.cancel(); pressWatch = nil; pressSaidAt = Date()
+        return false
+    }
+    func watchPress(_ name: String) {
+        pressLast = Date()
+        guard pressWatch == nil, !Self.tvOut(self) else { return }
+        pressFirst = pressLast
+        pressWatch = Task { [weak self] in
+            var asked = false
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                guard let self, !Task.isCancelled else { return }
+                let now = Date(), since = now.timeIntervalSince(self.pressFirst)
+                if self.tvReadAt > self.pressFirst {
+                    // Heard: this one is answered. Pressed again meanwhile, that one is watched from its own moment.
+                    if self.tvReadAt > self.pressLast { self.pressWatch = nil; return }
+                    self.pressFirst = self.pressLast; asked = false
+                    continue
+                }
+                // One look, clear of a run of presses (a status steps aside just after a key).
+                if !asked, now.timeIntervalSince(self.pressLast) > 0.3 || since > 0.7 {
+                    asked = true
+                    // One already on its way was asked for before the press and says nothing of it: another after it.
+                    let joins = self.loading != nil
+                    Task { await self.load(); if joins, self.tvReadAt < self.pressFirst { await self.load() } }
+                }
+                guard since >= OutRule.press else { continue }
+                self.pressWatch = nil; self.pressSaidAt = now
+                // Gone to the home screen since: nobody is here to be told.
+                if self.foregroundAt > self.pressFirst || Self.tvOut(self) { return }
+                HandLog.note(String(format: "no word from the TV %.2f s after %@", since, name))
+                self.playHeld = nil; self.skipping = nil; self.openingApp = nil
+                SeekQueue.shared.unanswered()
+                self.say("The TV isn’t answering"); Haptic.fire(.warn)
+                return
+            }
+        }
     }
     // MARK: next and previous song, held from the press
     // The song's name dims and its bar goes to the start at the press, until the TV names another song (or says this one
@@ -1414,6 +1513,8 @@ final class TVModel {
     // One reading at a time: the loop, a key, a tab change and a send each asked for their own, overlapping, and each
     // could redraw. Whoever asks while one is on its way waits for that one.
     @ObservationIgnored private var loading: Task<Void, Never>?
+    // Since when the reading now on its way has been asked for.
+    @ObservationIgnored private var loadingSince: Date?
     // The last answer's bytes, so an unchanged answer is neither decoded nor compared field by field.
     @ObservationIgnored private var lastStatusBytes: Data?
     @ObservationIgnored private var islandSync: Task<Void, Never>?
@@ -1421,9 +1522,9 @@ final class TVModel {
     func load(polled: Bool = false) async {
         if let l = loading { await l.value; return }
         let t = Task { await reload(polled: polled) }
-        loading = t
+        loading = t; loadingSince = Date()
         await t.value
-        loading = nil
+        loading = nil; loadingSince = nil
     }
     private func reload(polled: Bool = false) async {
         guard let u = url("/api/tv/status") else { return }
@@ -1956,6 +2057,8 @@ final class TVModel {
         // Keys don't wait for each other, but they do wait for text still being typed, so Enter can't beat the words.
         let typing = keyChain
         let pressedAt = CACurrentMediaTime(), pressedOn = Date()
+        // Power has words of its own for the same wait ("Reaching the TV…").
+        if !repeating, power == nil { watchPress(name) }
         Task { [weak self] in
             await typing?.value
             defer { if repeating { self?.repeatPending = false } }
@@ -1975,7 +2078,7 @@ final class TVModel {
                 // the TV has shown it); any other key is told by what is known: nothing heard from the TV since, or a TV
                 // that is there and never said it took this one.
                 if let play, self.playHeld?.at == play { self.playHeld = nil }
-                if self.foregroundAt > pressedOn { return }
+                if self.foregroundAt > pressedOn || self.pressEnded(since: pressedOn) { return }
                 if self.tvReadAt < pressedOn { if skip == nil, power == nil { self.noteUnanswered(nil) } }
                 else if skip == nil, power == nil, play == nil { self.say("The TV was too slow to answer"); Haptic.fire(.warn) }
                 await self.load()
@@ -1988,7 +2091,7 @@ final class TVModel {
                 if let skip { self.undoSkip(skip) }
                 if let power, self.powerAsk?.at == power { self.powerAsk = nil }
                 // Too late for its place, by the Mac's word: said once for a stretch of them (LateNotes), not once a key.
-                if !out.late || self.lateNotes.say(at: CACurrentMediaTime()) { self.say("The TV didn’t get that"); Haptic.fire(.warn) }
+                if self.pressEnded(since: pressedOn) {} else if !out.late || self.lateNotes.say(at: CACurrentMediaTime()) { self.say("The TV didn’t get that"); Haptic.fire(.warn) }
                 // An answer that only came too late still shows: what the TV really did is read straight away.
                 if play != nil || skip != nil || power != nil { await self.load() }
             }
@@ -2034,6 +2137,8 @@ final class TVModel {
         // ask's own note has been said.
         let ask = path == "tv-on" ? powerAsk?.at : nil
         if ask != nil { r.timeoutInterval = 8 }
+        let pressed = Date()
+        if ask == nil, path != "stop-playing" { watchPress(path) }
         Task {
             // What goes through here can be asked twice and done once (open this app, bring the television on, stop what
             // plays, show the song): a line that fails at once, as the first after a pocket does, goes once more (KeyRule).
@@ -2048,7 +2153,7 @@ final class TVModel {
                 if let ask {
                     guard powerAsk?.at == ask else { return }
                     powerAsk = nil; Haptic.fire(.warn)
-                }
+                } else if pressEnded(since: pressed) { return }
                 say("The TV didn’t get that")
             }
             else { try? await Task.sleep(nanoseconds: 800_000_000); await load() }

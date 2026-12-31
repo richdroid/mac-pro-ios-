@@ -224,6 +224,65 @@ enum ReachRule {
     static func readsAsKept(sinceHeard: TimeInterval) -> Bool { sinceHeard >= keptAfter }
 }
 
+// The TV off, or gone from the network, and he throws or presses all the same: what is said, and when. Told by one thing alone,
+// whether the TV has been heard from since he let go (a step of the start, or a reading asked for after it); a yes from the Mac
+// says nothing about the TV behind it.
+enum OutRule {
+    // Known to be out of reach as he let go: a moment for it to be back after all, and it is said. Not known: "Reaching the
+    // TV…" where "Sending…" stood, and only a long silence is said to be one.
+    static let sayKnown = 1.4, reaching = 1.8, giveUp = 8.0, press = 1.75
+    enum Step: Equatable { case wait, reaching, out }
+    static func start(elapsed: Double, known: Bool, heard: Bool) -> Step {
+        if heard { return .wait }
+        if elapsed >= (known ? sayKnown : giveUp) { return .out }
+        return elapsed >= reaching ? .reaching : .wait
+    }
+    // A press: whether the play key may show it at once. Not while the TV is in doubt: a reading missed, one that says the TV
+    // isn't there, or one still not back after this long.
+    static let slow = 1.5
+    static func doubted(missed: Bool, offline: Bool, asking: Double?) -> Bool { missed || offline || (asking ?? 0) > slow }
+}
+
+// The source an episode played from, found again in the next one's list: the same release from the same add-on, else the
+// same add-on at the same size, else none (the best is taken, as for any episode).
+enum SourceRule {
+    struct Source: Codable, Equatable {
+        var addon = "", quality = "", hdr = "", file = ""
+        // What two episodes of one release share: the file's name from its size on ("1080p.WEB-DL.x264-GRP").
+        var release: String {
+            for line in file.split(separator: "\n") {
+                if let r = line.range(of: #"(?i)(2160|1440|1080|720|576|480)p.*$"#, options: .regularExpression) {
+                    let s = line[r].lowercased().trimmingCharacters(in: .whitespaces)
+                    // The size alone names no release.
+                    if s.count > 6 { return s }
+                }
+            }
+            return ""
+        }
+    }
+    static func closeness(_ now: Source, _ it: Source) -> Int {
+        let same = !now.addon.isEmpty && now.addon == it.addon
+        if !now.release.isEmpty, now.release == it.release { return same ? 4 : 3 }
+        guard same, !now.quality.isEmpty, now.quality == it.quality else { return 0 }
+        return now.hdr == it.hdr ? 2 : 1
+    }
+    // The place in the list, nil when nothing there is the same source. The first of equals.
+    static func pick(_ now: Source, from list: [Source]) -> Int? {
+        let near = list.enumerated().map { ($0.offset, closeness(now, $0.element)) }.filter { $0.1 > 0 }
+        return near.max { ($0.1, -$0.0) < ($1.1, -$1.0) }?.0
+    }
+}
+
+// How long is left, for the lip. Never a count of seconds: under a minute it is the last minute, and it stands until the next
+// thing's line takes its place. `past`: seconds since the end; with nothing after it by then, no time is said.
+enum LeftRule {
+    static let stands = 15.0
+    static func words(left: Double, past: Double) -> String? {
+        guard left > 0 || past < stands else { return nil }
+        return "\(max(1, Int((left / 60).rounded(.up)))) min left"
+    }
+}
+
 // Which of a show's episodes he has watched, from what is known on this phone: where Stremio's Continue watching says he is
 // (everything before it), and what the TV was seen to play. An episode passed over by a throw, or by a change seen on the TV
 // as it was made, was not watched, and nor was the one left part-way for it: a throw of E11 ticked E10, which he had never

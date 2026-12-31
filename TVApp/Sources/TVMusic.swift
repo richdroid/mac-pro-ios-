@@ -190,6 +190,7 @@ struct MusicTab: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .background { OutPresses() }
         .settledAnimation(.easeOut(duration: 0.3), value: hasSong)
     }
     // Nothing from Mint now: said plainly, with the way to start something right under it (his last albums, and Search).

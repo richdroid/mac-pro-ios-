@@ -70,7 +70,7 @@ struct TVApp: App {
                             await model.load()
                             NextUp.shared.forgetAll(); NextUp.shared.follow(model.status)
                             for _ in 0..<30 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
-                            if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, chosen: true)) }
+                            if let n = NextUp.shared.next { Thrower.playEpisode(model, n) }
                             else { model.say("Couldn’t find the next episode") }
                         }
                     }
@@ -2011,6 +2011,14 @@ private struct PlayGlyph: View, Animatable {
     }
 }
 
+// A press on a dimmed key with the TV out of reach: the words already stand above it, so it is answered by a touch of the
+// hand, the glyph over them, and a look at the TV there and then. It was a press on nothing.
+struct OutPresses: View {
+    @Environment(TVModel.self) var model
+    var body: some View {
+        if TVModel.tvOut(model) { Color.clear.contentShape(Rectangle()).onTapGesture { model.pressedWhileOut() }.accessibilityHidden(true) }
+    }
+}
 struct RemoteTab: View {
     @Environment(TVModel.self) var model
     @Environment(\.horizontalSizeClass) private var size
@@ -2124,11 +2132,13 @@ struct RemoteTab: View {
             }
             .settledAnimation(PictureTurn.curve, value: barKey, evenQuiet: true)
             .frame(height: Self.barSlot)
-            .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1)
-            .allowsHitTesting(!unreachable)
+            // A throw's own words and their key stay lit and live over a TV out of reach: they are about that.
+            .opacity(model.flickHandoff ? 0 : unreachable && !ownWords ? Self.dim : 1)
+            .allowsHitTesting(!unreachable || ownWords)
             .settledAnimation(.easeOut(duration: 0.2), value: model.starting?.played)
         }
     }
+    private var ownWords: Bool { model.starting.map { !$0.played } ?? false }
     // Which episode is on, and the way to the others, is a key beside the page's name (EpisodesKey): a line of its own under
     // the picture kept an empty place across the page whenever no show was on (Richard, 2026-11-29).
     // Asleep or out of reach, the picture is dark with a moon or a cut wire, not the last frame passed off as now.
@@ -2160,6 +2170,8 @@ struct RemoteTab: View {
                                     }
                                 }
                                 .animation(.easeOut(duration: 0.15), value: reaching)
+                                // A key pressed all the same (OutPresses).
+                                .symbolEffect(.bounce, value: model.outPresses)
                                 // Seen once the picture under it has gone, not through it.
                                 .modifier(AfterBlack())
                             // The television on something else: which, in the words Status and the lip use ("On PlayStation 5",
@@ -2849,6 +2861,7 @@ struct RemoteTab: View {
                 GeometryReader { g in board(g, crease: nil) }.overlay { episodesPanel() }
             }
         }
+        .background { OutPresses() }
         #if os(iOS)
         // Where KeyboardRoom starts from: the Remote's hosts leave the keyboard out of their room.
         .background { KeyboardRoomSpot().frame(width: 1, height: 1).allowsHitTesting(false).accessibilityHidden(true) }
@@ -3351,7 +3364,8 @@ struct StartingNote: View {
             if s.failed {
                 // Never reached the Mac: the stream isn't at fault, so the way on is the same send again.
                 Button { model.tick(); if s.againWhy != nil { model.tryAgain() } else { model.chooseAnother() } } label: {
-                    Text(s.againWhy.map { "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")).font(.subheadline.weight(.semibold))
+                    // The picture above says it already while the TV is out of reach.
+                    Text(s.againWhy.map { TVModel.tvOut(model) ? "Try again" : "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")).font(.subheadline.weight(.semibold))
                         // Two lines beside the pad (folded on its side), where one is cut.
                         .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
                         .padding(.horizontal, 18).frame(height: 44)
@@ -3711,20 +3725,24 @@ struct NextEpisodeKey: View {
     var nothing = false
     var size: CGFloat
     @State private var busy = false
+    // Pressed, and that episode on its way.
+    var starting: Bool { model.starting.map { s in !s.failed && !s.played && s.line != nil && s.line == next.flatMap { ShelfSend.episodeLine($0) } } ?? false }
     // The build's recording presses it the way a finger does (the realnext pose).
     static let press = Notification.Name("ResolvingNextKey.press")
     var body: some View {
         GlassButton(icon: "forward.end.fill", label: nothing ? "Nothing next" : next.map { "Next episode, \($0.subtitle)" } ?? "Next episode", size: size) { press() }
         // Its own press, or the Now Playing card's next-episode link working the same thing out.
-        .overlay { if !nothing, busy || model.resolvingNext { LoadingRing(radius: size / 2).frame(width: size, height: size).transition(.opacity) } }
-        .animation(.easeOut(duration: 0.15), value: busy || model.resolvingNext)
+        .overlay { if !nothing, busy || model.resolvingNext || starting { LoadingRing(radius: size / 2).frame(width: size, height: size).transition(.opacity) } }
+        .animation(.easeOut(duration: 0.15), value: busy || model.resolvingNext || starting)
         .disabled(nothing)
         .modifier(TurnOpacity(p: nothing ? 0.35 : 1))
         .onReceive(NotificationCenter.default.publisher(for: Self.press)) { _ in if next == nil, !nothing { go() } }
     }
     func press() {
         guard !nothing else { return }
-        if let next { model.flick(FlickTarget(item: next, source: .stremio, ready: true, chosen: true)) } else { go() }
+        // It starts now, from the source that is playing, and he stays on the Remote. (To have the episode's page come up instead,
+        // as before: model.flick(FlickTarget(item: next, source: .stremio, ready: true, chosen: true)), here, in go() and in StremioBack.)
+        if let next { Thrower.playEpisode(model, next) } else { go() }
     }
     func go() {
             guard !busy, !model.resolvingNext else { return }
@@ -3734,7 +3752,7 @@ struct NextEpisodeKey: View {
                 for _ in 0..<20 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
                 // Stremio ignores the TV's own skip keys, so with no next episode found there's nothing to send: said so,
                 // never a key that does nothing (real-TV test, 2026-11-05).
-                if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, chosen: true)) } else { model.say("Couldn’t find the next episode") }
+                if let n = NextUp.shared.next { Thrower.playEpisode(model, n) } else { model.say("Couldn’t find the next episode") }
                 busy = false
             }
     }

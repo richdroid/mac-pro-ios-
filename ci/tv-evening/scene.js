@@ -11,6 +11,11 @@
 //   /evening/set?streams=3    an episode's or a film's streams take that many seconds to come.
 //   /evening/set?fail=1       the next throw doesn't start.
 //   /evening/set?late=1       Continue watching isn't answered until late=0.
+//   /evening/set?play=S2E9    that episode is on already, a third in (&at=0.5 for half-way); song=0 the first song.
+//   /evening/set?tv=off       the TV off the network for long, the Mac up: as the Mac then answers, each in its own time.
+//   /evening/set?tv=going     the TV gone this moment: the Mac's readings hang for 8 s before it says so, and it takes the first
+//                             key as if it had gone through. tv=on brings it back.
+//   /evening/set?hang=1       the Mac itself silent: every line opens and nothing is ever answered, until hang=0.
 const fs = require('fs');
 const LOG = '/tmp/tv-evening.log';
 const SHOW = 'tt1234567', SONGS = ['First Light', 'Second Wind', 'Third Rail', 'Fourth Wall', 'Fifth Season', 'Sixth Sense of Direction', 'Seventh Wave', 'Eighth Note'];
@@ -60,12 +65,33 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       if (P.has('refuse')) E.refuse = +P.get('refuse');
       if (P.has('fail')) E.fail = +P.get('fail');
       if (P.has('streams')) E.streams = +P.get('streams');
+      const on = /^S(\d+)E(\d+)$/.exec(P.get('play') || '');
+      if (on) put('Harbour Lights', SHOW, [+on[1], +on[2]], +(P.get('at') || 0.34));
+      if (P.has('song')) song(+P.get('song'));
+      if (P.has('tv')) { E.gone = P.get('tv') === 'on' ? 0 : P.get('tv') === 'off' ? now - 1e6 : now; E.took = P.get('tv') !== 'going'; if (E.gone) E.start = null; }
+      if (P.has('hang')) { E.hang = P.get('hang') !== '0'; if (!E.hang) (E.hung || []).splice(0).forEach(x => x.destroy()); }
       if (P.has('late')) { E.late = P.get('late') !== '0'; if (!E.late) (E.held || []).splice(0).forEach(f => f()); }
       const w = /^S(\d+)E(\d+)$/.exec(P.get('watched') || '');
       if (w) { E.cont = E.cont.filter(c => c.imdb !== SHOW); E.cont.unshift({ title: 'Harbour Lights', imdb: SHOW, video: [+w[1], +w[2]], progress: 0.12 }); }
       s.end('{}'); return true;
     }
     if (now < E.dead && path !== '/api/tv/applied') { s.destroy(); return true; }
+    if (E.hang) { if (q.method === 'POST') read(() => {}); (E.hung = E.hung || []).push(s); return true; }
+    if (E.gone) {
+      const no = (ms, reason = 'tv-offline') => { setTimeout(() => { s.statusCode = 502; s.setHeader('content-type', 'application/json'); s.end(JSON.stringify({ error: reason === 'tv-offline' ? 'The TV isn’t answering on the network' : 'The TV did not answer', reason })); }, ms); return true; };
+      const until = Math.max(0, E.gone + 7500 - now);
+      if (path === '/api/tv/status') return json({ online: false, got: true }, until + 80);
+      if (path === '/api/tv/key') return read(() => { if (!E.took) { E.took = true; json({ ok: true }); } else no(60, 'tv-no-answer'); });
+      if (path === '/api/tv/play-stream') return read(b => {
+        s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n');
+        setTimeout(() => { log('the TV was not there for', b.video); s.end(JSON.stringify({ error: 'The TV isn’t answering on the network', reason: 'tv-offline' }) + '\n'); }, now - E.gone < 20000 ? 15000 : 2500);
+      });
+      if (path === '/api/tv/music-queue' || path === '/api/tv/music-detail') return json({ ok: false }, 300);
+      if (path === '/api/tv/prepare') return read(() => json({ ok: true, awake: false, fresh: false }));
+      if (path === '/api/tv/stremio' && !P.get('q')) return no(1700);
+      if (path === '/api/tv/streams' || path === '/api/tv/shot') return no(1700);
+      if (q.method === 'POST' && path !== '/api/tv/applied') return read(() => no(1700));
+    }
     if (path === '/api/tv/status') {
       const v = JSON.parse(tvStatus); delete v.music; delete v.session;
       v.screen = E.screen; v.app = E.app; v.got = true;

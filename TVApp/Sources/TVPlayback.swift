@@ -62,6 +62,7 @@ final class SeekQueue: ObservableObject {
         let k = Self.key(s)
         if k != film { reset(k) }
         model.tick()
+        model.watchPress("a jump")
         pending += step; unsent += step
         settled()
         wait?.cancel()
@@ -69,6 +70,12 @@ final class SeekQueue: ObservableObject {
             try? await Task.sleep(nanoseconds: 350_000_000)
             if !Task.isCancelled { self?.flush(model) }
         }
+    }
+    // The TV hasn't been heard from since the taps (TVModel.watchPress, which says so): the bar is back where the TV was last
+    // known to be, and what the sends still out come to is nobody's.
+    func unanswered() {
+        guard pending != 0 else { return }
+        reset(film)
     }
     // The spinner waits a beat after the first unconfirmed tap, and goes as soon as nothing is left unconfirmed.
     private func settled() {
@@ -84,7 +91,7 @@ final class SeekQueue: ObservableObject {
     // One send for the lot, after the one before it has landed. The bridge takes up to a minute's worth at a time.
     private func flush(_ model: TVModel) {
         while unsent != 0 {
-            let n = max(-60, min(60, unsent)), gen = generation, before = chain, session = model.status?.session
+            let n = max(-60, min(60, unsent)), gen = generation, before = chain, session = model.status?.session, sent = Date()
             unsent -= n
             chain = Task { [weak self] in
                 await before?.value
@@ -103,9 +110,8 @@ final class SeekQueue: ObservableObject {
                 guard let self, self.generation == gen else { return }
                 if failed {
                     // Back to where the TV really is, at once, with the feel of a no.
-                    Haptic.fire(.fail)
                     self.pending -= n
-                    model.say("Couldn’t move it")
+                    if !model.pressEnded(since: sent) { Haptic.fire(.fail); model.say("Couldn’t move it") }
                 } else if let ms = (answer?["position"] as? NSNumber)?.doubleValue {
                     // Where it landed, and this send's taps let go, together. Later taps stay on top of it.
                     self.waitingFor = nil
@@ -639,7 +645,7 @@ enum StremioBack {
         if q.held(for: s, at: now) == nil, s.playing, let t = s.sampledAt { at += max(0, now.timeIntervalSince1970 * 1000 - t) }
         at += q.offset(for: s)
         if at < 10000, let prev = NextUp.shared.previous {
-            model.flick(FlickTarget(item: prev, source: .stremio, ready: true, chosen: true))
+            Thrower.playEpisode(model, prev)
             return
         }
         // The bar is at the start the moment it's pressed, and held there until the player says where it landed.

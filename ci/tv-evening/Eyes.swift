@@ -7,7 +7,19 @@ import UIKit
 
 @MainActor enum Eyes {
     private static var dir: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0] }
+    // "-eyesWipe YES": everything the app has saved goes, and the app with it, so each film starts from a phone that has just
+    // been given it. One film's ticks stood in the next one's list.
+    private static func wipe() {
+        let fm = FileManager.default
+        for d in [FileManager.SearchPathDirectory.cachesDirectory, .applicationSupportDirectory, .documentDirectory] {
+            for u in fm.urls(for: d, in: .userDomainMask) { for f in (try? fm.contentsOfDirectory(at: u, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: f) } }
+        }
+        if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id); UserDefaults.standard.synchronize() }
+        try? Data("wiped".utf8).write(to: dir.appendingPathComponent("eyes-wiped.txt"))
+        _exit(0)
+    }
     static func start() {
+        if UserDefaults.standard.bool(forKey: "eyesWipe") { wipe() }
         // As UI tests switch it on: without it SwiftUI keeps no tree of its elements.
         let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] ?? ""
         if let lib = dlopen(root + "/usr/lib/libAccessibility.dylib", RTLD_NOW), let f = dlsym(lib, "_AXSSetAutomationEnabled") {

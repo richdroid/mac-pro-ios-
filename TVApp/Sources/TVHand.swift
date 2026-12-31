@@ -655,6 +655,39 @@ import CoreHaptics
         if startOver == true, let r = item.stremioRef { ShelfSend.restart = r.imdb + "/" + (r.video ?? "") }
         model.startStream(item: item, stream: stream, list: list, receipt: receipt, velocity: velocity, avoid: avoid, again: again, thrownAt: thrownAt, byHand: byHand, switching: switching)
     }
+    // The Remote's own episode keys (next, previous): that episode starts at once, with no page and no card, from the source the
+    // show is playing from, and he stays where he is. The lip and the Remote's picture show it as they show any throw.
+    static func playEpisode(_ model: TVModel, _ item: MediaItem) {
+        guard let r = item.stremioRef, let v = r.video else { model.flick(FlickTarget(item: item, source: .stremio, ready: true, chosen: true)); return }
+        // Pressed again while that very one is on its way: it is.
+        if let s = model.starting, !s.failed, !s.played, s.title == item.title, s.line == ShelfSend.episodeLine(item) { return }
+        let from = model.status?.session?.streamFile.flatMap { f in PlayedStream.source(r.imdb).flatMap { $0.file == f ? $0 : nil } ?? .init(file: f) } ?? PlayedStream.source(r.imdb)
+        let receipt = FlickAttempt.receiptFor(item, .stremio, wide: false)
+        let send = { (list: [StremioStream]) in
+            // Come on by itself meanwhile: nothing to start.
+            if model.isPlayingOnTV(item, .stremio) { model.clearStart(); return }
+            let left = list.filter { $0.stalled != true }
+            let same = from.flatMap { SourceRule.pick($0, from: left.map(\.source)) }.map { left[$0] }
+            let s = same ?? TitleState.preferred(list, key: r.imdb + "/" + v) ?? .pick
+            HandLog.note("the episode key: S\(EpisodeRule.number(v)?.season ?? 0) E\(EpisodeRule.number(v)?.episode ?? 0) at once, \(same != nil ? "the same source" : s.isPick ? "the Mac picks" : "the best source")")
+            sendStream(model, item: item, stream: s, list: list, velocity: .zero, receipt: .some(receipt))
+        }
+        if let l = StreamCache.shared.inHand(type: r.type, imdb: r.imdb, video: v), !l.isEmpty { send(l); return }
+        // Its list isn't in hand: the lip has the episode from the press on, and the list is waited for a moment; then the Mac picks.
+        model.beginStart(.init(title: item.title, art: item.art, line: ShelfSend.episodeLine(item)), target: FlickTarget(item: item, source: .stremio), flick: receipt["id"] as? String)
+        // "Sending…" for as long as the list may take, unless the TV is the one that is silent (watchReach).
+        model.startPhase("start")
+        let lineage = model.startingTarget?.lineage, asked = Date()
+        let find = Task { await StreamCache.shared.streams(type: r.type, imdb: r.imdb, video: v) }
+        Task { @MainActor in
+            final class Found { var list: [StremioStream]?; var done = false }
+            let found = Found()
+            Task { @MainActor in found.list = await find.value; found.done = true }
+            while !found.done, Date().timeIntervalSince(asked) < 4 { try? await Task.sleep(nanoseconds: 50_000_000) }
+            guard model.startingTarget?.lineage == lineage, model.startOpen, model.starting?.failed != true else { return }
+            send(found.list ?? [])
+        }
+    }
     // What a card that isn't a Stremio title sends: a YouTube video where he left it, anything else as it is.
     static func plainTarget(_ item: MediaItem, _ source: MediaSource) -> FlickTarget {
         if item.isYouTube {
@@ -681,7 +714,7 @@ import CoreHaptics
         }
         if let receipt { order.1["receipt"] = FlickReceipt.stamped(receipt) }
         // Always tried, never refused on old news of the Mac (back from the background, the tailnet just up again).
-        let doubted = !model.reachable
+        let doubted = TVModel.tvOut(model)
         // Kept for "Try again" after a send that got nowhere: the same thing, with no flight.
         model.resend = { [weak model] _ in if let model { Thrower.sendPlain(model, target: target, receipt: .some(nil)) } }
         HandLog.note("send \(order.0)" + (doubted ? " (the Mac's readings have been failing: tried all the same)" : ""))
@@ -693,7 +726,19 @@ import CoreHaptics
         if video { model.beginStart(.init(title: item.title, art: item.art, line: nil, lands: target.lands ?? "", was: was), target: target, flick: receipt?["id"] as? String) }
         if video, doubted { model.startPhase("reaching") }
         let clock = FlickClock.current
-        let order0 = order
+        let order0 = order, sentOn = Date()
+        // A song or album has no start to follow: a TV that isn't there is said as for any press; known to be out, as soon as for
+        // any throw.
+        if !video {
+            if doubted {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: UInt64(OutRule.sayKnown * 1_000_000_000))
+                    guard TVModel.tvOut(model), !model.pressEnded(since: sentOn) else { return }
+                    let why = model.reachable ? TVModel.downWord("tv-offline") : TVModel.unreachedWord
+                    HandFeel.failed(why); model.whenLanded { model.say(why) }
+                }
+            } else { model.watchPress(order0.0) }
+        }
         Task { @MainActor in
             do {
                 clock.mark("request")
@@ -745,7 +790,7 @@ import CoreHaptics
                 let why = unreached ? TVModel.unreachedWord : TVModel.downWord(reason)
                 HandLog.note("send \(order0.0) failed: \(why)")
                 if video { if unreached { model.startUnreached() } else { model.startTVDown(reason) } }
-                else { HandFeel.failed(why); model.whenLanded { model.say(why) } }
+                else if !model.pressEnded(since: sentOn) { HandFeel.failed(why); model.whenLanded { model.say(why) } }
                 clock.mark(unreached ? "unreached" : "failed"); clock.finished()
             }
             await model.load()

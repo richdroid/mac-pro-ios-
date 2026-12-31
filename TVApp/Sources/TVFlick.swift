@@ -81,6 +81,7 @@ struct StremioStream: Decodable, Identifiable, Hashable {
     // Not a stream yet: the Mac picks it from the title (play-stream `pick`), for a throw whose list wasn't in hand.
     static let pick: StremioStream = try! JSONDecoder().decode(StremioStream.self, from: Data(#"{"token":"","addon":"","name":"","description":""}"#.utf8))
     var isPick: Bool { token.isEmpty }
+    var source: SourceRule.Source { .init(addon: addon, quality: quality ?? name, hdr: hdr ?? "", file: description) }
     // Where it stands among those the TV may be given without his choosing (ShelfSend.best), when the Mac hasn't said: the size
     // by the Mac's word for its quality, else by its name; a dub after every original.
     var tvStep: Int {
@@ -251,6 +252,15 @@ enum FlickReceipt {
         if files.count > 200 { files.removeAll() }
         files[key] = file
         UserDefaults.standard.set(files, forKey: "playedStreams")
+    }
+    // And the source a show last played from, for its next episode (SourceRule).
+    private static var sources: [String: SourceRule.Source] = UserDefaults.standard.data(forKey: "playedSources").flatMap { try? JSONDecoder().decode([String: SourceRule.Source].self, from: $0) } ?? [:]
+    static func source(_ show: String) -> SourceRule.Source? { sources[show] }
+    static func setSource(_ show: String, _ s: SourceRule.Source) {
+        guard sources[show] != s else { return }
+        if sources.count > 100 { sources.removeAll() }
+        sources[show] = s
+        if let d = try? JSONEncoder().encode(sources) { UserDefaults.standard.set(d, forKey: "playedSources") }
     }
 }
 // Whether the Mac had begun to answer a send, kept by the send itself: it runs on after the flick screen has closed.
@@ -682,7 +692,7 @@ extension TVModel {
         // app back from the background, the tailnet just up again), and tried as any other is: two sends and the Mac's own
         // answer on the side before anything is said about reach (12-23: one try decided it, and a line that failed at
         // once on a stale connection said "Can't reach" 0.7 s after the release). The lip says what it waits on meanwhile.
-        let doubted = !reachable
+        let doubted = Self.tvOut(self)
         if doubted { startPhase("reaching") }
         let rid = receipt?["id"] as? String, began = Date()
         // Kept by the model: a newer start, or this one called off, ends it, so no retry of it is ever sent after something
@@ -702,6 +712,7 @@ extension TVModel {
             // It has played: kept as the stream he used last for this title, and as his last throw.
             let book = { (file: String) in
                 if !file.isEmpty { PlayedStream.set(r.imdb + "/" + (r.type == "series" ? r.video ?? "" : ""), file) }
+                if r.type == "series", !file.isEmpty { PlayedStream.setSource(r.imdb, stream.isPick ? .init(file: file) : stream.source) }
                 RecentFlicks.shared.add(RecentFlick(title: item.title, art: item.art, imdb: r.imdb, type: r.type, video: r.type == "series" ? r.video : nil,
                                                     episode: ShelfSend.episodeLine(item), at: Date()))
                 if r.type == "series" { WatchedMarks.shared.sent(r.imdb, video: r.video) }
@@ -717,6 +728,9 @@ extension TVModel {
             clock.mark("request")
             while true {
                 if Task.isCancelled { return }
+                // Said to have failed while its line was still out (watchReach): that line may yet be answered, and nothing more
+                // goes for it but by "Try again".
+                if heard.asked > 0, owns(), starting?.failed == true { HandLog.note("the throw has been said to have failed: nothing more is sent for it"); clock.finished(); return }
                 // Every send but the first is the phone's own doing, and only while the throw is young (AgainRule): the app
                 // back from his pocket never puts on again a film he has watched and stopped (gate B on r33, N2).
                 let age = Date().timeIntervalSince(thrownAt)
@@ -757,7 +771,7 @@ extension TVModel {
                     HandLog.note(String(format: "request built on the main thread in %.1f ms", (CACurrentMediaTime() - built) * 1000) + (body["again"] != nil ? " (again)" : ""))
                     // Started off the main thread, so nothing of the request's setup lands in the flight's frames.
                     // Still ended with this start: a newer one (or one called off) cancels it through to the line.
-                    let line = Task.detached(priority: .userInitiated) { try await TVBridge.playStream(body, opened: { _ in heard.yes = true; clock.mark("first-byte") }, phase: { p in
+                    let line = Task.detached(priority: .userInitiated) { try await TVBridge.playStream(body, opened: { _ in heard.yes = true; if owns() { self.startGot = true }; clock.mark("first-byte") }, phase: { p in
                         clock.mark("phase-" + p)
                         guard owns() else { return }
                         self.startPhase(p)
@@ -989,7 +1003,7 @@ extension TVModel {
 #if os(iOS)
 @MainActor final class FlickMeter: NSObject {
     static let shared = FlickMeter()
-    static let on = UserDefaults.standard.string(forKey: "pose") != nil
+    static let on = UserDefaults.standard.string(forKey: "pose") != nil || UserDefaults.standard.bool(forKey: "flickFeel")
     private enum Phase { case idle, drag, flight }
     private var phase = Phase.idle
     private var link: CADisplayLink?
@@ -1089,6 +1103,7 @@ extension TVModel {
         if let edge { line += String(format: " edge=%.0f", edge) }
         if !note.isEmpty { line += " " + note }
         print("FEEL " + line)
+        HandLog.note("FEEL " + line)
         let e: [String: Any] = ["name": line, "at": Date().timeIntervalSince1970 * 1000]
         Task { _ = try? await TVBridge.post("timing", ["events": [e]], timeout: 5) }
     }

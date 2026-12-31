@@ -325,13 +325,13 @@ private struct LipLine: View {
         guard let session, session.position != nil else { return nil }
         // The bar's own clock: with one of its own it stopped two minutes after the last reading that changed anything, and stood
         // on "95 min left" for the rest of the film, and a jump never reached it.
-        var ms = max(0, VideoProgress.reading(session, live: !model.staleStatus, model: model, at: date) + SeekQueue.shared.offset(for: session))
+        let ms = max(0, VideoProgress.reading(session, live: !model.staleStatus, model: model, at: date) + SeekQueue.shared.offset(for: session))
         // With a length known, what's left, in the cards' own words ("41 min left"; 12-16 designer review: a bare "1:25:09"
         // read as either elapsed or left).
         if let d = session.duration, d > 0 {
-            ms = min(ms, d)
-            let left = Int(max(0, d - ms) / 1000)
-            return left >= 60 ? "\(Int((Double(left) / 60).rounded(.up))) min left" : String(format: "0:%02d left", left)
+            // Since it ended: run past its length by the bar's clock, or stopped there since the TV said so.
+            let past = ms > d + 1 ? (ms - d) / 1000 : session.playing ? 0 : session.sampledAt.map { max(0, date.timeIntervalSince1970 - $0 / 1000) } ?? 0
+            return LeftRule.words(left: max(0, d - ms) / 1000, past: past)
         }
         // No length known: no bare clock (gate A on r2: "S2 E3 · 0:00" read as nothing); the episode line says enough.
         if session.duration == nil || session.duration == 0 { return nil }
