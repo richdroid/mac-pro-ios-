@@ -9,6 +9,7 @@
 //   /evening/set?screen=asleep   the box asleep.
 //   /evening/set?refuse=1     the next key is refused.
 //   /evening/set?streams=3    an episode's or a film's streams take that many seconds to come.
+//   /evening/set?many=9       that many streams for everything.
 //   /evening/set?fail=1       the next throw doesn't start.
 //   /evening/set?late=1       Continue watching isn't answered until late=0.
 //   /evening/set?play=S2E9    that episode is on already, a third in (&at=0.5 for half-way); song=0 the first song.
@@ -65,6 +66,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       if (P.has('refuse')) E.refuse = +P.get('refuse');
       if (P.has('fail')) E.fail = +P.get('fail');
       if (P.has('streams')) E.streams = +P.get('streams');
+      if (P.has('many')) E.many = +P.get('many');
       const on = /^S(\d+)E(\d+)$/.exec(P.get('play') || '');
       if (on) put('Harbour Lights', SHOW, [+on[1], +on[2]], +(P.get('at') || 0.34));
       if (P.has('song')) song(+P.get('song'));
@@ -115,7 +117,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       return json({ rows: items.length ? [{ title: 'Results', items }] : [] }, 350);
     }
     // The answer itself is the mock's own.
-    if (path === '/api/tv/streams') { log('streams asked', P.get('video')); if (!E.streams) return false; setTimeout(() => { log('streams answered', P.get('video')); s.setHeader('content-type', 'application/json'); s.end(JSON.stringify({ streams: STREAMS })); }, E.streams * 1000); return true; }
+    if (path === '/api/tv/streams') { log('streams asked', P.get('video')); if (!E.streams && !E.many) return false; setTimeout(() => { log('streams answered', P.get('video')); s.setHeader('content-type', 'application/json'); s.end(JSON.stringify({ streams: E.many ? Array.from({ length: E.many }, (_, n) => ({ ...STREAMS[n % 4], gb: +(18 - n * 1.7).toFixed(1), token: 's' + n })) : STREAMS })); }, (E.streams || 0.2) * 1000); return true; }
     if (path === '/api/tv/stremio-meta') return json({ about: 'A made-up story of a harbour at night.', episodes: P.get('type') === 'series' ? eps : [] }, 700);
     if (path === '/api/tv/music-queue') return json({ ok: true, items: E.queue.slice(0, +P.get('limit') || 60).map(t => ({ id: 'i.' + SONGS.indexOf(t), title: t, artist: 'The Lanterns', album: 'Quiet Hours', art: artFor('Quiet Hours'), duration_ms: LEN.song })), total: E.queue.length, ...E.modes, asked_at: now });
     if (path === '/api/tv/music-detail') { const m = E.music || { n: 0, len: LEN.song, pos: 0, at: now, playing: false };

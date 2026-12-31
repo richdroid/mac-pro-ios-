@@ -288,7 +288,8 @@ struct TitlePage: View {
                         HStack(alignment: .top, spacing: 20) {
                             // On the page's own left line, with Back, "Resumes at" and "Streams" (20 pt): left to take half
                             // the row, it stood centred in that half, 31 pt further in (r37).
-                            card(maxH: g.size.height * 0.56, maxW: g.size.width * 0.4)
+                            // Half the page, no more: at 0.56 the third stream lay half behind the tab bar.
+                            card(maxH: g.size.height * 0.5, maxW: g.size.width * 0.4)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .zIndex(1)
                             VStack(alignment: .leading, spacing: 6) {
@@ -299,11 +300,15 @@ struct TitlePage: View {
                                 if let a = aboutWords { Blurb(text: a, lines: 5).id(a).transition(Arrives.transition) }
                             }
                             .animation(Arrives.fade, value: aboutWords)
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            // "Resumes at" and Start over stand at the card's foot, in the room beside it: under the card they
+                            // took a stream's place, and that side was empty below the words.
+                            .padding(.bottom, 56)
+                            .frame(maxWidth: .infinity, minHeight: Self.cardSize(wide: wideArt, mint: st.target.source == .mint, maxH: g.size.height * 0.5, maxW: g.size.width * 0.4).height, alignment: .topLeading)
+                            .overlay(alignment: .bottomLeading) { resumeLine }
                         }
-                        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 14)
+                        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 8)
                         .zIndex(1)
-                        words { details(about: false).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
+                        words { details(beside: true).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -553,11 +558,12 @@ struct TitlePage: View {
     // The card's corner, here and in his hand (HandOverlay), so it keeps its shape as it lifts.
     static let cardRadius: CGFloat = 16
     var wideArt: Bool { st.item.isYouTube || st.target.send != nil || st.item.kind == "link" }
+    static func cardSize(wide: Bool, mint: Bool, maxH: CGFloat, maxW: CGFloat) -> CGSize {
+        let aspect: CGFloat = wide ? 16.0 / 9 : mint ? 1 : 2.0 / 3
+        return maxH * aspect > maxW ? CGSize(width: maxW, height: maxW / aspect) : CGSize(width: maxH * aspect, height: maxH)
+    }
     func card(maxH: CGFloat, maxW: CGFloat) -> some View {
-        let aspect: CGFloat = wideArt ? 16.0 / 9 : st.target.source == .mint ? 1 : 2.0 / 3
-        var h = maxH
-        var w = h * aspect
-        if w > maxW { w = maxW; h = w / aspect }
+        let size = Self.cardSize(wide: wideArt, mint: st.target.source == .mint, maxH: maxH, maxW: maxW), w = size.width, h = size.height
         return ZStack(alignment: .bottom) {
             Group {
                 if let i = st.target.image { i.resizable().scaledToFill() }
@@ -1060,10 +1066,10 @@ struct TitlePage: View {
         if let a = st.about ?? st.item.about, !a.isEmpty { return a }
         return nil
     }
-    // `about` false where the page shows it beside the card (open upright): never the same words twice.
-    @ViewBuilder func details(about: Bool = true) -> some View {
+    // `beside`: the page shows About and "Resumes at" beside the card (open upright): never the same words twice.
+    @ViewBuilder func details(beside: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            resumeLine
+            if !beside { resumeLine }
             // A show: which episode the card carries, and the way to another, first under the card (12-16 reviews: the
             // episodes sat under the whole stream list, and nothing said the card's episode could change). It opens the
             // seasons and episodes in place; a pick closes it.
@@ -1086,7 +1092,7 @@ struct TitlePage: View {
                     Group { streamList }.animation(Arrives.fade, value: st.streams.isEmpty)
                 }
 
-                if about, let a = aboutWords {
+                if !beside, let a = aboutWords {
                     SectionTitle("About").padding(.top, 24).id("about")
                     Group { Blurb(text: a).id(a).transition(Arrives.transition) }.animation(Arrives.fade, value: a)
                 }

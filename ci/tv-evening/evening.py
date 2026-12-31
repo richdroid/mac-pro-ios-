@@ -275,7 +275,52 @@ def lockcard():  # locked with an episode on: the card there, and the island
     if b: r = sh(HUB, U, 'press', b.group(1).strip()); f.say('locked', r.stdout.strip()[-200:], r.stderr.strip()[-200:]); time.sleep(5); sh(HUB, U, 'press', b.group(1).strip()); f.say('and lit'); time.sleep(8)
     else: f.say('NOT locked: no such button')
     f.end()
-ALL = dict(off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
+W, H = dict(openup=(669, 951), closed=(466, 678), open=(951, 669))[POSE]
+def rolled(f, name, r):  # the tab in front, tapped by a thumb that rolls that many points
+    c = f.find(f'^{name}$', top=.5 if POSE != 'open' else 0); c.sort(key=lambda e: max(float(e[2]), float(e[3])))
+    if not c: return f.say('NOT found: tab', name)
+    x, y = float(c[-1][2]), float(c[-1][3]); f.say(f'TAB {name}, the thumb rolls {r} pt'); hub('path', f'{x:.4f}', f'{y:.4f}', '0.03', f'{x + r / W * .7:.4f}', f'{y - r / H * .7:.4f}', '0.09', '0'); time.sleep(2.5)
+def closes():  # the list of episodes opened and closed: by picking one, by the one he is on, by its key; at its top and further down
+    get('/reset'); f = Film('23-closes'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2)
+    for why, how in (('another picked', '^10. Low Water'), ('the one he is on', '^10. Low Water'), ('its key', '^Close episodes')):
+        f.tap('^Episodes$', rest=2.5); f.screen('open'); f.tap(how, rest=2.5, **({} if 'Close' in how else dict(foot=.92))); f.screen('closed by ' + why)
+    f.tap('^Episodes$', rest=2); f.scroll(up=False); f.scroll(up=False); f.screen('further down it'); f.tap('^Close episodes', rest=2.5); f.screen('closed from there'); f.end()
+def seasons():  # a long season to its end, and another season from there; the same on the Remote
+    get('/reset'); get('/set?play=S2E9'); f = Film('24-seasons'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2); f.tap('^Episodes$', rest=2.5)
+    for i in range(5): f.scroll(up=False)
+    f.screen('its last episodes: the seasons in sight'); f.tap('^Season 3', rest=2.5); f.screen('Season 3'); f.tap('^Season 1', rest=2.5); f.screen('Season 1'); f.tap('^Close episodes', rest=2.5)
+    f.tab('Remote', 3); f.tap('^Episodes, S2', rest=3); f.screen("the Remote's list"); f.tap('^Season 3', rest=2.5); f.screen("the Remote's Season 3"); f.end()
+def streams():  # four streams, then nine; coming fast, then after 3 s; the last one brought up over the bar
+    get('/reset'); f = Film('25-streams'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=.1, top=.2); f.wait('1080p', 8); time.sleep(3); f.screen('four streams at rest')
+    f.scroll(up=False); f.screen('four, scrolled to the end'); get('/set?many=9'); get('/set?streams=3'); f.scroll(); f.tap('^(Back|Watch)$', rest=2.5, foot=.2)
+    e = f.find('^The Night Ferry', top=.2)
+    if e: f.touch(e[0]); f.say('the film opened, its streams 3 s away')
+    f.wait('1080p', 9); time.sleep(3); f.screen('nine streams at rest'); f.tap('more', most=2, rest=2, top=.3); f.scroll(up=False); f.scroll(up=False); f.screen('nine, scrolled to the end'); f.end()
+def calloff():  # a throw called off by pulling the lip down: from the shelf, from the page; and the next one plays
+    get('/reset'); f = Film('26-calloff'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); y0 = dict(openup=.135, closed=.066, open=.055)[POSE]
+    def off(why):
+        l = f.wait('^TV: .*(Sending|Starting|Loading|Opening)', 2); y = float(l[3]) if l else y0; f.say('pulls the lip down'); f.drag(.35, y, .35, y + .12, .18, 0); f.screen(why)
+        time.sleep(9); f.screen('nine seconds on: nothing plays')
+    e = f.find('^' + NEXT, top=.2)[0]; f.flick(e[2], e[3]); off('called off from the shelf')
+    f.tap('^' + NEXT, rest=3, top=.2); f.flick(*big(f)); off('called off from its page')
+    f.flick(*big(f)); f.wait('Sending|Starting|Loading|Opening', 3); f.wait('^Pause$', 14); time.sleep(2); f.screen('the very next one plays'); f.end()
+def removes():  # songs swiped out of Up next: a long swipe, a short one and its key; gone, and still gone after the next readings
+    get('/reset'); get('/set?song=0'); f = Film('27-removes'); f.launch(2); f.wait('^Pause$', 25); time.sleep(5); f.tap('^Up next', rest=3); f.screen('Up next')
+    for name, far in (('Fourth Wall', .5), ('Sixth Sense', .16)):
+        e = f.wait('^' + name, 4)
+        if not e: continue
+        x = min(.9, float(e[2]) + min(.18, float(e[4]) * .3)); f.say('swipes', name, 'to the left'); f.drag(x, e[3], max(.03, x - far), e[3], .25, 0); time.sleep(1.2)
+        if far < .3: f.screen('open on Remove'); f.tap('^Remove$', most=3, rest=1.5)
+        f.screen(name + ' removed'); time.sleep(8); f.screen('and after the next readings')
+    f.end()
+def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open and again at its foot; Search's long results; Music with Up next open
+    get('/reset'); get('/set?song=0'); f = Film('28-tabs'); f.launch(3); f.wait(NEXT, 25); time.sleep(4)
+    for r in (8, 14, 24):
+        f.tap('^' + NEXT, rest=3, top=.2); rolled(f, 'Watch', r); f.screen(f'{r} pt: the page closed?')
+        f.scroll(up=False); f.scroll(up=False); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
+    f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.scroll(up=False); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
+    f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
+ALL = dict(closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
 for p in PARTS or ALL:
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)
