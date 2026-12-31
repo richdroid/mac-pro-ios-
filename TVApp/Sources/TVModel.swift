@@ -143,6 +143,7 @@ final class TVModel {
         let now = Date()
         if failingSince == nil { failingSince = now }
         if now.timeIntervalSince(failingSince!) >= Self.unreachableAfter, now.timeIntervalSince(foregroundAt) >= Self.settleAfterForeground { reachable = false }
+        screenFollows()
     }
     var watchlist: [Film] = []
     var friends: [Film] = []
@@ -1515,6 +1516,12 @@ final class TVModel {
             Task { [weak self] in
                 while !Task.isCancelled {
                     if let self, self.mirrorLive, self.mirrorViewers > 0 {
+                        // Out of reach there is no screen to show, and the picture is covered: neither is asked for.
+                        if Self.tvOut(self), !self.turnScreen {
+                            #if os(iOS)
+                            self.live.stop()
+                            #endif
+                        } else
                         // The film's poster stands in for it, and a frame from before it started mustn't show after.
                         // Nor does the box record its screen during a film: it's black anyway, and the box is small.
                         if self.filmOnScreen, !self.turnScreen {
@@ -1586,8 +1593,35 @@ final class TVModel {
     // The live stream started early, as the Remote comes up, so its first picture is there by the time it's looked at.
     func warmMirror() {
         #if os(iOS)
-        if mirrorLive && !filmOnScreen && !flickHandoff && !remoteWarming { live.start(url("/api/tv/screen-live")) }
+        if ScreenRule.runs(on: mirrorLive, film: filmOnScreen, out: Self.tvOut(self), returning: turnScreen), !flickHandoff, !remoteWarming { live.start(url("/api/tv/screen-live")) }
         #endif
+    }
+    // The TV going out of reach, or back. Gone: the live screen stops there and then, and once the cover over the picture is
+    // whole its last frame and the last still are let go. Back: it runs again; the reading that has the TV back has waited for
+    // its first picture (turnHolds), so what comes up from under the cover is the TV as it is.
+    @ObservationIgnored private var screenOut = false
+    @ObservationIgnored private var screenGoes: Task<Void, Never>?
+    private func screenFollows() {
+        #if os(iOS)
+        let out = Self.tvOut(self)
+        guard out != screenOut else { return }
+        screenOut = out
+        screenGoes?.cancel(); screenGoes = nil
+        PicLog.note(out ? "the TV is out: live screen stopped" : "the TV is back: live screen \(liveShowing ? "showing" : "on its way")")
+        guard out else { if mirrorViewers > 0 { warmMirror() }; return }
+        live.stop()
+        screenGoes = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard let self, !Task.isCancelled, Self.tvOut(self), !self.turnScreen else { return }
+            self.live.forget()
+            if self.mirrorStore.image != nil { self.mirrorStore.set(nil) }
+        }
+        #endif
+    }
+    // The Mac heard from again after being out of reach: said in the same step as the reading it brought, whether that
+    // landed at once or waited for its picture.
+    private func macBack() {
+        if !reachable { reachedAt = Date(); reachable = true }
     }
     // The Remote's picture of the TV coming on and off the screen.
     func mirrorShown(_ on: Bool) {
@@ -1638,7 +1672,6 @@ final class TVModel {
         }
         let wasFailing = failingSince != nil
         failingSince = nil; heardAt = Date()
-        if !reachable { reachedAt = Date(); reachable = true }
         // Which kind of Mac this is, by its own word in every reading (TVBridge.saysGot).
         TVBridge.saysGot = s.got == true
         if s.online { tvReadAt = askedAt; onlineHeardAt = Date(); decidePower(s) } else { offReadAt = askedAt }
@@ -1662,7 +1695,7 @@ final class TVModel {
         // Polled while a page is moving: kept until it settles (releaseHeld), so nothing changes height under his finger.
         // Never the first answer since launch (every page is waiting on it), and never one with nothing shown yet.
         // Nor while a press waits for the TV's answer: this may be it.
-        if polled, !unchanged, !staleStatus, status != nil, s != status, powerAsk == nil, skipping == nil, ScrollHold.holding { SwipeLog.note("status held"); heldStatus = (d, s); return }
+        if polled, !unchanged, !staleStatus, status != nil, s != status, powerAsk == nil, skipping == nil, ScrollHold.holding { SwipeLog.note("status held"); heldStatus = (d, s); macBack(); screenFollows(); return }
         if heldStatus != nil { heldStatus = nil; SwipeLog.note("held status landed") } else if !unchanged, s != status { SwipeLog.note("status landed") }
         Timing.measure("publish status") { publish(s, data: d) }
     }
@@ -1787,7 +1820,9 @@ final class TVModel {
         // once its picture and wall are in hand, or after 1.2 s with the title standing in, as every turn does.
         let cold = staleStatus && status != nil
         let key = faceShown(s)
-        guard starting == nil, status != nil, s.online, cold || (!staleStatus && shownFace != key) else {
+        // The TV back, whatever is on it: the page turns from out of reach in one step, with its picture.
+        let back = Self.tvOut(self)
+        guard starting == nil, status != nil, s.online, cold || back || (!staleStatus && shownFace != key) else {
             // Back to what's shown, or nothing to wait for: anything held is out of date.
             turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""; turnEnded()
             return false
@@ -1801,7 +1836,7 @@ final class TVModel {
         // its time. Landed at once, the wall cleared and the transport dimmed in the reading's frame while the picture still
         // showed Heat and only turned a step later (gate A on r14, A: film to home, folded 32.412-32.698 s, upright 17.908 s).
         // Not when it goes black: there is no frame to wait for, and nothing of the screen is shown.
-        let screen = !Self.isBlack(s) && needsScreen(key, cold: cold)
+        let screen = needsScreen(key, black: Self.isBlack(s), cold: cold)
         // Opening, only a missing picture holds the first reading (at most 0.6 s): its wall follows by itself, fading, and
         // every page is waiting on that reading.
         // Except the first reading turning what's on (a kept song's cover to the home screen): it goes through the turn too,
@@ -1848,7 +1883,7 @@ final class TVModel {
             // all of the first reading's 0.6 s, and the reading landed with the title card standing in, the still cutting in
             // over it 0.2 s later (r16 remote-cycle folded: "main stuck 997 ms", "turn land after 974 ms without its picture",
             // 13.588 -> 13.800 s). Each wait counts at most 50 ms, and the whole is never more than twice the time allowed.
-            let cap = cold ? 0.6 : 1.2, hardStop = Date().addingTimeInterval(cap * 2)
+            let cap = cold && !back ? 0.6 : 1.2, hardStop = Date().addingTimeInterval(cap * 2)
             var spent = 0.0, last = Date()
             // In hand counts as soon as it is, not only once the fetches' group has ended: the wall's colour is worked out
             // off the main thread after its picture is ready, and a main thread stuck for a second held that end past the
@@ -1884,10 +1919,12 @@ final class TVModel {
     // The first reading after opening too, on the Remote, whatever the picture has said yet about being on screen (gate A on
     // r25, A3: opened on a kept film with the TV on its home screen, the wall and keys turned 0.26-0.34 s before the picture
     // and title, and upright the picture then cut in; the first reading took no hold for the screen).
-    private func needsScreen(_ next: String, cold: Bool = false) -> Bool {
+    private func needsScreen(_ next: String, black: Bool, cold: Bool = false) -> Bool {
         #if os(iOS)
         guard mirrorLive, mirrorViewers > 0 || (cold && tab == 0), !flickHandoff, !remoteWarming || cold, standInNow == nil,
-              Self.screenFace(next), let was = shownFace, !Self.screenFace(was) else { return false }
+              let was = shownFace else { return false }
+        let from = Self.screenFace(was), to = Self.screenFace(next), out = Self.tvOut(self)
+        guard ScreenRule.waits(screen: to, black: black, fromScreen: from, out: out, showing: false) else { return false }
         if liveShowing {
             if cold { HitchLog.shared.note("first reading: the live screen is already showing"); PicLog.note("first reading: the live screen is already showing") }
             return false
@@ -1912,7 +1949,7 @@ final class TVModel {
         if !s.online, let old = status, old.online, !staleStatus, ReachRule.holdsBlip(sinceOnline: Date().timeIntervalSince(tvReadAt)) {
             let since = offlineSince ?? Date()
             offlineSince = since
-            if Date().timeIntervalSince(since) < 8 { return }
+            if Date().timeIntervalSince(since) < 8 { macBack(); screenFollows(); return }
         } else if s.online { offlineSince = nil }
         // Landed quietly with a tab change (releaseHeldQuietly): no turn to watch on a tab he is only now arriving on. Any
         // turn under way gives way to it, and a picture not yet in hand has the title standing in, as a turn that ran out.
@@ -1923,7 +1960,9 @@ final class TVModel {
             if turnBare != bare { turnBare = bare }
         } else if !turnPass, holdsMidTurn(s, d) { return }
         // The same reading again can still turn the face, when the song it names has run past its end since.
-        else if (d != lastStatusBytes && s != status) || (!staleStatus && shownFace != faceShown(s)), turnHolds(s, d) { return }
+        else if (d != lastStatusBytes && s != status) || (!staleStatus && shownFace != faceShown(s)) || (s.online && Self.tvOut(self)), turnHolds(s, d) { return }
+        macBack()
+        defer { screenFollows() }
         let unchanged = d == lastStatusBytes && status != nil
         lastStatusBytes = d
         #if os(iOS)
@@ -2058,6 +2097,7 @@ final class TVModel {
     // A still of the TV's screen. After a key, the first one taken after it, so the press shows rather than the frame
     // from before it.
     func loadMirror(after: Date? = nil) async {
+        guard !Self.tvOut(self) || turnScreen else { return }
         guard let u = url("/api/tv/shot" + (after.map { "?after=\(Int($0.timeIntervalSince1970 * 1000))" } ?? "")) else { return }
         var r = URLRequest(url: u); r.timeoutInterval = 10; r.cachePolicy = .reloadIgnoringLocalCacheData
         guard let (d, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { return }
@@ -2066,6 +2106,8 @@ final class TVModel {
         // of a second blocked every 1.5 s while the still mirror ran (profiled 2026-11-06), the stall under the flick's
         // catch and much of "the app is SLOW".
         guard let i = await Task.detached(priority: .userInitiated, operation: { Self.decoded(d) }).value else { return }
+        // Taken before the TV went, and only here now.
+        if Self.tvOut(self), !turnScreen { return }
         mirrorStore.set(i)
         mirrorStore.keep(d)
     }

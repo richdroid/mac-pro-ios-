@@ -249,6 +249,18 @@ enum OutRule {
     static func doubted(missed: Bool, offline: Bool, asking: Double?) -> Bool { missed || offline || (asking ?? 0) > slow }
 }
 
+// The TV's own screen on the Remote: when it is fetched and drawn, and when a reading waits for its first picture.
+enum ScreenRule {
+    // Not under a film's poster, and not while the TV is out: the picture is covered then, and it was decoded and drawn under
+    // the cover all the while. `returning`: a reading that has the TV back is waiting for it.
+    static func runs(on: Bool, film: Bool, out: Bool, returning: Bool) -> Bool { on && (returning || (!film && !out)) }
+    // A reading that turns the picture to the TV's screen, from a poster or from the cover of a TV that was out, lands with the
+    // screen's first picture in hand. Never for a TV that is asleep or on another input: there is none to wait for.
+    static func waits(screen: Bool, black: Bool, fromScreen: Bool, out: Bool, showing: Bool) -> Bool {
+        screen && !black && (!fromScreen || out) && !showing
+    }
+}
+
 // The source an episode played from, found again in the next one's list: the same release from the same add-on, else the
 // same add-on at the same size, else none (the best is taken, as for any episode).
 enum SourceRule {

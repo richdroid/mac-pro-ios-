@@ -24,7 +24,7 @@ const LOG = '/tmp/tv-evening.log';
 const SHOW = 'tt1234567', SONGS = ['First Light', 'Second Wind', 'Third Rail', 'Fourth Wall', 'Fifth Season', 'Sixth Sense of Direction', 'Seventh Wave', 'Eighth Note'];
 const STREAMS = [['1080p', 3.2, ''], ['1080p', 1.4, ''], ['4K', 18.4, 'HDR'], ['720p', 0.9, '']].map(([quality, gb, hdr], n) => ({ token: 's' + n, addon: 'Sample addon', name: quality, description: 'Sample.Film.2024.' + quality + '.WEB-DL.x264', quality, hdr, gb, instant: n < 3 }));
 const LEN = { film: 6000000, ep: 2700000, song: 200000 };
-module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
+module.exports = ({ tvStatus, posterFor, artFor, stillFor, screen }) => {
   let E;
   const fresh = () => ({ screen: 'on', app: 'com.google.android.tvlauncher', video: null, music: null, queue: [], modes: { shuffle: 0, repeat: 0 }, dead: 0, start: null, refuse: 0,
     cont: [{ title: 'Harbour Lights', imdb: SHOW, video: [2, 9], progress: 0.34 }, { title: 'The Night Ferry', imdb: 'tt7654321', progress: 0.5 }, { title: 'Paper Town', imdb: 'tt7654322', progress: 0.2 }] });
@@ -62,7 +62,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
     if (path === '/reset') { E = fresh(); try { fs.unlinkSync(LOG); } catch {} log('reset'); return json({ ok: true }, 0); }
     if (path === '/set') {
       log('set', Object.fromEntries(P));
-      if (P.has('outage')) { E.dead = now + P.get('outage') * 1000; s.end('{}'); return true; }
+      if (P.has('outage')) { E.cold = true; E.dead = now + P.get('outage') * 1000; s.end('{}'); return true; }
       if (P.has('left') && E.video) { E.video.pos = E.video.len - P.get('left') * 1000; E.video.at = now; }
       if (P.has('screen')) { E.screen = P.get('screen'); if (E.screen === 'asleep') { keep(E.video); E.video = null; E.app = 'com.google.android.tvlauncher'; if (E.music) { settle(E.music); E.music.playing = false; } } }
       if (P.has('refuse')) E.refuse = +P.get('refuse');
@@ -73,12 +73,19 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       const on = /^S(\d+)E(\d+)$/.exec(P.get('play') || '');
       if (on) put('Harbour Lights', SHOW, [+on[1], +on[2]], +(P.get('at') || 0.34));
       if (P.has('song')) song(+P.get('song'));
-      if (P.has('tv')) { E.gone = P.get('tv') === 'on' ? 0 : P.get('tv') === 'off' ? now - 1e6 : now; E.took = P.get('tv') !== 'going'; if (E.gone) E.start = null; }
-      if (P.has('hang')) { E.hang = P.get('hang') !== '0'; if (!E.hang) (E.hung || []).splice(0).forEach(x => x.destroy()); }
+      if (P.has('tv')) { E.cold = true; E.gone = P.get('tv') === 'on' ? 0 : P.get('tv') === 'off' ? now - 1e6 : now; E.took = P.get('tv') !== 'going'; if (E.gone) E.start = null; }
+      if (P.has('hang')) { E.cold = true; E.hang = P.get('hang') !== '0'; if (!E.hang) (E.hung || []).splice(0).forEach(x => x.destroy()); }
       if (P.has('late')) { E.late = P.get('late') !== '0'; if (!E.late) (E.held || []).splice(0).forEach(f => f()); }
       const w = /^S(\d+)E(\d+)$/.exec(P.get('watched') || '');
       if (w) { E.cont = E.cont.filter(c => c.imdb !== SHOW); E.cont.unshift({ title: 'Harbour Lights', imdb: SHOW, video: [+w[1], +w[2]], progress: 0.12 }); }
       s.end('{}'); return true;
+    }
+    // The TV's screen, live: who asks and lets go is written down. It runs on even while the TV is gone (a real one falls silent),
+    // so an app that goes on drawing it is caught. After a return its first picture takes 0.7 s, as a recording begun from nothing.
+    if (path === '/api/tv/screen-live' && now >= E.dead && !E.hang) {
+      log('screen asked'); s.on('close', () => log('screen let go'));
+      if (!E.cold) return false;
+      setTimeout(() => { if (!s.destroyed) screen(q, s); }, 700); return true;
     }
     if (now < E.dead && path !== '/api/tv/applied') { s.destroy(); return true; }
     if (E.hang) { if (q.method === 'POST') read(() => {}); (E.hung = E.hung || []).push(s); return true; }

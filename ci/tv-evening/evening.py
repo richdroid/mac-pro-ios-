@@ -313,6 +313,18 @@ def freeze():  # the TV out and known to be: three dimmed keys, and what the app
     try: open(f'{OUT}/beat.log', 'w').write(f'film from {f.t0:.2f}, declared out at {known:.2f}\n' + open(f.box + 'beat.txt').read())
     except OSError: f.say('no lines from the app')
     f.end()
+def returns():  # the home screen on the Remote; the TV out and back, the Mac silent and back, and back with an episode on by then
+    get('/reset'); f = Film('31-returns'); f.launch(0); f.wait('^Home$', 25); time.sleep(8); f.screen('the TV on its home screen')
+    for who, go, come in (('the TV', '/set?tv=off', '/set?tv=on'), ('the Mac', '/set?hang=1', '/set?hang=0'), ('the TV, an episode on when it returns,', '/set?tv=off', '/set?tv=on')):
+        get(go); f.say(who, 'goes'); f.wait('Can.t reach the TV', 60); time.sleep(4); b = beats(f); time.sleep(4); c = beats(f)
+        if b and c and c[-1][0] > b[-1][0]: d = c[-1][0] - b[-1][0]; f.say(f'known to be out, over {d:.1f} s: main thread busy {(c[-1][2] - b[-1][2]) / d:.1%}, the app {(c[-1][3] - b[-1][3]) / d:.1%}')
+        for k in ('^Home$', '^Up$'): f.tap(k, most=3, rest=1.5)
+        f.screen('out')
+        if 'episode' in who: get('/set?play=S2E9')
+        get(come); f.say(who, 'is back'); time.sleep(7); f.screen('back')
+    try: f.say('the TV’s live screen:', ' | '.join(f'{float(l.split(" ", 1)[0]) - f.t0:.2f} {l.split(" ", 1)[1]}' for l in open('/tmp/tv-evening.log').read().splitlines() if ' screen ' in l or ' set ' in l))
+    except OSError: pass
+    f.end()
 def gonemusic():  # the same on Music
     get('/reset'); get('/set?song=0'); f = Film('17-gonemusic'); f.launch(2); f.wait('^Pause$', 25); time.sleep(6); f.screen('Music, a song on')
     get('/set?tv=going'); f.say('the TV is gone'); f.tap('^Pause$', rest=0); said(f, 'pause pressed'); follow(f, SAYS + '|^Pause$|^Play$', 2.5)
@@ -410,7 +422,7 @@ def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open a
         f.scroll(up=False); f.scroll(up=False); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
     f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.scroll(up=False); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
-ALL = dict(freeze=freeze, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
+ALL = dict(freeze=freeze, returns=returns, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
 for p in PARTS or [k for k in ALL if k != 'freeze']:
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)

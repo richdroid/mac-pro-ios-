@@ -1823,7 +1823,8 @@ private struct ScreenPicture: View {
         // The live screen over the kept screenshot on the turn's curve, moved frame by frame as the picture's own turns are:
         // a 0.2 s ease-out replaced an old screenshot in about two recorded frames on opening (gate A on r26, note: midturn
         // upright 9.37-9.82 s, cycle upright 9.2 s). The screenshot stays under it until the curve is over (liveIn).
-        .animation(PictureTurn.curve, value: live.showing)
+        // Back from out of reach it comes in under the cover, whole at once, and the cover then goes from over it.
+        .animation(TVModel.tvOut(model) ? nil : PictureTurn.curve, value: live.showing)
         // Each return to the Remote counts as a showing, the tab being kept rather than shown afresh: the frame kept from a
         // moment ago is up bright at once, not dimmed as old.
         .onScreen { on in if on { shownAt = Date(); liveIn = live.showing } }

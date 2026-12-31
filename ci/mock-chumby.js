@@ -549,7 +549,7 @@ function tvRoute(q, s) {
     return;
   }
   // /evening: a TV that lives, for the evening's films (ci/tv-evening/scene.js).
-  if ((tvRoute.evening = tvRoute.evening || require('./tv-evening/scene.js')({ tvStatus, posterFor, artFor, stillFor }))(q, s)) return;
+  if ((tvRoute.evening = tvRoute.evening || require('./tv-evening/scene.js')({ tvStatus, posterFor, artFor, stillFor, screen: tvPose }))(q, s)) return;
   if (tvPose(q, s)) return;
   const scene = (q.url.match(/^\/(stremio|youtube|ending|longabout)(?=\/)/) || [])[1];
   if (scene) q.url = q.url.slice(scene.length + 1);

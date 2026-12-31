@@ -76,6 +76,14 @@ final class LiveMirror: ObservableObject {
         generation += 1
         if showing { heldAt = Date(); showing = false }
     }
+    // The TV has gone, and the picture is covered: its last frame is let go, on the layer too, so that nothing from before is
+    // there to show when it comes back.
+    func forget() {
+        guard !showing else { return }
+        heldAt = nil
+        if stalled { stalled = false }
+        layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+    }
     // A key was pressed on the TV. A still TV sends nothing, so silence alone can't say the stream has died, but a press
     // answers within a fifth of a second (measured 2026-11-05, half a second for the first after a pause). Nothing within
     // 1.5 s: the picture is no longer the TV's, so it's marked as kept rather than live (the stills take over at once) and

@@ -441,5 +441,18 @@ do {
     check(!e(true, false, 2_690_000, 2_700_000), "paused ten seconds from the end: a pause")
     check(!e(true, true, 2_700_000, 2_700_000) && !e(false, false, 6_000_000, 6_000_000) && !e(true, false, 0, 0), "playing, a film, or no length known: as the TV says")
 }
+// The TV's own screen (ScreenRule): never fetched under the cover of a TV that is out, and there when it comes back.
+do {
+    let runs = ScreenRule.runs, waits = ScreenRule.waits
+    check(runs(true, false, false, false), "a well TV on its home screen: live")
+    check(!runs(true, false, true, false) && !runs(true, true, false, false), "the TV out, or a film's poster up: not fetched")
+    check(runs(true, false, true, true) && runs(true, true, true, true), "the TV back and its reading waiting: started before the page turns")
+    check([true, false].allSatisfy { a in [true, false].allSatisfy { b in [true, false].allSatisfy { c in !runs(false, a, b, c) } } }, "the picture hidden by him: never")
+    check(waits(true, false, true, true, false), "back on the home screen it left: waits for the first picture")
+    check(!waits(true, false, true, true, true), "that picture in hand: lands")
+    check(!waits(true, false, true, false, false), "a well TV, home to home: nothing waits")
+    check(waits(true, false, false, false, false), "a film to the home screen: waits, as before")
+    check(!waits(false, false, true, true, false) && !waits(true, true, true, true, false), "back on a film, or asleep: no screen to wait for")
+}
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
