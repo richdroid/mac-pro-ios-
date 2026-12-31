@@ -413,8 +413,8 @@ struct RingingCard: View {
     }
     var live: Shown? { model.sys.ringing.map { Shown(ring: $0, until: model.snoozeEnds, away: model.unreachable, seen: model.seenAt, at: model.ringBegan) } }
     var shown: Shown? { live ?? frozen }
-    // The key a press is on its way from: that key says so itself, "Stopping…" or "Snoozing…", and the other dims (12-31; his rule of
-    // 12-12). Kept as the card fades, so a Stop that landed never reads "Stop" again on its way out.
+    // The key a press is on its way from: that key says so itself, "Stopping…" or "Snoozing…". Behind a Stop, Snooze dims; Stop never
+    // dims behind a Snooze (12-31: the Chumby can still be ringing for the 15 s that takes, and Stop takes a press all the while). Kept as the card fades, so a Stop that landed never reads "Stop" again on its way out.
     enum Press { case stop, snooze }
     @State private var leavingAs: Press?
     var pressed: Press? {
@@ -531,7 +531,7 @@ struct RingingCard: View {
                             // reads right after pressing was 1.4 to 1 on the light card; 12-31)
                             .glassEffect(.regular.tint(ChumbyPalette.orange.opacity(stopping ? 0.45 : 1)).interactive(), in: Capsule())
                     }
-                    .buttonStyle(.plain).opacity(snoozing && !deaf ? 0.45 : 1).animation(.easeOut(duration: 0.2), value: press)
+                    .buttonStyle(.plain).animation(.easeOut(duration: 0.2), value: press)
                 }
                 .font(.custom("Trebuchet MS", size: 20 * labelScale).weight(.bold))
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { keysWide = $0 }

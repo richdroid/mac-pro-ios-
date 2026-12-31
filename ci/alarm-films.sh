@@ -177,8 +177,8 @@ ks) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the 
 # kn. The same, and the notice that says so is touched: the app opens on the ringing page, with its Stop.
 kn) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; note_; say "the page is $(tail -1 "$(box)/Library/Caches/ring-trace.txt")"; sleep 12; noclip 0;;
 # sn. Out of reach, not yet known to Home (it says so after 25 s): Snooze on its card says it can't reach the Chumby, and the iPhone's alarms
-# keep their times.
-sn) ring his; until_s 20; tap Close; clip 40; until_s 42; down_; until_s 45; finger 'Button "Snooze"'; say "Snooze on the card"; noclip 72; clip 86; noclip 125;;
+# keep their times. Stop pressed while it still says "Snoozing…" (15 s): it takes; one alarm stays, stopped there, and none is left.
+sn) ring his; until_s 20; tap Close; clip 40; until_s 42; down_; until_s 45; finger 'Button "Snooze"'; say "Snooze on the card"; sleep 3; card_stop; noclip 82; clip 88; until_s 130; its_stop "the last"; noclip 146; until_s 330;;
 # x. One touch, then out of reach; the Chumby back while the iPhone's alarm sounds, nobody touching (12-31: that took the alarm down): it
 # sounds on; then a touch gives the page back. y, z. Back the same way, then stopped, or snoozed, on the Chumby itself: the alarm goes.
 # h. Stopped on the Chumby itself, the page up.
@@ -189,7 +189,8 @@ h) ring his; until_s 60; touch_ 0.5 0.12 0.08; clip 96; until_s 100; ctl stop; n
 esac; clear_; }
 
 scene_() { local x=${1%%-*} P=${1#*-}; [ $P = $1 ] && P=up; pose $P; N=$x-$P; say "SCENE $1"
-[ "$PART" = gone ] && { gone_; return; }
+# (B, S: b and s below, among the scenes of a run that films the others)
+case $x in B) x=b; N=b-$P;; S) x=s; N=s-$P;; *) [ "$PART" = gone ] && { gone_; return; };; esac
 case $x in
 # a. The app in front, touched a minute in: Stop slid at 2:10. Upright, past the second backup's time (5 min), all quiet.
 a) ring his; film $N; shots 6 40; until_s 60; touch_ 0.5 0.12 0.08; shots 92; until_s 128; slide; few stopping; shots 150; [ $P = up ] && shots 250 312; cut_;;
@@ -233,7 +234,7 @@ b) ctl new_soon > /tmp/soon; AT=$(python3 -c 'import json;print(int(json.load(op
   for k in 1 2 3; do : > "$(box)/Documents/ci-lose"; sleep 8; grep "MAC test alarms taken away" /tmp/ring-stand.log | awk -v t=$((AT-400)) '$1>t' | grep -q . && break; W=16 open_ -tab 0; done
   W=16 open_ -tab 0; say "364 opened again over what iOS has left: $(grep "ALARMS iOS" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-10)"
   T 400 xcrun simctl install "$DEVICE" "$NEW"; W=16 open_ -tab 0; say "the new build opened: $(grep "ALARMS iOS" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-10)"
-  away; film $N; until_s 91; shots 95; until_s 104; alarm_stop; few stopping; shots 118 160 200; cut_;;
+  away; film $N; until_s 91; shots 95; until_s $((104+M/2)); alarm_stop; few stopping; shots 160 200; cut_;;
 # r. The Mac's quiet push with this build and its alarms lost, the app not opened: in the background, ended by the system, ended by him.
 # (the simulator refuses a push with nothing to show: here it has words, and the same rest)
 r) T 400 xcrun simctl install "$DEVICE" "$HOOK"
