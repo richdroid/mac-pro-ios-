@@ -92,6 +92,30 @@ if [ "$PART" = move ]; then for P in "$@"; do pose $P; keys; done; rm -f dist/*.
 if [ "$PART" = keys ]; then for P in "$@"; do pose $P; STILLS=1; keys; keys big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-k0-stopping" dist/ring-stand.log; exit; fi
 if [ "$PART" = card ]; then for P in "$@"; do pose $P; card; [ $P = folded ] && card big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-away" dist/ring-stand.log; exit; fi
 
+# The changes of 12-31, 1:48 to 2:06 AM, never filmed. The editor (an own alarm) and Just this once (a calendar alarm with a long name),
+# opened, changed, saved, cancelled, the keyboard up; then Tinker after the keyboard; then "Back to" as its card closes. Open flat first.
+snap() { T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$1-$POSE.png > /dev/null 2>&1; say "still $1-$POSE"; }
+rec() { N=$1-$POSE; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3; }
+far() { curl -s "$H/aringrun/ctl?new_longfar" > /dev/null; }
+send() { cp /tmp/ring-stand.log dist/; for f in dist/*-$POSE.mp4; do [ -f $f ] && gh release upload alarm-1230 $f --clobber && rm $f; done
+  (cd dist && zip -qr ../five-$POSE.zip . -i '*.png' '*-swipe.txt' 'ring-stand.log' '*-spots.txt'); gh release upload alarm-1230 five-$POSE.zip --clobber; }
+for P in "$@"; do
+  pose $P; rm -f dist/*.png
+  for M in light dark; do xcrun simctl ui "$DEVICE" appearance $M; far; still editor aringrun 2 editor 10; still editornew live 2 editornew 10; far; still justonce aringrun 0 justonce 11; done; M=; xcrun simctl ui "$DEVICE" appearance light
+  send
+  # the editor: the field touched (the keyboard up), Cancel; the wheel turned and saved
+  far; rec editor; open_ -address $H/aringrun -tab 2 -pose editor; sleep 9; snap editor-open
+  T 60 $D "$DEVICE" --display $(inner) spots > dist/editor-$P-spots.txt 2>&1; press Morning TextField || press Optional || tap Label; sleep 3; snap editor-keyboard
+  tap Done || tap done || tap return; sleep 2; snap editor-keyboard-gone; tap Cancel; sleep 1; snap editor-cancel; press Discard; sleep 4; snap editor-cancelled; end_
+  film editsave late3$P 2 editsavedemo 22
+  # Just this once: ten minutes later and Set; five minutes later and Cancel
+  far; rec justonce; open_ -address $H/aringrun -tab 0 -pose justonce; sleep 10; snap justonce-open; T 60 $D "$DEVICE" --display $(inner) spots > dist/justonce-$P-spots.txt 2>&1
+  tap "Ten minutes later"; sleep 2; snap justonce-changed; tap Set; sleep 1; snap justonce-setting; sleep 7; snap justonce-set; end_
+  far; rec justcancel; open_ -address $H/aringrun -tab 0 -pose justonce; sleep 10; tap "Five minutes later"; sleep 2; tap Cancel; sleep 3; snap justonce-cancelled; end_
+  send
+done
+for P in "$@"; do pose $P; rm -f dist/*.png; film typing live 4 typing 22; film backusual livepin$P 0 backusualdemo 34; send; done
+ls -l dist; grep -q "end backusual" dist/ring-stand.log; exit
 for P in "$@"; do
   pose $P
   # B1. A change that the Chumby takes 11 s, then 20 s, to answer; moved for one ring; the same with one failure.
