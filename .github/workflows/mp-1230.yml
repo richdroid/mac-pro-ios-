@@ -1,0 +1,59 @@
+name: Mac Pro films, one list (mp-1230)
+# Branch-only: ci/jail-films.sh in the three postures, open upright first, a machine each; the build before beside this one.
+on:
+  push:
+    branches: [mp-1230]
+permissions:
+  contents: write
+concurrency:
+  group: mp-1230
+  cancel-in-progress: true
+jobs:
+  films:
+    runs-on: xcode-27
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        posture: [portrait, folded, open]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The build before
+        run: |
+          git fetch -q --depth 1 https://github.com/richdroid/mac-pro-ios-.git e78d162e811c0facd430acdb80a5e47d7dd0d811
+          mkdir before && git archive FETCH_HEAD | tar -x -C before
+      - name: Build both for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          brew install xcodegen
+          for t in . before; do
+            (cd $t && swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets && xcodegen generate \
+              && xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Release -sdk iphonesimulator -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build) 2>&1 | tee -a dist/build.log | tail -1
+          done
+      - name: Build notes on a failure
+        if: failure()
+        run: grep -E "error:" dist/build.log | sort -u | head -40 | tee dist/build-notes.txt || true
+      - name: Films
+        continue-on-error: true
+        timeout-minutes: 125
+        env:
+          MP_SET: jail
+          APP: build-sim/Build/Products/Release-iphonesimulator/MacPro.app
+          BEFORE: before/build-sim/Build/Products/Release-iphonesimulator/MacPro.app
+        run: ci/mp-films.sh ${{ matrix.posture }}
+      - name: Publish
+        if: always()
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+          P: ${{ matrix.posture }}
+        run: |
+          (cd dist && zip -qr ../logs-$P.zip . -i '*.log' '*.txt'; zip -qr ../stills-$P.zip . -i '*.png'; zip -qr ../films-$P.zip . -i '*.mp4')
+          { echo "$GITHUB_SHA $P ${{ job.status }}"; ls -l *-$P.zip; } > status-$P.txt
+          gh release view mp-1230 >/dev/null 2>&1 || gh release create mp-1230 --target "$GITHUB_SHA" --prerelease --title "Films (mp-1230)" --notes "Branch-only logs and films. Not a build to install." || true
+          for f in logs-$P.zip stills-$P.zip films-$P.zip status-$P.txt; do
+            for i in 1 2 3; do gh release upload mp-1230 "$f" --clobber && break; sleep 15; done
+          done

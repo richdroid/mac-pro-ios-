@@ -813,6 +813,7 @@ struct PaneHeading: View {
     var body: some View {
         HStack(alignment: .center) {
             Text(title).font(.largeTitle.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
+                .notesPlace(shown ? "name" : "")
             Spacer(minLength: 8)
         }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1085,6 +1086,7 @@ struct Screen<Content: View>: View {
     func paneTitle(_ side: Side) -> some View {
         HStack(alignment: .center) {
             Text(title).font(.largeTitle.weight(.bold)).lineLimit(1)
+                .notesPlace(side == .right ? "" : "name")
             Spacer(minLength: 8)
         }
             .frame(maxWidth: .infinity, alignment: .leading)
