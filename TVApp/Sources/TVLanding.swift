@@ -60,6 +60,9 @@ enum LandRule {
 // know, as a fact: Tailscale, when this phone has no way onto the Mac's network now.
 enum FailWords {
     static func page(unreached: Bool, tailscaleMissing: Bool) -> String? { unreached && tailscaleMissing ? "This phone isn’t on Tailscale." : nil }
+    // Something refused: by the TV, or only because it isn't there. It isn't while a reading says so or fails, or once that has
+    // been said and nothing has been heard of it since: one state, one wording, not a second one for the next press.
+    static func unreached(missing: Bool, saidAt: Double?, heardAt: Double) -> Bool { missing || (saidAt ?? -.infinity) > heardAt }
 }
 // What may still be sent for a throw after its first send. The first leaves in the release, and is him. Anything after it
 // (the line lost, a list gone stale, the Mac asked how it went) is the phone's own doing, and only while the throw is

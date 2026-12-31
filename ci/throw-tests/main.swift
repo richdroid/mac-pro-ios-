@@ -219,6 +219,8 @@ for d in [ThrowRules.flightMin, 0.25, 0.35, ThrowRules.flightMax] {
 // A throw that failed with "Try again" on the lip: the page says nothing to do beside it.
 check(FailWords.page(unreached: false, tailscaleMissing: false) == nil && FailWords.page(unreached: true, tailscaleMissing: false) == nil && FailWords.page(unreached: false, tailscaleMissing: true) == nil,
       "one failure, one instruction: the lip's")
+check(FailWords.unreached(missing: true, saidAt: nil, heardAt: 50) && FailWords.unreached(missing: false, saidAt: 60, heardAt: 50), "a press refused by a TV that is gone, or said to be a moment ago: the same words as before")
+check(!FailWords.unreached(missing: false, saidAt: nil, heardAt: 50) && !FailWords.unreached(missing: false, saidAt: 40, heardAt: 50), "a TV heard from since, or never missed: it refused, and that is what is said")
 if let w = FailWords.page(unreached: true, tailscaleMissing: true) { check(!["flick", "again", "check", "try"].contains { w.lowercased().contains($0) }, "the page's one word beside it is a fact, not another thing to do (\(w))") } else { check(false, "Tailscale missing is said") }
 // A thrown row is the card from its first frame, in the card's own shape: taller than the row was, at least half its size, never over it.
 for (row, card) in [(CGSize(width: 387, height: 60), CGSize(width: 169, height: 254)), (CGSize(width: 340, height: 60), CGSize(width: 187, height: 280)), (CGSize(width: 600, height: 60), CGSize(width: 260, height: 390)),

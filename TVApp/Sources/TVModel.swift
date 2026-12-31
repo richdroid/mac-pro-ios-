@@ -703,7 +703,7 @@ final class TVModel {
     // went, with the error's haptic. Nothing is set apart: the stream is as good as it was.
     func startUnreached() { startStopped(Self.unreachedWord, unheard: true) }
     // Short enough to stand whole beside its key on the folded lip (gate B on r34, H6: "Can’t reach the TV right n…").
-    static let unreachedWord = "Can’t reach the TV"
+    static let unreachedWord = "Can’t reach the TV", refusedWord = "The TV didn’t get that"
     // The Mac was reached and the TV was not, or the line was lost after the start began: the Mac's own reason in his
     // terms. No stream is at fault; the same throw is the way on.
     func startTVDown(_ reason: String?) { startStopped(Self.downWord(reason), unheard: reason == nil) }
@@ -939,7 +939,7 @@ final class TVModel {
                     // glyph goes back at once.
                     if playHeld?.at == pressed { playHeld = nil }
                     playAsked = nil
-                    say("The TV didn’t get that"); Haptic.fire(.warn)
+                    say(Self.refusedWord); Haptic.fire(.warn)
                     return
                 }
                 key("resume")
@@ -2184,7 +2184,12 @@ final class TVModel {
             recommended = r.films.map { Film(slug: $0.slug, title: $0.title, year: $0.year, poster: $0.art, note: $0.why, imdb: $0.imdb) }
         }
     }
-    func say(_ t: String) {
+    // When the TV was last said to be out of reach in a note.
+    @ObservationIgnored private var saidOutAt: Date?
+    func say(_ words: String) {
+        let gone = words == Self.refusedWord && FailWords.unreached(missing: failingSince != nil || offlineSince != nil || Self.tvOut(self), saidAt: saidOutAt?.timeIntervalSince1970, heardAt: onlineHeardAt.timeIntervalSince1970)
+        let t = gone ? Self.unreachedWord : words
+        if t == Self.unreachedWord { saidOutAt = Date() }
         // The lip and the page say that already: never a second time over them.
         if t == Self.unreachedWord, Self.tvOut(self) { HandLog.note("not said twice: " + t); return }
         toast = t
@@ -2267,7 +2272,7 @@ final class TVModel {
                 if let skip { self.undoSkip(skip) }
                 if let power, self.powerAsk?.at == power { self.powerAsk = nil }
                 // Too late for its place, by the Mac's word: said once for a stretch of them (LateNotes), not once a key.
-                if self.pressEnded(since: pressedOn) {} else if !out.late || self.lateNotes.say(at: CACurrentMediaTime()) { self.say("The TV didn’t get that"); Haptic.fire(.warn) }
+                if self.pressEnded(since: pressedOn) {} else if !out.late || self.lateNotes.say(at: CACurrentMediaTime()) { self.say(Self.refusedWord); Haptic.fire(.warn) }
                 // An answer that only came too late still shows: what the TV really did is read straight away.
                 if play != nil || asked != nil || skip != nil || power != nil { await self.load() }
             }
@@ -2330,7 +2335,7 @@ final class TVModel {
                     guard powerAsk?.at == ask else { return }
                     powerAsk = nil; Haptic.fire(.warn)
                 } else if pressEnded(since: pressed) { return }
-                say("The TV didn’t get that")
+                say(Self.refusedWord)
             }
             else { try? await Task.sleep(nanoseconds: 800_000_000); await load() }
         }
@@ -2345,7 +2350,7 @@ final class TVModel {
         tick()
         Task {
             guard let (d, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { say("The TV didn’t get that"); Haptic.fire(.warn); return }
+                  let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { say(Self.refusedWord); Haptic.fire(.warn); return }
             // Only a link the TV can't open needs saying, since then there's something else to do.
             if !["apple", "words", "youtube", "film", "imdb"].contains(j["kind"] as? String ?? "") { say("That link can’t open on the TV. Try AirPlay.") }
         }

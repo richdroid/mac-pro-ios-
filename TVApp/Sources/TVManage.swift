@@ -75,7 +75,7 @@ final class ManageStore: ObservableObject {
             else {
                 // No alert with only an OK in it: what changed goes back, with the buzz for no and a few words.
                 Haptic.fire(.fail)
-                TVModel.current?.say(words ?? "The TV didn’t get that")
+                TVModel.current?.say(words ?? TVModel.refusedWord)
                 reread = true
             }
             // Not over a newer change still on its way: read now, the TV would still have the value from before it.
@@ -205,7 +205,7 @@ struct SettingsAction: View {
                 } catch {
                     sending = false
                     Haptic.fire(.fail)
-                    model.say("The TV didn’t get that")
+                    model.say(TVModel.refusedWord)
                     withAnimation(.easeOut(duration: 0.25)) { note = nil }
                 }
             }
