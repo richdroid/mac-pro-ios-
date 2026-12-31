@@ -33,9 +33,12 @@ pressland() {
 # smooth NAME: the app's own log of the main thread's stalls over 40 ms (-swipeLog YES), beside the film.
 clearsmooth() { local c; c=$(caches) && rm -f "$c/swipe-log.txt" "$c/stalls.txt"; }
 smooth() { local c f; c=$(caches) && for f in swipe-log stalls; do [ -f "$c/$f.txt" ] && mv "$c/$f.txt" "dist/$f-$1.txt"; done; }
+# fromnow: the stand-in's going away counted from here. It started afresh only after a minute without a question, and one
+# film follows another in less: the second and third would have shown a Mac that never went.
+fromnow() { curl -s -m 5 http://127.0.0.1:9336/from-now; }
 awayagain() { # which build, display, posture: the Mac going away and coming back, three times, with what was redrawn
   local n
-  for n in 1 2 3; do clearsmooth; PORT=9336 PRE=2 film ${1}status-away$n$3 $2 58 "" -tab 0 -swipeLog YES; smooth ${1}status-away$n$3; sleep 5; done
+  for n in 1 2 3; do clearsmooth; fromnow; PORT=9336 PRE=2 film ${1}status-away$n$3 $2 58 "" -tab 0 -swipeLog YES; smooth ${1}status-away$n$3; sleep 5; done
   PORT=9001
 }
 jailfilms() {
@@ -45,7 +48,7 @@ jailfilms() {
   date; echo "jail films $x"
   # M3: the fan at 0.3, 3 and 8 s, never, and the Mac gone; then a speed pressed the moment the fan lands.
   for p in 9331 9332 9333 9334; do clearplaces; cold; PORT=$p PRE=2 film fan-$p$x $d 16 "" $F; places fan-$p$x; done
-  clearplaces; PORT=9335 PRE=2 film fan-gone$x $d 90 "" $F; places fan-gone$x
+  clearplaces; fromnow; PORT=9335 PRE=2 film fan-gone$x $d 90 "" $F; places fan-gone$x
   cold; PORT=9332 PRE=2 film fan-press$x $d 6 "!pressland 'Cooler, Never slower than 1,300 rpm'" $F
   # M3 and D-M1, D-M2: Status beside 364's; its figures changing for half a minute, with the frame log.
   $whole && PORT=9001 shot status$x $d 12 -tab 0
