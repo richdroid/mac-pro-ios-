@@ -65,7 +65,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view alarm-1230 >/dev/null 2>&1 || gh release create alarm-1230 --target "$GITHUB_SHA" --prerelease --title "Alarms (alarm-1230-*)" --notes "Branch-only logs and films. Not a build to install." || true
-          bash ci/$(case $PART in polish|card) echo polish;; *) echo alarm;; esac)-films.sh $SCENES
+          F=alarm; if [ $PART = polish ] || [ $PART = card ]; then F=polish; fi
+          bash ci/$F-films.sh $SCENES
       - name: Publish
         if: always()
         timeout-minutes: 30
