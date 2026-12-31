@@ -657,6 +657,63 @@ do {
 }
 
 
+// 12-31: a Stop the Chumby confirmed, and then its panel restarted before it had written the ring's end down: no "stop" row ever
+// follows. Nothing may come of that missing row: no alarm, card, page or word that it didn't stop.
+section("a Stop confirmed, and no row for it from the Chumby")
+do {
+    let r = at(2026, 11, 11, 13), name = "Work", other = r.addingTimeInterval(-86400)
+    let ring = { (d: Date) in BackupPlan.Ring(at: d, name: name, lead: 240, leadAgain: 60) }
+    let slots = BackupPlan.againLeads.indices
+    // Every lane planned as the app plans them (ChumbyBackupAlarm.apply): the second backup, the first, and the ones ringing again.
+    func plan(_ l: [[BackupPlan.Entry]], _ w: [BackupPlan.Ring], _ t: Date) -> [BackupPlan.Result] {
+        [BackupPlan.reconcile(kept: l[0], wanted: w, delay: 1, now: t), BackupPlan.reconcile(kept: l[1], wanted: BackupPlan.earlyRings(w), delay: 0, now: t)]
+            + slots.map { BackupPlan.reconcile(kept: l[2 + $0], wanted: BackupPlan.againRings(w, slot: $0, now: t), delay: 0, now: t) }
+    }
+    let row = { (t: Date, kind: String, until: Date?) in RingEnd(t: t.timeIntervalSince1970, kind: kind, name: name, until: until?.timeIntervalSince1970) }
+    let snoozedTo = r.addingTimeInterval(30 + 540)
+    // when he pressed, what the Chumby's notes had by then (never the Stop), and whether a Snooze had moved the alarms
+    let cases: [(String, Date, [RingEnd], Date?)] = [
+        ("15 s in, yesterday's row the newest", r.addingTimeInterval(15), [row(other.addingTimeInterval(40), "stop", nil)], nil),
+        ("no rows at all", r.addingTimeInterval(15), [], nil),
+        ("a moment before the minute by this phone's clock", r.addingTimeInterval(-4), [], nil),
+        ("in a snooze", r.addingTimeInterval(200), [row(r.addingTimeInterval(30), "snooze", snoozedTo)], snoozedTo),
+        ("as it rang again after a snooze", snoozedTo.addingTimeInterval(12), [row(r.addingTimeInterval(30), "snooze", snoozedTo)], snoozedTo),
+    ]
+    for (what, press, ends, until) in cases {
+        var l = plan(Array(repeating: [], count: 2 + slots.count), [ring(r), ring(r.addingTimeInterval(86400))], r.addingTimeInterval(-7200)).map(\.entries)
+        expect(l.allSatisfy { $0.contains { $0.ringAt == r } }, "\(what): every lane has the ring's alarm before it")
+        if let until { l = BackupPlan.snoozedLanes(l, now: r.addingTimeInterval(30), name: name, until: until, delays: l.indices.map { $0 == 0 ? 1 : 0 }).map(\.entries) }
+        let stop = BackupPlan.stopped(l, now: press, name: name)
+        let handled = Set(stop.flatMap(\.cancel).map(\.ringAt))
+        l = stop.map(\.entries)
+        expect(handled == [r] && !l.contains { $0.contains { $0.ringAt == r } }, "\(what): the confirmed Stop takes every one of them")
+        // Planned and read again every 5 s for an hour and a half after it, the rows never telling of the Stop.
+        var back: [Date] = []
+        for s in stride(from: 5.0, through: 5400, by: 5) {
+            let t = press.addingTimeInterval(s)
+            // (the list with this ring still in it, as the Mac’s push had it before the ring)
+            let w = [ring(r), ring(r.addingTimeInterval(86400))].filter { !handled.contains($0.at) }
+            for x in plan(l, w, t).enumerated() { back += x.element.add.map(\.ringAt); l[x.offset] = x.element.entries }
+            for i in l.indices {
+                let x = i < 2 ? BackupPlan.afterEnds(l[i], ends: ends, now: t, delay: i == 0 ? 1 : 0) : BackupPlan.againFromEnds(l[i], ends: ends, now: t)
+                back += x.add.map(\.ringAt); l[i] = x.entries
+            }
+            for e in l.flatMap({ $0 }) where e.ringAt <= t { if BackupPlan.snoozeUntil(e, ends: ends) != nil { back.append(e.ringAt) } }
+        }
+        expect(back.isEmpty, "\(what): no alarm for it is set again: \(back.count)")
+        expect(l.allSatisfy { $0.contains { $0.ringAt == r.addingTimeInterval(86400) } }, "\(what): tomorrow's stay")
+        expect(!RingSchedule.plan([ring(r), ring(r.addingTimeInterval(86400))].filter { !handled.contains($0.at) }, now: press.addingTimeInterval(5), cards: true).contains { $0.at == r }, "\(what): nor its card and notice")
+        // The page and Home's card go by the ring's line alone: one read before the Stop landed is not believed, an empty one is.
+        let line = "r\t\(name)\tRadio"
+        expect(RingReading.believed(line, shown: "", takenAt: press.addingTimeInterval(1), stoppedAt: press, snoozedAt: nil) == "" && RingReading.believed("", shown: "", takenAt: press.addingTimeInterval(40), stoppedAt: press, snoozedAt: nil) == "", "\(what): no page or card from an old copy, or an empty line")
+        // (a panel back up that really rings it again is a ring, and shown)
+        expect(RingReading.believed(line, shown: "", takenAt: press.addingTimeInterval(90), stoppedAt: press, snoozedAt: nil) == line, "\(what): one it really rings again is shown")
+        expect(RingEndWords.say(ends, name: name, stoppedHere: press, now: press.addingTimeInterval(1)) == "Stopped", "\(what): the page's last word is Stopped")
+    }
+    let sure = RingOutcome.confirmed(until: nil)
+    expect(RingOne.title(sure) == nil && RingOne.notice(sure, front: false, locked: true, card: false) == nil && RingOne.notice(sure, front: true, locked: false, card: true) == nil, "nothing says it didn’t stop")
+}
+
 // MARK: The backup ledger (11-25)
 // A week of the Chumby's rings against the phone's backup alarm, one to one (Richard, 11-25: "notifs and alarms being one
 // to one"). The phone holds exactly one backup for every ring the Chumby will really make, none for a ring a calendar day
