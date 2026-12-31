@@ -446,6 +446,49 @@ struct PageTitle<Trailing: View>: View {
 }
 
 // MARK: - iPhone Duo panes
+// An editor (the alarm's, "Just this once"): one form; open flat two side by side, when it rings on the left and how it
+// sounds on the right, clear of the fold. As one form it lay across the fold there, the time wheel on the crease (12-25;
+// lead ruling 11-11: an editor is never stretched across it). Still the system's sheet, only wider open flat.
+struct EditorPanes<L: View, R: View>: View {
+    @Environment(\.paneLayout) private var panes
+    let left: L, right: R
+    init(@ViewBuilder _ left: () -> L, @ViewBuilder right: () -> R) { self.left = left(); self.right = right() }
+    var body: some View {
+        Group {
+            if panes {
+                GeometryReader { g in
+                    let fold = Self.fold(g)
+                    HStack(spacing: 0) {
+                        Form { Group { left }.listRowBackground(GlassRow()) }.frame(width: max(0, fold - Self.air))
+                        Form { Group { right }.listRowBackground(GlassRow()) }.padding(.leading, Self.air * 2)
+                    }
+                }
+            } else {
+                Form { Group { left; right }.listRowBackground(GlassRow()) }
+            }
+        }
+        .presentationSizing(EditorSizing(panes: panes))
+    }
+    // From the fold's middle to each form, whose cards keep their own margin besides.
+    static var air: CGFloat { 10 }
+    // Where the fold crosses the sheet: read where iOS tells it, else the sheet's middle, which is the display's.
+    static func fold(_ g: GeometryProxy) -> CGFloat {
+        let mid = g.size.width / 2
+        #if os(iOS)
+        if #available(iOS 27.1, *), let x = g.reservedRegions(kind: .division, options: .includeInactive).first?.frame.midX,
+           abs(x - mid) < g.size.width * 0.15 { return x }
+        #endif
+        return mid
+    }
+}
+struct EditorSizing: PresentationSizing {
+    let panes: Bool
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        let usual: AutomaticPresentationSizing = .automatic
+        let own = usual.proposedSize(for: root, context: context)
+        return panes ? ProposedViewSize(width: 860, height: own.height) : own
+    }
+}
 // One pane or two is settled with the app on the screen only. As it goes to the background iOS lays it out in its other
 // postures for the pictures it keeps; open upright the list became two panes and back, and he came back to a page at its top
 // (12-30, on film: Alarms, scrolled to the switch, left for Settings and come back to).

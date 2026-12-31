@@ -390,7 +390,7 @@ struct JustOnceSheet: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in
-                Form { sections.listRowBackground(GlassRow()) }
+                EditorPanes { when } right: { how }
                     .seaList()
                     // For the shot (-pose justoncefoot, ported from chumby-again-1221): scrolled to its foot, so the footer
                     // is in view: the Form to its bottom edge, then to the mark above the footer, then the edge again.
@@ -431,7 +431,7 @@ struct JustOnceSheet: View {
         }
         .tint(ChumbyPalette.acc(scheme == .dark))
     }
-    @ViewBuilder var sections: some View {
+    @ViewBuilder var when: some View {
         let warning = original.isCalendar || moving ? nil : model.pinWarning
         if problem != nil || warning != nil {
             Section {
@@ -473,6 +473,8 @@ struct JustOnceSheet: View {
             Text(offsetText).font(.subheadline).foregroundStyle(.secondary).monospacedDigit().contentTransition(.numericText())
                 .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 11, trailing: 20))
         } header: { SectionHead(icon: "clock", text: "When") }
+    }
+    @ViewBuilder var how: some View {
         Section { SoundRows(choice: $sound, alarm: $alarm) } header: { SectionHead(icon: "music.note", text: "Sound") }
         Section {
             // The shot's own scroll mark (-pose justoncefoot only): a real row a Form can scroll to, right above the footer.

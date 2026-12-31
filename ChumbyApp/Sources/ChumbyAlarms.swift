@@ -2041,7 +2041,7 @@ struct AlarmEditor: View {
             // each with a glyph, so on the Duo they take the side bar, Cancel at the top where Back goes and Save under it.
             // As words alone iOS kept them in a row across the top: it sets no title-only item vertically.
             NavigationStack {
-                Form { sections.listRowBackground(GlassRow()) }
+                EditorPanes { when } right: { how }
                 .seaList().savingStrip(saving).background { SeaBackground().ignoresSafeArea() }
                 // The system's own title (its face set once in ChumbyApp.dressBars), never a text item in the bar (ruling 11-09).
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
@@ -2074,7 +2074,8 @@ struct AlarmEditor: View {
     }
     func finish() { stopTest(); dismiss() }
 
-    var sections: some View {
+    // When it rings, with what Save would do above it; then how it sounds and all that follows. One form, or open flat two.
+    var when: some View {
             Group {
                 // Above everything, beside Save: why it couldn't save, or what saving will do that isn't obvious.
                 if problem != nil || ringingNow || !switchesOff.isEmpty || (original.map { !$0.isOn } ?? false) && !calendarTemplate {
@@ -2144,6 +2145,10 @@ struct AlarmEditor: View {
                     }
                 }
                 }
+            }
+    }
+    var how: some View {
+            Group {
                 Section { SoundRows(choice: $sound, alarm: $alarm) } header: { SectionHead(icon: "music.note", text: "Sound") }
                 Section {
                     // No Backup beep switch: the Chumby saves every alarm with backup 0 whatever it's sent (do_save, since
