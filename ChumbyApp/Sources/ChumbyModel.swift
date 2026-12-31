@@ -138,7 +138,9 @@ final class ChumbyModel: ObservableObject {
         let now = Date(), alarm = ChumbyBackupAlarm.shared, front = running && Self.onScreen
         ringPressChanged()
         let pressing = RingDesk.pressing != nil || ringWorking != nil
-        let his = RingOne.his(here: front && RingOne.here(came: ringCameAt, now: now), heard: heard, pressing: pressing, now: now)
+        let here = front && RingOne.here(came: ringCameAt, now: now)
+        let pressed = [RingDesk.pressing?.at, ringWorking != nil ? ringPressedAt : nil].compactMap { $0 }.max()
+        let his = RingOne.his(here: here, heard: heard, pressed: pressed, now: now)
         let page = ringPageRule.sounding(up: ringScreen, begins: begins, front: front, his: his, alarmUp: alarm.up, drawn: alarm.up && !Self.active, alarmGone: alarm.gone, pressing: pressing, now: now)
         if page != ringScreen {
             ringScreen = page
@@ -148,7 +150,7 @@ final class ChumbyModel: ObservableObject {
         // Something else on the screen (an alert) can keep the page from coming up: it is tried again here, and until it is
         // really up nothing waits for it.
         if ringScreen { RingPresenter.sync(self) }
-        if RingOne.holds(front: front, page: ringScreen && RingPresenter.up, his: his) { alarm.hold() }
+        if RingOne.holds(front: front, page: ringScreen && RingPresenter.up, here: here, heard: heard, now: now) { alarm.hold() }
     }
     // The app on the screen, not merely running: iOS can wake it behind the Lock Screen, page and all.
     private static var onScreen: Bool {
@@ -178,9 +180,11 @@ final class ChumbyModel: ObservableObject {
     // A key of the app's pressed: said before he is, so no page comes up to ask for the press just made, and the iPhone's
     // alarm, if it is up, waits for the answer (12-30: Stop on Home's card with it up brought the page up under his thumb).
     private func ringPressedHere() {
+        ringPressedAt = Date()
         ringHere()
-        if ChumbyBackupAlarm.shared.up { ChumbyBackupAlarm.shared.pressed() }
+        ChumbyBackupAlarm.shared.pressed()   // one that sounds, or is due within half a minute: a minute ahead, once
     }
+    private var ringPressedAt: Date?
     // How the newest rings ended, by the Chumby's own notes, read as a ring went quiet (watchRing): the page's last words.
     @Published private(set) var ringEnds: [RingEnd] = []
     // The page is going without knowing how the ring ended (another reading said it was quiet first): asked now.

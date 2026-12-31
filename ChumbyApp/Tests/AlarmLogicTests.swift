@@ -2442,7 +2442,7 @@ do {
         let ring = at(2026, 11, 12, 14)
         var lanes: [[BackupPlan.Entry]] = []
         // `covered`: something else on the screen keeps the page from coming up (RingPresenter)
-        var t = 0.0, front = false, came: Double?, sounds = true, pressing = false, reach = true, covered = false, heard: Double?
+        var t = 0.0, front = false, came: Double?, sounds = true, pressing = false, pressedAt: Double?, reach = true, covered = false, heard: Double?
         // `lag`: how long after its time iOS draws the alarm; `bare`: seconds with the app in front and nothing on it to stop the ring with
         var lag = 0.0, upAt = 0.0, bare = 0
         var drawn: Bool { up != nil && t >= upAt + lag }
@@ -2455,6 +2455,11 @@ do {
         mutating func open() { front = true; came = t; begun = false }
         mutating func leave() { front = false }
         mutating func touch() { came = t; ask() }
+        // Stop or Snooze on the page or on Home (ChumbyModel.ringPressedHere)
+        mutating func press() {
+            pressing = true; pressedAt = t; touch()
+            if let r = RingOne.pressed(lanes, sounding: up.map { [$0] } ?? [], now: clock) { lanes = r.map(\.entries); if let u = up, !lanes.contains(where: { $0.contains { $0.id == u } }) { up = nil } }
+        }
         mutating func stopAlarm() { if let u = up { lanes = lanes.map { $0.filter { $0.id != u } }; up = nil; gone = clock } }
         // a reading (none while a press is on its way), then what is asked at it, at the alarm's coming and at a touch
         mutating func look() {
@@ -2463,10 +2468,11 @@ do {
         }
         mutating func ask() {
             guard sounds, heard != nil || page else { return }
-            let his = RingOne.his(here: front && RingOne.here(came: came.map { ring.addingTimeInterval($0) } ?? .distantPast, now: clock), heard: heard.map { ring.addingTimeInterval($0) }, pressing: pressing, now: clock)
+            let here = front && RingOne.here(came: came.map { ring.addingTimeInterval($0) } ?? .distantPast, now: clock), word = heard.map { ring.addingTimeInterval($0) }
+            let his = RingOne.his(here: here, heard: word, pressed: pressing ? pressedAt.map { ring.addingTimeInterval($0) } : nil, now: clock)
             page = rule.sounding(up: page, begins: !begun, front: front, his: his, alarmUp: up != nil, drawn: drawn, alarmGone: gone, pressing: pressing, now: clock)
             if front { begun = true }
-            if RingOne.holds(front: front, page: page && !covered, his: his), let r = RingOne.held(lanes, now: clock) {
+            if RingOne.holds(front: front, page: page && !covered, here: here, heard: word, now: clock), let r = RingOne.held(lanes, now: clock) {
                 lanes = r.map(\.entries); up = nil
             }
         }
@@ -2516,7 +2522,7 @@ do {
         s.run(to: 200); expect(!s.page, "and stays away while it is up")
     }
     // Its Stop pressed in that time: the alarm waits for the answer, and ends with the ring.
-    s = Sim(); s.lag = 35; s.front = true; s.came = -600; s.run(to: 100); s.touch(); s.pressing = true; s.run(to: 130)
+    s = Sim(); s.lag = 35; s.front = true; s.came = -600; s.run(to: 100); s.press(); s.run(to: 130)
     expect(s.page && s.up == nil && s.heardAt == [90], "Stop on the page with the alarm begun: the alarm goes with it")
     // Locked or ended while the page held it: it rings within the minute.
     s = Sim(); s.run(to: 60); s.open(); s.run(to: 100); s.leave(); s.run(to: 170)
@@ -2531,10 +2537,23 @@ do {
     s = Sim(); s.front = true; s.came = -600; s.run(to: 40); s.touch(); s.run(to: 200)
     expect(s.page && s.heardAt.isEmpty, "an app left open, then touched: its page alone")
     // Stop pressed at 80 s and 40 s on its way (nothing is read meanwhile): the alarm doesn't come over "Stopping…".
-    s = Sim(); s.run(to: 20); s.open(); s.run(to: 80); s.touch(); s.pressing = true; s.run(to: 120)
+    s = Sim(); s.run(to: 20); s.open(); s.run(to: 80); s.press(); s.run(to: 120)
     expect(s.page && s.heardAt.isEmpty, "a press on its way: the alarm waits for it")
     s.pressing = false; s.reach = false; s.run(to: 200)
     expect(s.heardAt.count == 1 && s.heardAt[0] <= 180 && !s.page && s.both == 0, "and one that failed, the Chumby out of reach: the alarm within a minute")
+    // The Chumby out of reach (B0): Stop on the page is tried for five minutes. The iPhone's alarm comes within a minute and a half of
+    // the press all the same, wherever in the ring it was made, and though he touches the page again and again.
+    for reachTo in [30.0, 85, 170] { for wait in [6.0, 12, 25, 45, 70] { for touches in [false, true] {
+        s = Sim(); s.run(to: 20); s.open(); s.run(to: reachTo); s.reach = false; s.run(to: reachTo + wait)
+        guard s.up == nil else { continue }
+        s.press(); let p = s.t, before = s.heardAt.count
+        while s.t < p + 170 { s.run(to: s.t + 7); if touches, s.page { s.touch() } }
+        let next = s.heardAt.dropFirst(before).first
+        // (its own time, when that is further off than what a press would put it to)
+        let own = [90.0, 300].first { $0 > p } ?? .infinity
+        expect((next ?? .infinity) <= max(p + 90, own), "Stop at \(Int(p)) s, unheard since \(Int(reachTo)): the alarm by \(next.map { "\(Int($0))" } ?? "never")")
+        expect(s.both == 0, "and one screen at a time: \(s.both) s of both")
+    } } }
     // The page meant to be up but kept from the screen: nothing waits for it.
     s = Sim(); s.covered = true; s.run(to: 20); s.open(); s.run(to: 95)
     expect(s.heardAt == [90], "the page can't come up: the alarm at its time")

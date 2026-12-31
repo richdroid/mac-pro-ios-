@@ -694,8 +694,8 @@ actor RingDesk {
     // The press on its way now, from whichever door, for the open app (12-29): a Stop on the iPhone's own alarm or the Lock
     // Screen was still being answered as he opened the app, and its ringing page came up asking him to stop it again.
     static let pressNote = Notification.Name("ChumbyRingPress")
-    @MainActor private(set) static var pressing: (kind: Kind, id: UUID)?
-    @MainActor private static func onItsWay(_ k: Kind, _ id: UUID) { pressing = (k, id); NotificationCenter.default.post(name: pressNote, object: nil) }
+    @MainActor private(set) static var pressing: (kind: Kind, id: UUID, at: Date)?
+    @MainActor private static func onItsWay(_ k: Kind, _ id: UUID) { pressing = (k, id, Date()); NotificationCenter.default.post(name: pressNote, object: nil) }
     @MainActor private static func answered(_ id: UUID) {
         guard pressing?.id == id else { return }
         pressing = nil; NotificationCenter.default.post(name: pressNote, object: nil)

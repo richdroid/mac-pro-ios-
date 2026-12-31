@@ -620,8 +620,11 @@ enum RingOne {
     // Whether the ring is his by the page: he is here, and the Chumby says it rings (or his press is on its way to it). The one
     // question everything below asks (12-29: the page stayed for as long as he was here, and the alarm was held only while the
     // Chumby was heard from, so with the Chumby out of reach both were up).
-    static func his(here: Bool, heard: Date?, pressing: Bool, now: Date) -> Bool {
-        here && (pressing || (heard.map { now.timeIntervalSince($0) <= reading } ?? false))
+    // `pressed`: when his last press still on its way was made. It speaks for the ring for half a minute, the most an answer takes with
+    // the Chumby in reach; out of reach it is tried for five, and the iPhone's alarm must not wait for that.
+    static func his(here: Bool, heard: Date?, pressed: Date?, now: Date) -> Bool {
+        func within(_ d: Date?, _ t: TimeInterval) -> Bool { d.map { now.timeIntervalSince($0) <= t } ?? false }
+        return here && (within(pressed, near) || within(heard, reading))
     }
     // Whether the page may come up. `his`: as above; `alarmUp`: the iPhone's alarm is sounding; `alarmGone`: when iOS last took one down
     // by his hand; `pressing`: a Stop or Snooze from any door is on its way.
@@ -653,8 +656,10 @@ enum RingOne {
         }
         mutating func quiet() { stoodBack = false }
     }
-    // Whether the iPhone's alarm is kept ahead now. `page`: the page is really on the screen, not only meant to be.
-    static func holds(front: Bool, page: Bool, his: Bool) -> Bool { front && page && his }
+    // Whether the iPhone's alarm is kept ahead now. `page`: the page is really on the screen, not only meant to be. Only on the
+    // Chumby's own word, never on a press's: a press puts the alarm ahead once, by itself (`pressed`), however often he
+    // touches the page while it is tried.
+    static func holds(front: Bool, page: Bool, here: Bool, heard: Date?, now: Date) -> Bool { front && page && his(here: here, heard: heard, pressed: nil, now: now) }
     // The alarms kept ahead, one result per lane, `lanes` in the order they come (the +90 s one, the second, the repeats).
     // Nil when nothing is due within half a minute and nothing sounds. When one is, those due by half a minute after the time
     // it moves to go with it (12-30, on film: two were kept ahead a second apart, both to sound once he had gone), and one
