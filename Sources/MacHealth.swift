@@ -354,7 +354,9 @@ struct HeroCard<Action: View>: View {
         HStack(alignment: .center, spacing: 14) {
             Group {
                 if let symbol { Image(systemName: symbol).font(.system(size: 28)).foregroundStyle(color).symbolRenderingMode(.hierarchical) }
-                else { ProgressView() }
+                // As tall as a sign: the card grew when "Checking the Mac…" became "Everything's running", and the whole list
+                // under it moved down.
+                else { Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).hidden().overlay { ProgressView() } }
             }
             .frame(width: 36)
             VStack(alignment: .leading, spacing: 3) {

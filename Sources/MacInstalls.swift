@@ -60,6 +60,7 @@ struct InstallKey: View {
             }
         }
         .fixedSize()
+        .findSpot("key.\(app.name)")
     }
     private func key(_ title: String, _ action: String, strong: Bool) -> some View {
         Button(title) {
