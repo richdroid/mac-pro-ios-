@@ -1850,6 +1850,10 @@ final class TVModel {
         }
         // A song that has stopped being what's on turns to the TV's screen, not to its own cover.
         let missing = Self.screenFace(key) ? [] : turnArts(s).filter { !ImageStore.shared.ready($0) }
+        // Back with an episode on, its show is looked up under the cover: found after the page had turned, the episode's own picture
+        // came over the show's a third of a second later, and the next episode's key lit a second later still.
+        if back { NextUp.shared.follow(s) }
+        let looking = back && NextUp.shared.looking
         let wall = ambienceArt(of: s)
         let wallMissing = wall.map { !AmbienceStore.shared.ready($0) } ?? false
         // Back to the home screen (or any app with no picture of its own) from a poster or a cover: the picture is the TV's
@@ -1865,7 +1869,7 @@ final class TVModel {
         // words and the transport all set in that one update. Landed inside the opening's status step, the wall led the
         // picture by 190 ms and the picture then hung half-turned (gate B on r18, B3: remote-cycle upright 12.865-13.395 s).
         let coldTurn = cold && shownFace != key
-        if missing.isEmpty && (!wallMissing || cold) && !screen && !coldTurn && turnKey != key {
+        if missing.isEmpty && (!wallMissing || cold) && !screen && !coldTurn && !looking && turnKey != key {
             turnNext = nil; turnTask?.cancel(); turnTask = nil; turnKey = ""; turnEnded()
             return false
         }
@@ -1920,7 +1924,16 @@ final class TVModel {
             let inHand = { missing.allSatisfy { ImageStore.shared.ready($0) } && (wallToo.map { AmbienceStore.shared.ready($0) } ?? true) }
             // The TV's own screen, if the turn wants it.
             let seen = { (m: TVModel) in ScreenRule.seen(live: m.liveShowing, spent: spent, most: cap) }
-            while !Task.isCancelled, spent < cap, Date() < hardStop, !((fetched.done || inHand()) && (!screen || self.map(seen) != .wait)) {
+            // The show found, and the picture that then goes with the episode.
+            var fetching: Set<URL> = []
+            let showIn = { (m: TVModel) -> Bool in
+                guard looking else { return true }
+                guard !NextUp.shared.looking else { return false }
+                let late = m.turnArts(m.turnNext?.status ?? s).filter { !ImageStore.shared.ready($0) }
+                for u in late where fetching.insert(u).inserted { Task { await ImageStore.shared.prepare(u) } }
+                return late.isEmpty
+            }
+            while !Task.isCancelled, spent < cap, Date() < hardStop, !((fetched.done || inHand()) && self.map(showIn) != false && (!screen || self.map(seen) != .wait)) {
                 try? await Task.sleep(nanoseconds: 16_000_000)
                 let now = Date()
                 spent += min(now.timeIntervalSince(last), 0.05)

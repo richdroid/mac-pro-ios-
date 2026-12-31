@@ -270,7 +270,7 @@ enum ScreenRule {
     enum Seen: Equatable { case wait, present, kept }
     static func seen(live: Bool, spent: Double, most: Double) -> Seen { live ? .present : spent >= most ? .kept : .wait }
     // How soon the Remote in front looks again: with the TV out, soon, so what he sees come back is the TV and not the next look at it.
-    static func look(out: Bool) -> Double { out ? 0.4 : 1 }
+    static func look(out: Bool) -> Double { out ? 0.2 : 1 }
 }
 
 // The source an episode played from, found again in the next one's list: the same release from the same add-on, else the

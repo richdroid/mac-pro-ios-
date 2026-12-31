@@ -231,9 +231,12 @@ final class NextUp: ObservableObject {
         Self.metas.removeAll()
     }
     private struct SearchAnswer: Decodable { let rows: [MediaRow] }
+    // A show being looked up now: a page about to turn back from out of reach waits for it (TVModel.turnHolds).
+    private var lookKey: String?
+    var looking: Bool { lookKey != nil }
     func follow(_ s: TVStatus?) {
         guard let p = s?.session, p.pkg == "com.stremio.one", p.description.count > 1 || p.seasonEpisode != nil else {
-            key = ""
+            key = ""; lookKey = nil
             if next != nil { next = nil }
             if previous != nil { previous = nil }
             if series != nil { series = nil }
@@ -249,8 +252,10 @@ final class NextUp: ObservableObject {
             if previous != nil { previous = nil }
             series = nil
         }
+        lookKey = k
         Task { [weak self] in
             let found = await Self.resolve(p)
+            defer { if self?.lookKey == k { self?.lookKey = nil } }
             guard let self, self.key == k else { return }
             if let at = Self.turnAt, case let left = 0.42 - Date().timeIntervalSince(at), left > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
