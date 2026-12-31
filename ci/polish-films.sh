@@ -68,7 +68,8 @@ for P in "$@"; do
   else film save late3flat 2 editsavedemo 22; fi
   # The ringing page's octopus, whose clock stops once he is at rest: a Snooze, the ring at its end; nothing answering, and the answer back.
   if [ $P = up ]; then
-    AT=$(curl -s "$H/aringrun/ctl?new_his" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); open_ -address $H/aringrun -tab 0 -notifyAsked YES; sleep $(( AT + 6 - $(date +%s) ))
+    AT=$(curl -s "$H/aringrun/ctl?new_his" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); xcrun simctl spawn "$DEVICE" defaults write $APP address "$H/aringrun"
+    open_ -tab 0; sleep $(( AT + 6 - $(date +%s) ))   # (an address given at the launch makes it a pose, and no page comes up)
     N=octopus-$P; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 4; tap Snooze; sleep 135
     curl -s "$H/aringrun/ctl?down" > /dev/null; say "out of reach"; sleep 22; curl -s "$H/aringrun/ctl?up" > /dev/null; say "back"; sleep 12; end_; curl -s "$H/aringrun/ctl?stop" > /dev/null; sleep 5
   fi
