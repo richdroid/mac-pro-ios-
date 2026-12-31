@@ -237,7 +237,9 @@ enum RingLink {
         if UIApplication.shared.applicationState == .active, door.active() { opened() }
     }
 }
-// Any touch in the app, for "is he here" (RingOne): it only looks, and never takes a touch from anything.
+// Any touch in the app, for "is he here" (RingOne): it only looks, and never takes a touch from anything. With the page
+// down it waits for the finger to lift, and for what it pressed: the page sliding up under a thumb on Home's Stop could take
+// the press away with it.
 final class HandWatch: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private let touched: () -> Void
     private static weak var on: UIWindow?
@@ -252,7 +254,13 @@ final class HandWatch: UIGestureRecognizer, UIGestureRecognizerDelegate {
         cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false
         delegate = self
     }
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { touched(); state = .failed }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { if RingPresenter.up { touched() } }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lifted() }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lifted() }
+    private func lifted() {
+        state = .failed
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [touched] in touched() }
+    }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
     override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }

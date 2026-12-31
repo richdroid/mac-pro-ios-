@@ -2549,6 +2549,43 @@ do {
     expect(BackupPlan.stopped(q!.map(\.entries) + [[]], now: p.addingTimeInterval(3), name: "Work").flatMap(\.entries).isEmpty, "and confirmed, all of them go")
     expect(RingOne.pressed([up[0], [], up[2]], sounding: [], now: p) == nil, "Stop on the only one: no new one is set")
     expect(RingOne.pressed([[one(w.addingTimeInterval(3600), 90)]], sounding: [], now: p) == nil, "never a ring still to come")
+    // gate, 12-30: the Chumby not answering, his Stop on the iPhone's alarm, and iOS's word of it late, at every one
+    do {
+        func flat(_ r: [BackupPlan.Result]) -> [BackupPlan.Entry] { r.flatMap(\.entries) }
+        let solo = [[one(w, 90)], [one(w, 300)], [one(w, 900)]], a = solo[0][0], late = w.addingTimeInterval(95)
+        expect(RingOne.pressed(solo, sounding: [a.id], alarm: a.id.uuidString, now: late) == nil, "the one he stopped, still listed as sounding: not set again")
+        expect(RingOne.pressed(solo, sounding: [a.id], alarm: "", now: late) == nil, "nor when it doesn't say which it was, and only one had begun")
+        expect(RingOne.pressed(solo, sounding: [a.id], now: late)?.flatMap(\.add).map(\.fireAt) == [late.addingTimeInterval(60)], "Stop on the card with it still up: it waits for the answer")
+        // both up, the word late: the one behind goes ahead, once, and stays his to stop
+        let two = [[one(w, 90)], [one(w, 120)], [one(w, 900)]], t0 = w.addingTimeInterval(125)
+        for named in [true, false] {
+            var l = two, ios = Set([two[0][0].id, two[1][0].id]), comes: [Date] = [], t = t0, on = two[0][0].id
+            for _ in 0..<6 {
+                if let r = RingOne.pressed(l, sounding: ios, alarm: named ? on.uuidString : "", now: t) {
+                    l = r.map(\.entries); ios.subtract(r.flatMap(\.cancel).map(\.id))
+                    comes += r.flatMap(\.add).map(\.fireAt)
+                    if let n = r.flatMap(\.add).first { ios.insert(n.id); on = n.id }
+                }
+                t = t.addingTimeInterval(62)
+            }
+            expect(comes == [t0.addingTimeInterval(60)], "six Stops, none answered: one alarm more, once (\(named ? "named" : "not named")): \(comes.count)")
+            expect(flat(l.map { BackupPlan.Result(entries: $0, cancel: [], add: []) }).contains { $0.fireAt == w.addingTimeInterval(900) }, "and the one nobody stopped keeps its time")
+        }
+        // the one he stopped stays in the lists, so a Stop confirmed later ends the ring
+        let r = RingOne.pressed(two, sounding: [two[1][0].id], alarm: two[0][0].id.uuidString, now: t0)
+        expect(r?[0].entries == two[0] && r?.flatMap(\.cancel) == two[1] && r?[1].add.first?.waited == true, "one down, one behind it: only the one behind moves")
+        expect(BackupPlan.stopped(r!.map(\.entries) + [[]], now: t0.addingTimeInterval(30), name: "Work").flatMap(\.entries).isEmpty, "confirmed: all go")
+        // put ahead once already, the next due in seconds: nobody has stopped that one, so it comes at its time
+        let soon = [[BackupPlan.Entry(id: UUID(), ringAt: w, name: "Work", fireAt: w.addingTimeInterval(280), waited: true)], [one(w, 300)], []]
+        expect(RingOne.pressed(soon, sounding: [soon[0][0].id], alarm: soon[0][0].id.uuidString, now: w.addingTimeInterval(285)) == nil, "the second backup, its own time, is left to ring")
+        // kept ahead by the page since: still once
+        let paged = RingOne.held(soon, now: w.addingTimeInterval(285))!
+        expect(flat(paged).count == 1 && flat(paged)[0].waited == true, "and the page keeping it ahead doesn't begin the count again")
+        // another ring is another matter
+        let next = w.addingTimeInterval(600), other = [soon[0], [], [one(next, 90, "Second"), one(next, 120, "Second")]]
+        let q2 = RingOne.pressed(other, sounding: [other[2][0].id, other[2][1].id], alarm: other[2][0].id.uuidString, now: next.addingTimeInterval(125))
+        expect(q2?.flatMap(\.add).map(\.name) == ["Second"] && q2?[0].entries == soon[0], "the next ring has its own once")
+    }
     // 12-30: alarms iOS has lost are set again, those of a ring under way are not
     let tomorrow = w.addingTimeInterval(86400), later = BackupPlan.Ring(at: tomorrow, name: "Work")
     let whole = BackupPlan.reconcile(kept: [], wanted: [later], delay: 2, now: w).entries
@@ -2598,7 +2635,12 @@ do {
             expect(pass(after, rings, &once) == after && once == ios, "\(what): and the next pass changes nothing")
         }
         var ios = Set<UUID>()
-        let kept = pass(blank, week, &ios)
+        let kept = pass(blank, week, &ios), all = kept.flatMap { $0 }
+        // the same said in the app, on the switch's own line
+        expect(BackupPlan.firstMissing(all, listed: Array(ios), now: n) == nil, "all there: the next one is said")
+        expect(BackupPlan.firstMissing(all, listed: [], now: n) == w.addingTimeInterval(90), "none there: the first one's time")
+        expect(BackupPlan.firstMissing(all.filter { $0.ringAt > w }, refused: [w.addingTimeInterval(90)], listed: Array(ios), now: n) == w.addingTimeInterval(90), "iOS refused the first: its time too")
+        expect(BackupPlan.firstMissing(all, listed: nil, now: n) == nil, "iOS not saying: nothing is claimed missing")
         ios.remove(kept[1][0].id)
         expect(told(kept, ios) == "backup armed for +90; 1 not listed, first +300", "the first there, the second missing: both said: \(told(kept, ios))")
     }
