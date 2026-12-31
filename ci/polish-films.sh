@@ -92,72 +92,46 @@ if [ "$PART" = move ]; then for P in "$@"; do pose $P; keys; done; rm -f dist/*.
 if [ "$PART" = keys ]; then for P in "$@"; do pose $P; STILLS=1; keys; keys big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-k0-stopping" dist/ring-stand.log; exit; fi
 if [ "$PART" = card ]; then for P in "$@"; do pose $P; card; [ $P = folded ] && card big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-away" dist/ring-stand.log; exit; fi
 
+# The alarm editor and Just this once as one form again (12-31): open flat light and dark, the keyboard up and a name typed, one save, one
+# cancel; one opening of each folded and upright. The round keys have no name to tap by: found in the picture, touched where they are.
+cat > /tmp/disc.py <<'P'
+# disc.py PICTURE.png : where the round blue "done" key is (its middle, as fractions of the picture), from the light picture alone; nothing if none
+import subprocess,sys,struct,os
+b=sys.argv[1]+'.bmp'; subprocess.run(['sips','-s','format','bmp',sys.argv[1],'--out',b],capture_output=True)
+d=open(b,'rb').read(); os.remove(b); off,=struct.unpack('<I',d[10:14]); w,h=struct.unpack('<ii',d[18:26]); bpp=struct.unpack('<H',d[28:30])[0]//8; row=(w*bpp+3)//4*4; up=h>0; h=abs(h)
+xs=[];ys=[]
+for y in range(0,int(h*.22),4):
+    o=off+row*(h-1-y if up else y)
+    for x in range(w//2,w,4):
+        B,G,R=d[o+x*bpp:o+x*bpp+3]
+        if R<45 and 55<G<110 and B>160: xs.append(x);ys.append(y)
+if len(xs)>150: xs.sort();ys.sort(); print('%.4f %.4f'%(xs[len(xs)//2]/w,ys[len(ys)//2]/h))
+P
+snap() { T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$1-$POSE.png > /dev/null 2>&1 || { sleep 3; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/$1-$POSE.png > /dev/null 2>&1; }; say "still $1-$POSE"; }
+rec() { N=$1-$POSE; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3; }
+far() { curl -s "$H/aringrun/ctl?new_longfar" > /dev/null; }
+place() { T 60 xcrun simctl io "$DEVICE" screenshot --display=$d /tmp/at.png > /dev/null 2>&1; python3 /tmp/disc.py /tmp/at.png; }
+sheet() { local k; DONE=; for k in $(seq 25); do DONE=$(place); [ -n "$DONE" ] && break; sleep 1; done; say "the sheet's done key: ${DONE:-NOT THERE}"; sleep 3; }
+touch_() { T 60 $D "$DEVICE" --display $(inner) touch $1 $2 0.08 > /dev/null 2>&1; say "touched $3 at $1 $2"; }
+done_() { set -- $DONE; [ -n "$1" ] && touch_ $1 $2 "the check"; }
+cancel_() { set -- $DONE; [ -n "$1" ] && touch_ $(python3 -c "print('%.4f' % (1 - $1))") $2 "the cross"; }
+send() { cp /tmp/ring-stand.log dist/; for f in dist/*-$POSE.mp4; do [ -f $f ] && gh release upload alarm-1230 $f --clobber && rm $f; done
+  (cd dist && zip -qr ../eds-$POSE.zip . -i '*.png' 'ring-stand.log' '*-tree.txt'); gh release upload alarm-1230 eds-$POSE.zip --clobber; }
+far; open_ -address $H/aringrun -tab 2; sleep 25   # (the first start after an install is slow)
 for P in "$@"; do
-  pose $P
-  # B1. A change that the Chumby takes 11 s, then 20 s, to answer; moved for one ring; the same with one failure.
-  if [ $P != flat ]; then
-    film slow11 late11$P 2 editsavedemo 34; film slow20 late20$P 2 editsavedemo 44
-    film refused failonce$P 2 editsavedemo 26
-    film once11 late11once$P 0 backusualdemo 40
-  else film save late3flat 2 editsavedemo 22; fi
-  # The ringing page's octopus, whose clock stops once he is at rest: a Snooze, the ring at its end; nothing answering, and the answer back.
-  if [ $P = up ]; then
-    AT=$(curl -s "$H/aringrun/ctl?new_his" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); xcrun simctl spawn "$DEVICE" defaults write $APP address "$H/aringrun"
-    open_ -tab 0; sleep $(( AT + 6 - $(date +%s) ))   # (an address given at the launch makes it a pose, and no page comes up)
-    N=octopus-$P; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 4; tap Snooze; sleep 135
-    curl -s "$H/aringrun/ctl?down" > /dev/null; say "out of reach"; sleep 22; curl -s "$H/aringrun/ctl?up" > /dev/null; say "back"; sleep 12; end_
-    # (the page's own line with nothing answering, light and dark: its contrast)
-    curl -s "$H/aringrun/ctl?down" > /dev/null; sleep 45; pics page-away; curl -s "$H/aringrun/ctl?up" > /dev/null; sleep 12; curl -s "$H/aringrun/ctl?stop" > /dev/null; sleep 5
+  pose $P; rm -f dist/*.png
+  for M in light dark; do xcrun simctl ui "$DEVICE" appearance $M; far; still ed-editor aringrun 2 editor 14; far; still ed-justonce aringrun 0 justonce 14; done; M=; xcrun simctl ui "$DEVICE" appearance light
+  if [ $P = flat ]; then
+    # the keyboard up over the Label field, a name typed; light, then dark
+    for M in light dark; do
+      far; rec ed-keyboard-$M; open_ -address $H/aringrun -tab 2 -pose editor; sheet; xcrun simctl ui "$DEVICE" appearance $M; sleep 3; tap Label || { T 60 $D "$DEVICE" --display $(inner) drag 0.5 0.75 0.5 0.55 0.6 > /dev/null 2>&1; say "scrolled"; sleep 2; tap Label; }; sleep 4; snap ed-keyboard-$M; T 60 $D "$DEVICE" type " two" > /dev/null 2>&1; say "typed"; sleep 2; snap ed-typed-$M
+      T 60 $D "$DEVICE" tree > dist/ed-tree.txt 2>&1; tap Done; sleep 3; snap ed-keyboard-gone-$M
+      [ $M = light ] && { cancel_; sleep 1; snap ed-cancel; sleep 4; snap ed-cancelled; }; end_; xcrun simctl ui "$DEVICE" appearance light; sleep 2
+    done; M=
+    rec ed-save; open_ -address $H/late3$P -tab 2 -pose editsavedemo; sheet; sleep 24; snap ed-saved; end_
+    far; rec ed-onceset; open_ -address $H/aringrun -tab 0 -pose justonce; sheet; tap "Ten minutes later"; sleep 2; snap ed-once-changed; done_; sleep 1; snap ed-once-setting; sleep 9; snap ed-once-set; end_
+    far; rec ed-oncecancel; open_ -address $H/aringrun -tab 0 -pose justonce; sheet; tap "Five minutes later"; sleep 2; cancel_; sleep 5; snap ed-once-cancelled; end_
   fi
-  # B3. Back to usual on Home; the list after the keyboard.
-  film backusual livepin$P 0 backusualdemo 34
-  film typing live 4 typing 22
-  # B2. The nap's switch on a slow Chumby, and refused.
-  film nap livenap 2 napswitch 26; curl -s $H/reset > /dev/null; film napfail livenapfail 2 napswitch 22; curl -s $H/reset > /dev/null
-  # B2. The other controls on a Chumby 3 s slow, then on one that refuses everything: Skip and Undo, the night hold, the channel, an alarm's
-  # switch; and Sounds' Stop, three seconds late and never. (The stand's log says when each press reached it.)
-  if [ $P != flat ]; then
-    for S in late3ctl$P fail; do
-      N=controls-${S%ctl*}-$P; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
-      open_ -address $H/$S -tab 0; sleep 9; press 'Skip the '; sleep 9; press 'Undo the skip'; sleep 9
-      T 60 $D "$DEVICE" --display $(inner) longpress Day 1.5 > /dev/null 2>&1; say "held Day"; sleep 9; press 'Channel, '; sleep 2; press 'News'; sleep 9
-      open_ -address $H/$S -tab 2; sleep 9; press 'On' CheckBox; sleep 9; end_
-    done
-    for S in stopslow stopnever; do
-      N=$S-$P; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
-      open_ -address $H/$S -tab 3; sleep 9; press 'Stop'; sleep 14; end_
-    done
-  fi
-  # B5. The editors, light and dark. B4. The questions.
-  for M in light dark; do
-    xcrun simctl ui "$DEVICE" appearance $M
-    still editor live 2 editor 9; still editornew live 2 editornew 9; still justonce live 0 justonce 9; still reskip skipped 2 reskip 11
-    still caldaymissing live 2 caldaymissing 9
-    for t in 0 1 2 3 4; do still tab$t live $t - 8; done
-    still woke woke 3 wokescroll 10
-    still shifts live 2 shifts 14 -mac $H/macshifts; still shiftsfail live 2 shifts 14 -mac $H/macshiftsfail
-  done; M=; xcrun simctl ui "$DEVICE" appearance light
-  ask restart live 4 - "Restart widgets"; ask reboot live 4 - "Reboot the Chumby"; ask delete live 2 editor "Delete alarm"
-  # (the streams' own question: the list is in its Edit for six seconds, three after the launch)
-  open_ -address $H/live -tab 3 -pose streamsedit; sleep 4; press 'Remove '; sleep 1.5; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/remove-$POSE.png > /dev/null 2>&1; say "asked remove"
-  # B7. A pinned article's notice, touched: with the app open on Home, and with the app ended. (The question iOS asks first is
-  # answered at the place it is drawn at, known from the alarm films.)
-  if [ $P != flat ]; then
-    xcrun simctl spawn "$DEVICE" defaults write $APP address "$H/live"
-    open_ -tab 2; sleep 12; for k in 1 2; do T 30 $D "$DEVICE" --display $([ $P = up ] && echo inner || echo outer) touch 0.567 0.574 0.08; sleep 2; done
-    PIN=$(curl -s $H/macpins/api/chumby/pins | jq -r '.pins[0].id'); say "pin $PIN"
-    for K in open ended; do
-      open_ -tab 0; sleep 9; [ $K = ended ] && { T 40 xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null; sleep 3; xcrun simctl terminate "$DEVICE" $APP; }
-      N=pin$K-$P; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
-      push "{\"aps\":{\"alert\":{\"title\":\"Pinned\",\"body\":\"A pinned article\"}},\"alert\":\"chumby-pin-$PIN\",\"pin\":\"$PIN\"}"; sleep 2.5
-      T 60 $D "$DEVICE" --display $([ $P = up ] && echo inner || echo outer) touch 0.45 0.07 0.08; say "touched the notice"; sleep 14
-      T 60 $D "$DEVICE" tap Back > /dev/null 2>&1; sleep 4; end_
-    done
-  fi
-  cp /tmp/ring-stand.log dist/
-  for f in dist/*-$P.mp4 dist/ring-stand.log; do [ -f $f ] && cp $f dist/polish-$(basename $f) && gh release upload alarm-1230 dist/polish-$(basename $f) --clobber; done
-  (cd dist && zip -q ../polish-stills-$P.zip *-$P*.png *-$P-swipe.txt); gh release upload alarm-1230 polish-stills-$P.zip --clobber
-  rm -f dist/polish-*
+  send
 done
-cp /tmp/mock.log dist/; ls -l dist
-grep -q "FILM end" dist/ring-stand.log
+ls -l dist; grep -q "still ed-justonce-folded-dark" dist/ring-stand.log
