@@ -84,6 +84,8 @@ enum ChumbyPalette {
     // the dynamic island entry"). The Lock Screen card, the ring page and the backup alarm keep the orange.
     static let ring = hex(0x5aa9ff)
     static func ink(_ dark: Bool) -> Color { dark ? hex(0xeef4ff) : hex(0x0b2a5c) }
+    // Small words on a glass card, whose ground is whatever the sea is doing under it: 4.5 to 1 on its lightest and its darkest.
+    static func quiet(_ dark: Bool) -> Color { ink(dark).opacity(0.78) }
     static func sub(_ dark: Bool) -> Color { dark ? hex(0xa4b7d6) : hex(0x54688c) }
     static func acc(_ dark: Bool) -> Color { dark ? hex(0x79bbff) : hex(0x0051bd) }
     // Failures: a deep orange that reads on the cream cards (about 5:1), lighter on the dark ones.

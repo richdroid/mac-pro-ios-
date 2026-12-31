@@ -118,11 +118,18 @@ final class ChumbyModel: ObservableObject {
     }
     // Nothing answers, and the ring last heard of can still be on: Home's card keeps its Stop (RingOne.stopKept).
     var ringStopKept: Bool { RingOne.stopKept(seen: seenAt, now: Date()) }
+    // The ringing card says itself that it can't reach the Chumby: the line about the Mac over it stays out, on Home and in Alarms. It
+    // said the same thing twice, and coming in it pushed the card, and its Stop, 19 pt down under a thumb (12-31).
+    var ringSaysAway: Bool { unreachable && sys.ringing != nil && ringStopKept }
+    // A Stop, from any door, tried for minutes with nothing answering (RingDesk.gaveUpNote), until the next press or word of the Chumby.
+    @Published private(set) var ringGaveUp = false
+    func ringStopGaveUp() { withAnimation(.easeOut(duration: 0.2)) { ringGaveUp = true } }
     // A press from another door (the iPhone's own alarm, the Lock Screen's card, the notification, Siri) shows in the open app
     // as the app's own do: "Stopping…", and no page asking for it again (12-29).
     private var pressElsewhere = false
     func ringPressChanged() {
         if let p = RingDesk.pressing {
+            if ringGaveUp { ringGaveUp = false }
             guard ringWorking == nil, sys.ringing != nil else { return }
             pressElsewhere = true
             withAnimation(.easeOut(duration: 0.2)) { ringWorking = p.kind == .stop ? "Stopping…" : "Snoozing…" }
@@ -653,6 +660,7 @@ final class ChumbyModel: ObservableObject {
         let now = Date()
         if (lastHeard.map { now.timeIntervalSince($0) > 20 }) ?? true { UserDefaults.standard.set(now, forKey: "lastHeard") }
         lastHeard = now
+        if ringGaveUp { ringGaveUp = false }
     }
     // Tailscale off at home: go straight to the Chumby. Back the other way when that stops working.
     private func switchRoute() {

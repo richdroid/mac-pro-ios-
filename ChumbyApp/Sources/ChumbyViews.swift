@@ -848,6 +848,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: ChumbyBackupAlarm.upNote).receive(on: DispatchQueue.main)) { _ in model.phoneAlarmChanged() }
         // The Chumby says it holds a press for its panel (slow, or restarting): the page says so in place of "Stopping…".
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.waitingNote).receive(on: DispatchQueue.main)) { _ in model.ringWaiting() }
+        .onReceive(NotificationCenter.default.publisher(for: RingDesk.gaveUpNote).receive(on: DispatchQueue.main)) { _ in model.ringStopGaveUp() }
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.cannotNote).receive(on: DispatchQueue.main)) { n in model.ringCannotReach(stop: n.object as? String != RingDesk.Kind.snooze.rawValue) }
         .fillCover(isPresented: $model.needsAddress) { ConnectionView().environmentObject(model).interactiveDismissDisabled(model.api == nil) }
         // The Chumby's backup birdsong, looked for while the app is up (ChumbyBirdsong.swift).
@@ -1433,7 +1434,7 @@ struct HomeTab: View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             if let b = model.busy, b.until > ctx.date {
                 Text(b.text)
-            } else if model.unreachable {
+            } else if model.unreachable, !model.ringSaysAway {
                 // The same words as the row on the other tabs, so a route failure never reads as the Chumby being off.
                 Text(model.reachWords + (model.seenAt.map { " · last seen " + seenText($0) } ?? "")).transition(.opacity)
             }

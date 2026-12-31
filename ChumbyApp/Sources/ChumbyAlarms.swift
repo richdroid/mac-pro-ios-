@@ -417,12 +417,14 @@ struct RingingCard: View {
         } else if let s = shown {
             // Nothing answers, and it can still be ringing (12-31): Stop stays, in its place, and is tried for minutes as the
             // page's is. Snooze goes (landing late, it would quiet a ring at a time nobody chose) and its room says the rest, so
-            // the card keeps its size and Stop is never moved from under a thumb.
+            // the card keeps its size and Stop is never moved from under a thumb. (Home's "Can't reach the Mac" stays out for it.)
             let deaf = s.away, was = s.ring.snoozed, snoozed = was && !deaf, failed = model.failed("ring"), working = model.ringWorking
-            let title = deaf ? (failed == nil ? working : nil) ?? "Can’t reach the Chumby"
+            let stopping = deaf && model.ringStopping
+            let title = deaf ? "Can’t reach the Chumby"
                 : working ?? (was ? s.until.map { "Snoozed until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Snoozed" : "Ringing")
-            let rest = failed == nil ? "Was \(was ? "snoozing" : "ringing")\(s.seen.map { "\nat " + seenText($0) } ?? "")"
-                : working != nil ? "Still trying.\nStop it there." : "Didn’t stop.\nTry again."
+            // (never that it has stopped, or hasn't, which nobody knows; "Didn't stop" only when the Chumby had answered)
+            let rest = stopping ? "Or stop it\non the Chumby." : model.ringGaveUp ? "Couldn’t stop it.\nTry again." : failed != nil ? "Didn’t stop.\nTry again."
+                : was ? s.until.map { "Snoozed until\n" + seenText($0) } ?? "Snoozed" : s.seen.map { "Rang at\n" + seenText($0) } ?? ""
             VStack(spacing: slab ? 10 : 14) {
                 (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8)) : AnyLayout(VStackLayout(spacing: 3))) {
                     // The title cross-fades in place, as the ringing page's line does: the new word is on its way up as the
@@ -439,7 +441,7 @@ struct RingingCard: View {
                         // (why the press didn't land, in the name's place: the card keeps its size)
                         Text(failed).font(.custom("Trebuchet MS", size: 14).weight(.medium)).foregroundStyle(ChumbyPalette.warn(scheme == .dark)).lineLimit(1).minimumScaleFactor(0.75)
                     } else {
-                        Text(name(s.ring)).font(.custom("Trebuchet MS", size: slab ? 15 : 16)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(name(s.ring)).font(.custom("Trebuchet MS", size: slab ? 15 : 16)).foregroundStyle(ChumbyPalette.quiet(scheme == .dark)).lineLimit(1)
                     }
                 }
                 // The way back to the full-screen ringing page once it was closed.
@@ -464,7 +466,7 @@ struct RingingCard: View {
                     }
                     .buttonStyle(.plain).accessibilityHidden(deaf)
                     .overlay {
-                        Text(rest).font(.custom("Trebuchet MS", size: 15)).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
+                        Text(rest).font(.custom("Trebuchet MS", size: 15)).foregroundStyle(ChumbyPalette.quiet(scheme == .dark)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
                             .opacity(deaf ? 1 : 0).animation(.easeOut(duration: 0.15), value: deaf).accessibilityHidden(!deaf)
                     }
                     .frame(minWidth: snoozed ? 0 : snoozeMin, maxWidth: snoozed ? 0 : .infinity)
@@ -472,12 +474,16 @@ struct RingingCard: View {
                     .allowsHitTesting(!snoozed && !deaf && working == nil).accessibilityHidden(snoozed)
                     // The same capsule as Snooze's, in the app's orange: the system's prominent style padded it taller.
                     Button { model.ringOff() } label: {
-                        Label("Stop", systemImage: "stop.fill").lineLimit(1).foregroundStyle(.white)
+                        // (out of reach the title stays what it is, so the key says what the press is doing)
+                        ZStack {
+                            if stopping { Text("Stopping…").minimumScaleFactor(0.8).transition(.ringWord) } else { Label("Stop", systemImage: "stop.fill").transition(.ringWord) }
+                        }
+                            .lineLimit(1).foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: slab ? 50 : 56)
                             .contentShape(Capsule())
                             .glassEffect(.regular.tint(ChumbyPalette.orange).interactive(), in: Capsule())
                     }
-                    .buttonStyle(.plain).opacity(deaf && working != nil ? 0.45 : 1)
+                    .buttonStyle(.plain).opacity(deaf && working != nil ? 0.45 : 1).animation(.easeOut(duration: 0.2), value: stopping)
                 }
                 .font(.custom("Trebuchet MS", size: 20).weight(.bold))
                 // Pressed and not yet confirmed: both keys dim and rest, so the press is seen to have landed (as on the card).
@@ -1161,7 +1167,7 @@ struct AlarmsTab: View {
         TwoPane {
             // Add alarm is never a loose circle: it's the last row of My alarms (below).
             PageTitle("Alarms")
-            ReachRow()
+            if !model.ringSaysAway { ReachRow() }
             PhoneAlertsRow()
             if model.sys.ringing != nil { Section { RingingCard() } }
             else if model.birdsong != nil { Section { BirdsongCard() } }

@@ -44,15 +44,17 @@ push() { printf '%s' "$1" > /tmp/p.json; xcrun simctl push "$DEVICE" $APP /tmp/p
 # The ringing card with nothing answering (12-31), beside itself in reach: light and dark, its Stop pressed, still tried, given up;
 # the same card on the Alarms tab; and one film over the change, for its height. (No iPhone alarm here: no permission is given.)
 pics() { local a; for a in light dark; do xcrun simctl ui "$DEVICE" appearance $a; sleep 2; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-$1-$POSE-$a.png > /dev/null 2>&1; done; xcrun simctl ui "$DEVICE" appearance light; say "still card-$1-$POSE"; }
+# (the largest text he can choose without the accessibility sizes)
+big() { xcrun simctl ui "$DEVICE" content_size extra-extra-extra-large; sleep 4; pics big$1; xcrun simctl ui "$DEVICE" content_size large; sleep 3; }
 card() {
   local AT; AT=$(curl -s "$H/aringrun/ctl?new_his" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))')
   open_ -address $H/aringrun -tab 0 -notifyAsked YES; sleep $(( AT + 9 - $(date +%s) )); T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-page-$POSE.png > /dev/null 2>&1
-  tap Close; sleep 3; pics reach
+  tap Close; sleep 3; pics reach; big reach
   N=card-$POSE; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
-  curl -s "$H/aringrun/ctl?down" > /dev/null; say "out of reach"; sleep 25; end_; pics away
-  tap Stop; sleep 1; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-pressed-$POSE.png > /dev/null 2>&1; sleep 14; pics trying
-  tap Alarms; sleep 3; pics alarmstab; tap Home
-  [ $POSE = folded ] && { sleep 300; pics givenup; }
+  curl -s "$H/aringrun/ctl?down" > /dev/null; say "out of reach"; sleep 45; end_; pics away; big away
+  tap Stop; local AT2=$(date +%s); sleep 1; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-pressed-$POSE.png > /dev/null 2>&1; sleep 12; pics trying; big trying
+  sleep $(( AT2 + 312 - $(date +%s) )); pics givenup; big givenup
+  tap Alarms || tap alarms; sleep 3; pics alarms; tap Stop; sleep 6; pics alarmspressed; big alarmspressed
   curl -s "$H/aringrun/ctl?up" > /dev/null; sleep 12; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-back-$POSE.png > /dev/null 2>&1; curl -s "$H/aringrun/ctl?stop" > /dev/null; sleep 6
   cp /tmp/ring-stand.log dist/; (cd dist && zip -q ../card-$POSE.zip card-*$POSE*.png ring-stand.log); gh release upload alarm-1230 card-$POSE.zip dist/$N.mp4 --clobber
 }

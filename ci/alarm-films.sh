@@ -91,7 +91,7 @@ pose() { # up | folded | flat
 spot() { T 60 $D "$DEVICE" --display $(shown) spots > dist/$N-spots.txt 2>&1; grep -m${2:-1} -E "$1" dist/$N-spots.txt | tail -1 | cut -d" " -f1-4 | awk -v P=$POSE '{ o = P == "up" ? .222 : P == "folded" ? .3126 : .3155; printf "%.4f %.4f %.4f %.4f\n", $1*.9357, $2*.9357-o, $3*.9357, $4*.9357 }'; }
 # A real touch on it, held $2 s (what `tap` does is the accessibility press, which touches nothing). Stop on Home's card and the slider
 # are at places known from the films, folded and upright.
-finger() { local at=""; [ "$1" = 'Button "Stop"' ] && case $POSE in up) at="0.668 0.804";; folded) at="0.635 0.872";; esac
+finger() { local at=""; [ "$1" = 'Button "Stop"' ] && case $POSE in up) at="0.668 0.763";; folded) at="0.6 0.85";; esac
   [ -n "$at" ] || at=$(spot "$1" ${3:-1}); [ -n "$at" ] || { say "no $1 on the screen"; return 1; }; set -- "$1" "${2:-0.08}" $at; touch_ $3 $4 $2; say "finger on $1 at $3 $4, $2 s"; }
 # (30 s wasn't always enough on a busy machine: the finger was taken away before it had touched, and "one touch" was still written.
 # The display is told, which saves it looking at pictures of both first.)

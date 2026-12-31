@@ -367,7 +367,7 @@ struct RingScreen: View {
         if stopping { return model.ringWorking == RingFollow.waitingWords ? RingFollow.waitingWords : "Stopping…" }
         // A press from here, the card or the notification, until the Chumby confirms it (the same words everywhere).
         if let w = model.ringWorking { return w }
-        if away { return model.reachWords }
+        if away { return "Can’t reach the Chumby" }   // (Home's card's words: here it is the Chumby that matters)
         guard let s = shown else { return "Reaching the Chumby…" }
         if s.snoozed { return s.until.map { "Snoozed until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Snoozed" }
         return "Ringing"

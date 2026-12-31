@@ -654,6 +654,8 @@ actor RingDesk {
     static let longest: TimeInterval = 30
     // No way to the Chumby answered a press, said the moment that is known (`object`: "ringoff" or "ringsnooze"); it goes on.
     static let cannotNote = Notification.Name("ChumbyRingCannot")
+    // A Stop has been tried for as long as one is, and nothing answered.
+    static let gaveUpNote = Notification.Name("ChumbyRingGaveUp")
     private var cannotSaid: UUID?
     private func cannot(_ kind: Kind, _ id: UUID) async { cannotSaid = id; await Self.sayCannot(kind); if kind == .stop { await RingBackup.came?(.failed(RingSend.cantStop)) } }
     private static func sayCannot(_ kind: Kind) async {
@@ -704,6 +706,7 @@ actor RingDesk {
         Self.note(kind, out)
         if kind == .stop { await RingBackup.came?(out) }
         await Self.answered(id)
+        if kind == .stop, out == .failed(RingSend.cantStop) { NotificationCenter.default.post(name: Self.gaveUpNote, object: nil) }
         return out
     }
     // The press on its way now, from whichever door, for the open app (12-29): a Stop on the iPhone's own alarm or the Lock
