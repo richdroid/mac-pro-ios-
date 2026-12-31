@@ -2032,7 +2032,7 @@ struct AlarmEditor: View {
             // As words alone iOS kept them in a row across the top: it sets no title-only item vertically.
             NavigationStack {
                 Form { sections.listRowBackground(GlassRow()) }
-                .seaList().background { SeaBackground().ignoresSafeArea() }
+                .seaList().savingStrip(saving).background { SeaBackground().ignoresSafeArea() }
                 // The system's own title (its face set once in ChumbyApp.dressBars), never a text item in the bar (ruling 11-09).
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -2067,11 +2067,10 @@ struct AlarmEditor: View {
     var sections: some View {
             Group {
                 // Above everything, beside Save: why it couldn't save, or what saving will do that isn't obvious.
-                if saving || problem != nil || ringingNow || !switchesOff.isEmpty || (original.map { !$0.isOn } ?? false) && !calendarTemplate {
+                if problem != nil || ringingNow || !switchesOff.isEmpty || (original.map { !$0.isOn } ?? false) && !calendarTemplate {
                     Section {
-                        if saving { HStack(spacing: 10) { ProgressView(); Text(model.savingWords).foregroundStyle(.secondary) } }
-                        if let problem { FailNote(text: problem) }
-                        if ringingNow && !saving && problem == nil {
+                        if let problem { FailNote(text: problem).opacity(saving ? 0.4 : 1) }
+                        if ringingNow && problem == nil {
                             // Not a dead end: the ringing page (Snooze, Stop) comes up over this one and leaves what
                             // was typed here as it was.
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -2153,7 +2152,7 @@ struct AlarmEditor: View {
                     Section {
                         RowNote(icon: "clock.arrow.circlepath", text: "Rings \(chumbyJustDay(j.at)) at \(j.at.formatted(date: .omitted, time: .shortened)) with \(j.alarm.soundText), then as usual.", color: .secondary)
                         Button("Back to \(u.formatted(date: .omitted, time: .shortened))") {
-                            saving = true; problem = nil
+                            saving = true
                             Task { let why = await model.undoJustOnce(); saving = false; if let why { problem = why } else { finish() } }
                         }.foregroundStyle(.tint).disabled(saving)
                     } header: { SectionHead(icon: "clock.arrow.circlepath", text: "Just this once") }
@@ -2177,7 +2176,7 @@ struct AlarmEditor: View {
                 // usual one skipped, and neither would ring.
                 if let original, !calendarTemplate, JustOnce.isOne(original), let j = model.state.justOnce(), j.alarm.key == original.key, j.canUndo { Section {
                     Button(j.original?.setOnce == true ? "Back to the time it’s set for" : "Back to the usual time") {
-                        saving = true; problem = nil
+                        saving = true
                         Task { let why = await model.undoJustOnce(); saving = false; if let why { problem = why } else { finish() } }
                     }.foregroundStyle(.tint).disabled(saving)
                     // The section's only row (the pinned case with its note is the section above), so a solo card.
@@ -2267,7 +2266,7 @@ struct AlarmEditor: View {
         case .failure(let e): problem = e.errorDescription
         case .success(let a):
             if calendarTemplate {
-                saving = true; problem = nil
+                saving = true
                 Task {
                     let why = await model.saveCalendarTemplate(a)
                     saving = false
@@ -2277,7 +2276,7 @@ struct AlarmEditor: View {
         }
     }
     func run(_ c: AlarmChange) {
-        saving = true; problem = nil
+        saving = true
         // What the note above Save said this turns off: shown before Save, so saving is the user's own say-so for those.
         var shownOff = Set(switchedOffAlarms.map(\.key))
         if case .delete = c { shownOff = [] }
