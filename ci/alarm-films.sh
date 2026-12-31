@@ -121,7 +121,7 @@ clear_() { trace; ctl up > /dev/null; front $APP; ctl stop > /dev/null; sleep 12
 down_() { ctl down > /dev/null; say "out of reach"; }
 card_stop() { finger 'Button "Stop"'; say "Stop on the card"; }
 its_stop() { alarm_stop; say "Stop on the alarm: $1"; }
-back_() { ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; down_; clip $1; until_s 120; ctl up > /dev/null; say "the Chumby back"; }   # filmed from $1
+back_() { ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; down_; clip $1; until_s 140; ctl up > /dev/null; say "the Chumby back"; }   # filmed from $1
 # Folded the banner is touched by its place, as soon as the app says it has put it up (the hand's look can take longer than it stays).
 note_() { [ $POSE = folded ] || { hand notice "Chumby didn" 30; return; }
   local k; for k in $(seq 60); do tail -3 "$(box)/Library/Caches/ring-trace.txt" | grep -q "notice: " && break; sleep 0.5; done; sleep 1; touch_ 0.5 0.1 0.08; say "touched where the notice is"; sleep 5; }
@@ -161,9 +161,9 @@ sn) ring his; until_s 20; tap Close; clip 40; until_s 42; down_; until_s 45; fin
 # x. One touch, then out of reach; the Chumby back while the iPhone's alarm sounds, nobody touching (12-31: that took the alarm down): it
 # sounds on; then a touch gives the page back. y, z. Back the same way, then stopped, or snoozed, on the Chumby itself: the alarm goes.
 # h. Stopped on the Chumby itself, the page up.
-x) back_ 85; until_s 155; touch_ 0.9 0.4 0.08; say "a touch"; sleep 15; noclip 0;;   # (beside the Chumby, on nothing)
-y) back_ 105; until_s 140; ctl stop; say "stopped on the Chumby"; noclip 160; until_s 330;;
-z) back_ 105; until_s 140; ctl snooze; say "snoozed on the Chumby"; noclip 160; until_s 230;;
+x) back_ 85; until_s 175; touch_ 0.9 0.4 0.08; say "a touch"; sleep 15; noclip 0;;   # (beside the Chumby, on nothing)
+y) back_ 115; until_s 160; ctl stop; say "stopped on the Chumby"; noclip 180; until_s 330;;
+z) back_ 115; until_s 160; ctl snooze; say "snoozed on the Chumby"; noclip 180; until_s 230;;
 h) ring his; until_s 60; touch_ 0.5 0.12 0.08; clip 96; until_s 100; ctl stop; noclip 125; clip 296; noclip 312;;
 esac; clear_; }
 
