@@ -55,7 +55,7 @@ struct MusicNowControls: View {
             // never ▶ swapping to ⏸ a moment later (gate A on r7).
             MusicTransport(playing: model.staleStatus ? music.playing : model.songEnded(music) ? false : model.songPlaying(music), compact: compact)
                 // The TV out of reach: no key here would land, so they dim and take no press, as the Remote's do.
-                .opacity(out ? 0.35 : 1).allowsHitTesting(!out)
+                .opacity(out ? 0.35 : 1).keysStill(out)
                 .settledAnimation(.easeOut(duration: 0.35), value: out)
         }
     }
@@ -166,7 +166,7 @@ struct MusicTab: View {
                     // Out of reach it dims with the keys under it and keeps its place, so the cover keeps its size. Open, it still
                     // closes the list.
                     PlayModes(keys: [.upNext], size: MusicTransport.mode)
-                        .opacity(out && !q ? 0.35 : 1).allowsHitTesting(!out || q)
+                        .opacity(out && !q ? 0.35 : 1).keysStill(out && !q)
                         .settledAnimation(.easeOut(duration: 0.35), value: out)
                     // One size of keys sideways in both places: smaller beside the cover and full size under the names, they
                     // were laid out afresh at the open and ⏯'s glyph was drawn twice, offset, as the two sizes crossfaded (gate
@@ -273,7 +273,7 @@ struct MusicTab: View {
         if showsOnTVKey {
             Button { model.tick(); model.post("music-now") } label: { Label("Show the song on the TV", systemImage: "tv") }
                 .font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(minHeight: 44)
-                .opacity(TVModel.tvOut(model) ? 0.35 : 1).allowsHitTesting(!TVModel.tvOut(model))
+                .opacity(TVModel.tvOut(model) ? 0.35 : 1).keysStill(TVModel.tvOut(model))
         }
     }
     // Up next's one curve, opening and closing, from the key and from the list's own close alike.

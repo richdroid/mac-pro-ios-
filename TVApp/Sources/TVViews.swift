@@ -368,7 +368,7 @@ extension View {
     // On the turn's curve and frame by frame with the pad, the picture and the wall: a bare opacity cut four keys to dim while
     // the film still stood, and lit them before the rest came on (gate A on r31, 2).
     func sleepDim(_ on: Bool) -> some View {
-        modifier(TurnOpacity(p: on ? 0.35 : 1)).settledAnimation(PictureTurn.curve, value: on, evenQuiet: true).allowsHitTesting(!on).accessibilityHidden(on)
+        modifier(TurnOpacity(p: on ? 0.35 : 1)).settledAnimation(PictureTurn.curve, value: on, evenQuiet: true).keysStill(on).accessibilityHidden(on)
     }
 }
 
@@ -2145,7 +2145,7 @@ struct RemoteTab: View {
             .frame(height: Self.barSlot)
             // A throw's own words and their key stay lit and live over a TV out of reach: they are about that.
             .opacity(model.flickHandoff ? 0 : unreachable && !ownWords ? Self.dim : 1)
-            .allowsHitTesting(!unreachable || ownWords)
+            .keysStill(unreachable && !ownWords)
             .settledAnimation(.easeOut(duration: 0.2), value: model.starting?.played)
         }
     }
@@ -2274,8 +2274,8 @@ struct RemoteTab: View {
                 .contentShape(Circle())
                 .animation(.easeOut(duration: 0.2), value: waking)
             }
-            .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Circle()).accessibilityLabel("Wake the TV")
-            .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+            .buttonStyle(.plain).glassEffect(.regular.interactive(!unreachable), in: Circle()).accessibilityLabel("Wake the TV")
+            .opacity(unreachable ? Self.dim : 1).keysStill(unreachable)
             .transition(.padTurn)
         } else if away != nil, !unreachable {
             TelevisionKey().transition(.padTurn)
@@ -2336,7 +2336,7 @@ struct RemoteTab: View {
     }
     // The pad, dimmed while the TV can't be reached. Asleep, its keys step back and the wake button sits in the empty ring.
     var pad: some View {
-        DPad(bare: asleep || away != nil).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable && !asleep && away == nil)
+        DPad(bare: asleep || away != nil).opacity(unreachable ? Self.dim : 1).keysStill(unreachable || asleep || away != nil)
             .overlay { wake }
             .settledAnimation(PictureTurn.curve, value: asleep || away != nil, evenQuiet: true)
     }
@@ -2356,7 +2356,7 @@ struct RemoteTab: View {
     }
     @ViewBuilder var music: some View {
         if musicShown, let m = model.nowMusic {
-            Transport(playing: .some(model.songShownPlaying(m))).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable).transition(.opacity)
+            Transport(playing: .some(model.songShownPlaying(m))).opacity(unreachable ? Self.dim : 1).keysStill(unreachable).transition(.opacity)
         }
     }
     // What hangs under the picture, with its spacing: the bar's place, always there. The picture never changes size as
@@ -2382,7 +2382,7 @@ struct RemoteTab: View {
         // Power pressed with the TV on: dimmed in their places from the press, as they will be once it sleeps, and back
         // with the note if it doesn't. The pause key and the bar stood bright under "Turning off…" (gate A on r31 and r32).
         .sleepDim(turningOff)
-        .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+        .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1).keysStill(unreachable)
     }
     // Asked off by Power and not asleep yet.
     var turningOff: Bool { model.powerAsk?.want == .off }
@@ -2407,7 +2407,7 @@ struct RemoteTab: View {
             Spacer(minLength: 0)
             if apps, model.status?.apps?.isEmpty == false {
                 AppTiles(maxRows: 2, least: AppTiles.widest)
-                    .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable && !lay)
+                    .opacity(unreachable ? Self.dim : 1).keysStill(unreachable || lay)
                         // Typing, they go with the pad (gate on 3ddc7a8: tiles showed through the keyboard open flat).
                     .modifier(AwayWhileTyping())
                     .columnRole(.aligned)
@@ -2434,7 +2434,7 @@ struct RemoteTab: View {
                 Group {
                     padRow(grid).frame(maxHeight: .infinity)
                     // Out of reach they dim with the pad, as in one column: open flat they stood lit under a dark picture.
-                    keys(grid, transport: false).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+                    keys(grid, transport: false).opacity(unreachable ? Self.dim : 1).keysStill(unreachable)
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flatPad = $0; logFlat("pad") }
                 #if os(iOS)
@@ -2740,7 +2740,7 @@ struct RemoteTab: View {
                 if rest.appsRows > 0 {
                     AppTiles(maxRows: rest.appsRows, least: AppTiles.narrowest, width: rest.appsWidth)
                         .frame(width: rest.apps.width)
-                        .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+                        .opacity(unreachable ? Self.dim : 1).keysStill(unreachable)
                         .position(x: rest.apps.midX, y: rest.apps.midY)
                 }
             }
@@ -2755,7 +2755,7 @@ struct RemoteTab: View {
             }
             // Typing, the keys by the pad step away with it (opacity only, frames unchanged).
             .modifier(AwayWhileTyping())
-            .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+            .opacity(unreachable ? Self.dim : 1).keysStill(unreachable)
             .modifier(UnderEpisodes())
             .modifier(KeysArrive(gate: keysGate))
             // Typing, the keys still wanted (left, right, OK, Back, Done) in the pad's place, at the top of it: under the
@@ -3669,7 +3669,7 @@ struct Transport: View {
         // stuck after the first reading, and the keys stood full over a picture that hadn't begun to turn (gate A on r22, A:
         // upright 14.230 s, keys 74-78 % with the picture at 0 %; sideways 11.677 s).
         .modifier(TurnOpacity(p: connecting || (!song && failed) ? 0.4 : 1))
-        .allowsHitTesting(!connecting)
+        .keysStill(connecting)
         // The first reading's turn too (evenQuiet), on the picture's curve, with ⏯'s glyph turning on the same curve: snapped
         // in that reading's quiet, and held 0.3 s for the glyph, the row went grey to full in one frame while the picture was
         // still the kept one (gate A on r22, A: folded 7.557 -> 7.625 s).
@@ -3768,7 +3768,7 @@ struct NextEpisodeKey: View {
         .overlay { if !nothing, busy || model.resolvingNext || starting { LoadingRing(radius: size / 2).frame(width: size, height: size).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: busy || model.resolvingNext || starting)
         .disabled(nothing)
-        .modifier(TurnOpacity(p: nothing ? 0.35 : 1))
+        .modifier(TurnOpacity(p: nothing ? 0.35 : 1)).keysStill(nothing)
         .onReceive(NotificationCenter.default.publisher(for: Self.press)) { _ in if next == nil, !nothing { go() } }
     }
     func press() {
@@ -5437,7 +5437,7 @@ extension View { func skipDim(_ on: Bool = true) -> some View { modifier(SkipDim
 
 extension View {
     // A transport key with nothing on to control: in its place, dimmed, not pressable, not read out.
-    func idleDim(_ idle: Bool) -> some View { opacity(idle ? 0.35 : 1).allowsHitTesting(!idle).accessibilityHidden(idle) }
+    func idleDim(_ idle: Bool) -> some View { opacity(idle ? 0.35 : 1).keysStill(idle).accessibilityHidden(idle) }
     // The same, moved frame by frame with the picture on a turn (TurnOpacity): the transport's keys.
-    func turnDim(_ idle: Bool) -> some View { modifier(TurnOpacity(p: idle ? 0.35 : 1)).allowsHitTesting(!idle).accessibilityHidden(idle) }
+    func turnDim(_ idle: Bool) -> some View { modifier(TurnOpacity(p: idle ? 0.35 : 1)).keysStill(idle).accessibilityHidden(idle) }
 }

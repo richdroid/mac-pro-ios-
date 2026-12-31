@@ -532,6 +532,7 @@ struct KeyGlass: ViewModifier {
 // the picture's 74/90/100/100; flat 29.283 s) and on ahead of it while the main thread was stuck (kept-old-film folded
 // 11.060 s, keys 54 % with the picture at 9 %).
 private struct KeyTone: ViewModifier, Animatable {
+    @Environment(\.keysStill) private var still
     var c: Color.Resolved
     var animatableData: Color.Resolved.Drawn { get { c.drawn } set { c.drawn = newValue } }
     func body(content: Content) -> some View {
@@ -543,10 +544,17 @@ private struct KeyTone: ViewModifier, Animatable {
         // the dimmed ⏭, mostly the wall through it, kept step). Scoped to the glass alone, so the keys' own changes (a
         // glyph's crossfade, a press) keep theirs.
         content.background(Circle().fill(tone))
-            .animation(nil) { $0.glassEffect(.regular.tint(tone.opacity(0.8)).interactive(), in: Circle()) }
+            .animation(nil) { $0.glassEffect(.regular.tint(tone.opacity(0.8)).interactive(!still), in: Circle()) }
     }
 }
 extension View { func keyGlass() -> some View { modifier(KeyGlass()) } }
+// A dimmed key: it takes no press, and its glass doesn't light under a finger either. Glass that answers touch does so on
+// its own, whatever allowsHitTesting says, so a key that did nothing lit up for a third of a second as if it had.
+private struct KeysStillKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var keysStill: Bool { get { self[KeysStillKey.self] } set { self[KeysStillKey.self] = newValue } } }
+extension View {
+    func keysStill(_ on: Bool) -> some View { allowsHitTesting(!on).transformEnvironment(\.keysStill) { $0 = $0 || on } }
+}
 struct GlassButton: View {
     @Environment(TVModel.self) var model
     let icon: String, label: String
