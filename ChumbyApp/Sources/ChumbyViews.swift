@@ -604,6 +604,8 @@ extension View {
 // keyboard. One column, the list keeps a little air clear above the keyboard (`typingPad`); two panes keep none.
 private struct TypingAirKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 extension EnvironmentValues { var typingAir: CGFloat { get { self[TypingAirKey.self] } set { self[TypingAirKey.self] = newValue } } }
+private struct TypingUpKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var typingUp: Bool { get { self[TypingUpKey.self] } set { self[TypingUpKey.self] = newValue } } }
 struct TypingPad: ViewModifier {
     @Environment(\.typingAir) private var air
     func body(content: Content) -> some View { content.safeAreaPadding(.bottom, air) }
@@ -613,10 +615,10 @@ struct TypingPad: ViewModifier {
 // left: two panes side by side, that was a second, longer move after iOS's own, past where the list could rest, and
 // the pane dropped back (film typing-open 17.9 to 18.2, 12-23).
 struct RevealsWhenTyping: ViewModifier {
-    @Environment(\.typingAir) private var air
+    @Environment(\.typingUp) private var keys
     let id: String, on: Bool, scroll: ScrollViewProxy
     func body(content: Content) -> some View {
-        content.onChange(of: on && air > 0) { _, up in
+        content.onChange(of: on && keys) { _, up in
             guard up else { return }
             Task { @MainActor in
                 // A beat later: the lists have the keyboard's room by then.
@@ -641,14 +643,20 @@ struct TabBarFade: ViewModifier {
     // The bottom inset as last read with no keyboard up: the bar's own, which is all the fade goes by.
     @State private var barInset: CGFloat = 0
     @State private var topInset: CGFloat = 0
+    @State private var typed = false
     func body(content: Content) -> some View {
         content
-            .environment(\.typingAir, inset > Self.keyboardFrom ? Self.fade + 8 : 0)
+            .environment(\.typingUp, inset > Self.keyboardFrom)
+            // Given with the first keyboard and kept till the page is left: taken back as the keyboard went, the list came
+            // down 20 pt by itself a quarter of a second after it (film, 12-24).
+            .environment(\.typingAir, typed ? Self.fade + 8 : 0)
+            .onDisappear { typed = false }
             // The keyboard's coming and going ease the air above it in and out; the fade is not theirs to move.
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { v in
                 let bar = CGFloat(FootInset.bar(was: Double(barInset), read: Double(v)))
                 if bar != barInset { barInset = bar }
-                if abs(v - inset) > 100 { withAnimation(.easeOut(duration: 0.25)) { inset = v } } else { inset = v }
+                if abs(v - inset) > 100 { withAnimation(.easeOut(duration: 0.25)) { inset = v; if v > Self.keyboardFrom { typed = true } } }
+                else { inset = v }
             }
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
             .mask {
@@ -3424,8 +3432,11 @@ struct TinkerTab: View {
                 // For the build's log: what became of the typed word, as typed and just before the keyboard is sent down.
                 SwipeLog.mark("typing: typed, the field holds \"\(newAccount)\", focused \(accountFocused)")
                 try? await Task.sleep(nanoseconds: 3_500_000_000)
-                SwipeLog.mark("typing: keyboard sent down, the field held \"\(newAccount)\", focused \(accountFocused); cleared")
-                accountFocused = false; newAccount = ""
+                SwipeLog.mark("typing: keyboard sent down, the field held \"\(newAccount)\", focused \(accountFocused)")
+                // (The field was cleared here by the film itself, which read as the app throwing the name away, 12-24.)
+                accountFocused = false
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                SwipeLog.mark("typing: 2 s after, the field holds \"\(newAccount)\"")
             }
         }
         .seaList()
