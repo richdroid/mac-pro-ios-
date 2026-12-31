@@ -641,6 +641,9 @@ actor RingDesk {
     static let waitingNote = Notification.Name("ChumbyRingWaiting")
     // How the Chumby said the last press went (its answer's `how`, or how this phone came to know), for the Mac's log.
     private(set) var lastHow = ""
+    // When the last press first set out for the Chumby, for the Mac's log: what came before that was the phone's own.
+    private(set) var lastSent: Date?
+    private func setOut() { if lastSent == nil { lastSent = Date() } }
     // How long the Chumby's line is read for after an answer that doesn't settle it (RingAnswer.wait).
     static let patience: TimeInterval = 14
     // The longest a press can take from thumb to answer: the Chumby's own wait (7 s), asked once more on "still
@@ -662,10 +665,11 @@ actor RingDesk {
             // snooze has landed (it ends the snooze for good) or not (it stops the ring).
         }
         let tie = RingSend.Tie(name: name ?? ChumbyRingCard.name, at: at ?? ChumbyRingCard.rang)
+        lastSent = nil
         let send: @Sendable (String) async throws -> RingAnswer = { c in
             try await RingSend.run(stop: kind == .stop, command: c, tie: tie, keep: keep,
                 reach: { try await RingWays.shared.reach() },
-                send: { try await RingWays.shared.press($0) },
+                send: { await self.setOut(); return try await RingWays.shared.press($0) },
                 look: { rang in
                     let r = try await RingWays.shared.line(fresh: true)
                     return (try JSONDecoder().decode(RingNow.self, from: r.data), rang ? await RingWays.shared.rang() : nil)
@@ -749,7 +753,8 @@ enum ChumbyRingActions {
         let how: String
         switch out { case .confirmed: how = "confirmed"; case .nothingRinging: how = "nothing ringing"; case .past: how = "not sent, another rings now"; case .unconfirmed: how = "unconfirmed"; case .failed(let w): how = "failed: " + w }
         // `how`: the Chumby's own word for the way it went (its hook's stop, the tap, nothing ringing), or this phone's.
-        await ChumbyRingCard.diag(["from": from, "press": kind, "outcome": how + ", " + backup, "how": await RingDesk.shared.lastHow, "ms": Int(Date().timeIntervalSince(since) * 1000)])
+        let sent = await RingDesk.shared.lastSent.map { ", sent after \(max(0, Int($0.timeIntervalSince(since) * 1000))) ms" } ?? ", never sent"
+        await ChumbyRingCard.diag(["from": from, "press": kind, "outcome": how + ", " + backup + sent, "how": await RingDesk.shared.lastHow, "ms": Int(Date().timeIntervalSince(since) * 1000)])
     }
     // What a press does to the phone's backup alarm, the same from every door. Stop: confirmed or nothing ringing, he is
     // awake and it goes (as on the app's page); unconfirmed, it goes once the Mac reports the ring over. Snooze: confirmed,
