@@ -41,9 +41,10 @@ enum HistoryAxis {
 
     // Every round time inside the domain, oldest first, each with its label or nil where it would be cut.
     // `width` is the plot's width in points; `charWidth` the label font's average character width.
+    // `now` is the width of the word at the right end, which is always there: a time that would touch it keeps only its line.
     // `measure` gives a label's drawn width in points (the chart passes its own font's); without it, `charWidth` a character.
     static func ticks(domain: ClosedRange<Date>, hours: Int, width: Double, calendar: Calendar = .autoupdatingCurrent,
-                      locale: Locale = .autoupdatingCurrent, charWidth: Double = 6.2, measure: ((String) -> Double)? = nil) -> [Tick] {
+                      locale: Locale = .autoupdatingCurrent, charWidth: Double = 6.2, now: Double = 0, measure: ((String) -> Double)? = nil) -> [Tick] {
         let step = stepMinutes(hours: hours, width: width)
         let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
         guard span > 0 else { return [] }
@@ -65,7 +66,7 @@ enum HistoryAxis {
                     let half = (measure?(text) ?? Double(text.count) * charWidth) / 2 + 1
                     // Centred on its line (the chart draws it so, HistoryChart's overlay): kept only if it fits inside the
                     // plot at both ends.
-                    out.append(Tick(date: t, label: x - half >= 0 && x + half <= width ? text : nil))
+                    out.append(Tick(date: t, label: x - half >= 0 && x + half <= width - (now > 0 ? now + 6 : 0) ? text : nil))
                 }
             }
             t = t.addingTimeInterval(stride)

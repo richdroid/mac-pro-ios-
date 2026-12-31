@@ -168,7 +168,7 @@ struct HistoryView: View {
     var chart: some View {
         // The line ends where the header's "Now" is: the live reading, not the last bucket's average (designer, 2026-11-11).
         let list = marks + nowMark, domain = Date().addingTimeInterval(-Double(hours) * 3600)...Date()
-        let axis = HistoryAxis.ticks(domain: domain, hours: hours, width: plotWidth, measure: HistoryChartAxis.width)
+        let axis = HistoryAxis.ticks(domain: domain, hours: hours, width: plotWidth, now: HistoryChartAxis.width("Now"), measure: HistoryChartAxis.width)
         return Chart {
             ForEach(list) { m in
                 AreaMark(x: .value("Time", m.date), y: .value(metric.title, m.value), series: .value("Run", "\(m.run)"), stacking: .unstacked)
@@ -236,6 +236,8 @@ struct HistoryView: View {
                                 .position(x: f.minX + x, y: f.maxY + 7 + HistoryChartAxis.lineHeight / 2)
                         }
                     }
+                    Text("Now").font(HistoryChartAxis.font).foregroundStyle(.secondary).fixedSize()
+                        .position(x: f.maxX - HistoryChartAxis.width("Now") / 2, y: f.maxY + 7 + HistoryChartAxis.lineHeight / 2)
                 }
             }
             .allowsHitTesting(false)
