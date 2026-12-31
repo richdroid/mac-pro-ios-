@@ -48,23 +48,25 @@ push() { printf '%s' "$1" > /tmp/p.json; xcrun simctl push "$DEVICE" $APP /tmp/p
 # The ringing card with nothing answering (12-31), beside itself in reach: light and dark, its Stop pressed, still tried, given up;
 # the same card on the Alarms tab; and one film over the change, for its height. (No iPhone alarm here: no permission is given.)
 pics() { local a; for a in light dark; do xcrun simctl ui "$DEVICE" appearance $a; sleep 2; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-$1-$POSE-$a.png > /dev/null 2>&1; done; xcrun simctl ui "$DEVICE" appearance light; say "still card-$1-$POSE"; }
-# (the largest text he can choose without the accessibility sizes)
-big() { xcrun simctl ui "$DEVICE" content_size extra-extra-extra-large; sleep 4; pics big$1; xcrun simctl ui "$DEVICE" content_size large; sleep 3; }
+# One ring, one text size throughout (12-31: changed in the middle of a ring, the card keeps the taller size till its end). card: the four
+# states on Home, the change to out of reach and the press on film, and the Alarms tab's. card big: the same at the largest text he can
+# choose without the accessibility sizes, without the five minutes to giving up.
 card() {
-  local AT; AT=$(curl -s "$H/aringrun/ctl?new_his" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))')
-  open_ -address $H/aringrun -tab 0 -notifyAsked YES; sleep $(( AT + 9 - $(date +%s) )); T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-page-$POSE.png > /dev/null 2>&1
-  # (opened again after the largest text: the card keeps the taller size it had there until the ring ends)
-  tap Close; sleep 3; pics reach; big reach; open_ -address $H/aringrun -tab 0 -notifyAsked YES; sleep 14; tap Close; sleep 3; pics reach
-  N=card-$POSE; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
-  curl -s "$H/aringrun/ctl?down" > /dev/null; say "out of reach"; sleep 45; end_; pics away; big away
-  tap Stop; local AT2=$(date +%s); sleep 1; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-pressed-$POSE.png > /dev/null 2>&1; sleep 12; pics trying; big trying
-  sleep $(( AT2 + 312 - $(date +%s) )); pics givenup; big givenup
+  local AT b=$1; xcrun simctl ui "$DEVICE" content_size $([ -n "$b" ] && echo extra-extra-extra-large || echo large); sleep 3
+  AT=$(curl -s "$H/aringrun/ctl?new_his" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))')
+  open_ -address $H/aringrun -tab 0 -notifyAsked YES; sleep $(( AT + 9 - $(date +%s) ))
+  tap Close; sleep 3; pics ${b}reach
+  N=card$b-$POSE; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
+  curl -s "$H/aringrun/ctl?down" > /dev/null; say "out of reach"; sleep 34
+  pics ${b}away; tap Stop; local AT2=$(date +%s); sleep 8; end_; pics ${b}trying
+  [ -z "$b" ] && { sleep $(( AT2 + 312 - $(date +%s) )); pics givenup; }
   # (upright the tab bar's names can't be tapped by name, 12-31: its place, as drawn)
-  tap Alarms || { [ $P = up ] && T 60 $D "$DEVICE" --display inner touch 0.5 0.947 0.08 && say "touched Alarms"; }; sleep 3; pics alarms; tap Stop; sleep 6; pics alarmspressed; big alarmspressed
-  curl -s "$H/aringrun/ctl?up" > /dev/null; sleep 12; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-back-$POSE.png > /dev/null 2>&1; curl -s "$H/aringrun/ctl?stop" > /dev/null; sleep 6
-  cp /tmp/ring-stand.log dist/; (cd dist && zip -q ../card-$POSE.zip card-*$POSE*.png ring-stand.log); gh release upload alarm-1230 card-$POSE.zip dist/$N.mp4 --clobber
+  tap Alarms || { [ $P = up ] && T 60 $D "$DEVICE" --display inner touch 0.5 0.947 0.08 && say "touched Alarms"; }; sleep 3; pics ${b}alarms
+  [ -z "$b" ] && { tap Stop; sleep 6; pics alarmspressed; }
+  curl -s "$H/aringrun/ctl?up" > /dev/null; sleep 12; curl -s "$H/aringrun/ctl?stop" > /dev/null; sleep 6
+  cp /tmp/ring-stand.log dist/; (cd dist && zip -q ../card$b-$POSE.zip card-*$POSE*.png ring-stand.log && rm -f card-*$POSE*.png); gh release upload alarm-1230 card$b-$POSE.zip dist/$N.mp4 --clobber
 }
-if [ "$PART" = card ]; then for P in "$@"; do pose $P; card; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-away" dist/ring-stand.log; exit; fi
+if [ "$PART" = card ]; then for P in "$@"; do pose $P; card; [ $P = folded ] && card big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-away" dist/ring-stand.log; exit; fi
 
 for P in "$@"; do
   pose $P
