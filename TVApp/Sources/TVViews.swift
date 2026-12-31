@@ -1971,6 +1971,7 @@ struct PlayKey: View {
     var action: (() -> Void)?
     // The TV's own play key says what it pressed the moment it's pressed, not when the TV next reports.
     var shown: Bool? { action == nil ? model.shownPlaying(playing) : playing }
+    var asked: Bool { action == nil && model.playAsked != nil }
     var body: some View {
         let playing = shown
         Button {
@@ -1986,10 +1987,14 @@ struct PlayKey: View {
             PlayGlyph(t: playing == true ? 1 : 0, size: size)
                 .transaction(value: playing) { t in if t.animation == nil, !t.disablesAnimations { t.animation = .snappy(duration: 0.25) } }
                 .frame(width: size, height: size).background(tint, in: Circle())
+                // Pressed with the TV in doubt: taken, with nothing claimed. In the key's own face, not its accent: it is on the accent.
+                // (Its fade is its own: set on the key, it would have taken the glyph's turn over.)
+                .overlay { ZStack { if asked { LoadingRing(radius: size / 2, tint: .white).transition(.opacity).allowsHitTesting(false) } }.animation(.easeOut(duration: 0.15), value: asked) }
                 .shadow(color: tint.opacity(glow ? 0.45 : 0), radius: 14, y: 4)
                 .transaction(value: glow) { t in if t.animation == nil, !t.disablesAnimations { t.animation = .easeOut(duration: 0.2) } }
         }
         .buttonStyle(PressCard()).accessibilityLabel(playing == true ? "Pause" : playing == false ? "Play" : "Play or pause")
+            .accessibilityValue(asked ? "Sent" : "")
     }
 }
 

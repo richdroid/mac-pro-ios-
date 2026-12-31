@@ -16,6 +16,8 @@
 //   /evening/set?tv=off       the TV off the network for long, the Mac up: as the Mac then answers, each in its own time.
 //   /evening/set?tv=going     the TV gone this moment: the Mac's readings hang for 8 s before it says so, and it takes the first
 //                             key as if it had gone through. tv=on brings it back.
+//   /evening/set?slow=2.5     the TV well and slow to be read: every status takes that many seconds and says how things stood when
+//                             it was asked; keys are taken and it plays on. slow=0 ends it.
 //   /evening/set?hang=1       the Mac itself silent: every line opens and nothing is ever answered, until hang=0.
 const fs = require('fs');
 const LOG = '/tmp/tv-evening.log';
@@ -66,6 +68,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       if (P.has('refuse')) E.refuse = +P.get('refuse');
       if (P.has('fail')) E.fail = +P.get('fail');
       if (P.has('streams')) E.streams = +P.get('streams');
+      if (P.has('slow')) E.slow = +P.get('slow');
       if (P.has('many')) E.many = +P.get('many');
       const on = /^S(\d+)E(\d+)$/.exec(P.get('play') || '');
       if (on) put('Harbour Lights', SHOW, [+on[1], +on[2]], +(P.get('at') || 0.34));
@@ -86,7 +89,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       if (path === '/api/tv/key') return read(() => { if (!E.took) { E.took = true; json({ ok: true }); } else no(60, 'tv-no-answer'); });
       if (path === '/api/tv/play-stream') return read(b => {
         s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n');
-        setTimeout(() => { log('the TV was not there for', b.video); s.end(JSON.stringify({ error: 'The TV isn’t answering on the network', reason: 'tv-offline' }) + '\n'); }, now - E.gone < 20000 ? 15000 : 2500);
+        setTimeout(() => { if (!E.gone) { log('the TV is back in time for', b.video); return launch(b, s); } log('the TV was not there for', b.video); s.end(JSON.stringify({ error: 'The TV isn’t answering on the network', reason: 'tv-offline' }) + '\n'); }, now - E.gone < 20000 ? 15000 : 2500);
       });
       if (path === '/api/tv/music-queue' || path === '/api/tv/music-detail') return json({ ok: false }, 300);
       if (path === '/api/tv/prepare') return read(() => json({ ok: true, awake: false, fresh: false }));
@@ -102,7 +105,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       if (E.music) { const m = E.music; v.music = { title: SONGS[m.n], artist: 'The Lanterns', album: 'Quiet Hours', art: artFor('Quiet Hours'), playing: m.playing, position: m.pos, duration: m.len, sampledAt: m.at }; }
       if (E.start) v.starting = { imdb: E.start.imdb, token: E.start.token, phase: E.start.phase, since: E.start.at };
       if (E.last && now - E.last.at < 30000) v.lastStart = E.last;
-      return json(v);
+      return E.slow ? json(v, E.slow * 1000) : json(v);
     }
     if (path === '/api/tv/stremio' && !P.get('q')) {
       if (E.late) { log('home asked, held'); (E.held = E.held || []).push(() => { log('home answered late'); q.url = '/evening' + q.url; scene(q, s); }); return true; }
@@ -155,16 +158,19 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
     if (path === '/api/tv/prepare') return read(b => json({ ok: true, awake: E.screen === 'on', fresh: !!b.token }));
     if (/\/(mint-open|music)$/.test(path)) return read(() => { setTimeout(() => song(0), 1500); json({ ok: true }, 1800); });
     if (path === '/api/tv/stop-playing') return read(() => { if (E.start) { E.start.off = true; E.start = null; } json({ ok: true }); });
-    if (path === '/api/tv/play-stream') return read(b => {
+    if (path === '/api/tv/play-stream') return read(b => launch(b, s));
+    return false;
+  };
+  // A start, as the Mac tells it line by line.
+  const launch = (b, s) => {
       const imdb = String(b.imdb || b.id || (b.video || '').split(':')[0]), ep = /:(\d+):(\d+)$/.exec(String(b.video || '')), title = (b.receipt && b.receipt.title) || b.title || (ep ? 'Harbour Lights' : 'The Night Ferry');
       const me = E.start = { imdb, token: b.token || '', phase: 'awake', at: Date.now() }, wake = E.screen === 'on' ? 0 : 4000, line = v => { try { s.write(JSON.stringify({ ...v, at: Date.now() - me.at }) + '\n'); } catch {} };
-      s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); line({ phase: 'got' });
+      if (!s.headersSent) { s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); line({ phase: 'got' }); }
+      log('a start begins', b.video || title);
       if (E.fail > 0) { E.fail--; setTimeout(() => { log('did not start', b.video); E.start = null; E.last = { result: 'failed', token: me.token, at: Date.now() }; line({ failed: 'start', tried: [me.token], error: 'Didn’t start' }); s.end(); }, 3000); return; }
       [[wake, () => { E.screen = 'on'; line({ phase: 'awake' }); }], [wake + 200, () => { me.phase = 'sent'; line({ phase: 'sent' }); }], [wake + 2500, () => { me.phase = 'player'; E.app = 'com.stremio.one'; line({ phase: 'player' }); }],
         [wake + 5200, () => { me.phase = 'playing'; put(title, imdb, ep ? [+ep[1], +ep[2]] : null, b.resume || 0); line({ phase: 'playing' }); }],
         [wake + 5400, () => { E.start = null; E.last = { result: 'ok', token: me.token, at: Date.now() }; line({ ok: true, token: me.token }); s.end(); }]].forEach(([ms, f]) => setTimeout(() => { if (!me.off) f(); else s.end(); }, ms));
-    });
-    return false;
   };
   return scene;
 };

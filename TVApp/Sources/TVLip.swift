@@ -268,6 +268,7 @@ struct Lip: View {
         } else if now.playing != nil, model.reachable, !(tab == 2 && now.kind == .music) {
             let shown = model.shownPlaying(now.playing)
             LipKey(icon: shown == true ? "pause.fill" : "play.fill", label: shown == true ? "Pause" : "Play") { model.togglePlay(shown: shown) }
+                .overlay { ZStack { if model.playAsked != nil { LoadingRing(radius: 18).frame(width: 36, height: 36).transition(.opacity) } }.animation(.easeOut(duration: 0.15), value: model.playAsked != nil).allowsHitTesting(false) }
         }
         if !stripSide { LipKey(icon: "gearshape", label: "Settings") { pagePush.push(SettingsRoute.root) } }
     }

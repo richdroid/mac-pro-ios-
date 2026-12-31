@@ -382,7 +382,32 @@ do {
     check(R.start(elapsed: 1.9, known: false, heard: false) == .reaching, "not known: \"Reaching the TV…\" within 2 s")
     check(R.start(elapsed: 7.9, known: false, heard: false) == .reaching && R.start(elapsed: 8, known: false, heard: false) == .out, "not known: 8 s of silence is a failure")
     check([0, 1.5, 9, 60].allSatisfy { R.start(elapsed: $0, known: true, heard: true) == .wait && R.start(elapsed: $0, known: false, heard: true) == .wait }, "heard from: the start is the TV's own")
-    check(R.press < 2 && R.press > 1.5, "a press with no word from the TV: said within 2 s, never inside a slow reading")
+    // A press, walked in twentieths of a second as the app does it: readings asked one after the other, each `takes` long, one
+    // already on its way at the press. When it is said, if ever; nil: the TV was heard from first.
+    func told(takes: Double, inFlight: Double, comes: String) -> Double? {
+        var t = 0.0, quietFrom = 0.0, against = false, asked = -inFlight
+        while t < 30 {
+            if t >= asked + takes, comes != "nothing" {
+                if comes == "online" { if asked > 0 { return nil }; quietFrom = t } else if asked > 0 { against = true }
+                asked = max(t, 0.3)
+            }
+            if R.pressLost(since: t, quiet: t - quietFrom, against: against) { return t }
+            t += 0.05
+        }
+        return nil
+    }
+    for takes in [0.05, 0.4, 1.3, 2.5, 3.3, 3.6] {
+        for part in stride(from: 0.0, through: 1, by: 0.1) {
+            check(told(takes: takes, inFlight: takes * part, comes: "online") == nil, "a well TV whose readings take \(takes) s is never said not to answer (\(part))")
+        }
+    }
+    for comes in ["failed", "off"] {
+        let s = told(takes: 0.1, inFlight: 0, comes: comes) ?? 99
+        check(s >= R.press - 0.01 && s < 2, "a reading since the press that \(comes == "off" ? "says the TV is off" : "failed"): said within 2 s")
+    }
+    let hush = told(takes: 99, inFlight: 0.5, comes: "nothing") ?? 99
+    check(hush >= 4 && hush < 4.2, "no word of any kind: said at 4 s, not before")
+    check(!R.pressLost(since: 1, quiet: 1, against: true), "never inside the first second and a half")
     check(!R.doubted(missed: false, offline: false, asking: nil) && !R.doubted(missed: false, offline: false, asking: 0.6), "a TV that answers is not in doubt")
     check(R.doubted(missed: true, offline: false, asking: nil) && R.doubted(missed: false, offline: true, asking: nil) && R.doubted(missed: false, offline: false, asking: 2), "a missed reading, an offline one or one not back: in doubt")
 }

@@ -230,13 +230,19 @@ enum ReachRule {
 enum OutRule {
     // Known to be out of reach as he let go: a moment for it to be back after all, and it is said. Not known: "Reaching the
     // TV…" where "Sending…" stood, and only a long silence is said to be one.
-    static let sayKnown = 1.4, reaching = 1.8, giveUp = 8.0, press = 1.75
+    static let sayKnown = 1.4, reaching = 1.8, giveUp = 8.0
     enum Step: Equatable { case wait, reaching, out }
     static func start(elapsed: Double, known: Bool, heard: Bool) -> Step {
         if heard { return .wait }
         if elapsed >= (known ? sayKnown : giveUp) { return .out }
         return elapsed >= reaching ? .reaching : .wait
     }
+    // A press nothing has been heard after. Told at `press` only on word against it since: a reading asked for after the press
+    // that failed, or one that says the TV isn't there. A reading merely still out is a slow one far more often than a TV that
+    // has gone: nothing is said and nothing taken back until `silence`, counted
+    // from the last sign of the TV, which is the press or an older reading that has come back since with the TV on it.
+    static let press = 1.75, silence = 4.0
+    static func pressLost(since: Double, quiet: Double, against: Bool) -> Bool { since >= press && (against || quiet >= silence) }
     // A press: whether the play key may show it at once. Not while the TV is in doubt: a reading missed, one that says the TV
     // isn't there, or one still not back after this long.
     static let slow = 1.5

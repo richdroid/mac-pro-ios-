@@ -900,10 +900,13 @@ final class TVModel {
     // toggle, so a press made on an old picture can't do the opposite. The toggle only when it isn't known what's on.
     // The Remote's button and the build's pause flow both come here.
     func togglePlay(shown: Bool?) {
-        guard let p = shown else { key("play"); return }
+        // Known to be gone: the words stand already, and the press is answered as on a dimmed key.
+        if Self.tvOut(self) { pressedWhileOut() }
+        guard let p = shown else { askPlay(nil); key("play"); return }
         // With the TV in doubt the key goes and the glyph stays: "paused" over a film that plays on is a lie, and the next press
-        // would then send the opposite. A reading turns it, or the words come (watchPress).
-        if reachDoubted { HandLog.note("the TV is in doubt: the play key shows nothing ahead of it") } else { holdPlay(!p) }
+        // would then send the opposite. The light goes round the key instead: taken, and not yet answered. A reading turns the
+        // glyph, or the words come (watchPress).
+        if reachDoubted { askPlay(!p) } else { playAsked = nil; holdPlay(!p) }
         // Mint's song, ended or with Mint not in front: a bare resume goes to whichever app holds the TV's media key (often
         // not Mint), so Mint is brought up first and then told to carry on (audit of 5b7b503).
         if !p, !videoIsCurrent, !otherAirPlay, let m = nowMusic, songEnded(m) || status?.app != "com.codex.musicwebtv" {
@@ -916,6 +919,7 @@ final class TVModel {
                     // Mint couldn't be brought up: a bare resume would go to some other app, so nothing more is sent, and the
                     // glyph goes back at once.
                     if playHeld?.at == pressed { playHeld = nil }
+                    playAsked = nil
                     say("The TV didn’t get that"); Haptic.fire(.warn)
                     return
                 }
@@ -924,6 +928,23 @@ final class TVModel {
             return
         }
         key(p ? "pause" : "resume")
+    }
+    // Pressed with the TV in doubt: what it was asked to do (nil: not known), until a reading shows it done, or shows well after
+    // the press that it was not; eight seconds at most, as a held press.
+    private(set) var playAsked: (want: Bool?, at: Date)?
+    private func askPlay(_ want: Bool?) {
+        guard !Self.tvOut(self) else { return }
+        let at = Date()
+        playAsked = (want, at)
+        HandLog.note("the TV is in doubt: the play key shows the press is taken, not what it did")
+        Task { [weak self] in
+            for _ in 0..<12 {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                guard let self, self.playAsked?.at == at else { return }
+                if Date().timeIntervalSince(at) > 8 { self.playAsked = nil; return }
+                Task { await self.load() }
+            }
+        }
     }
     private(set) var outPresses = 0
     func pressedWhileOut() {
@@ -950,7 +971,8 @@ final class TVModel {
         guard pressWatch == nil, !Self.tvOut(self) else { return }
         pressFirst = pressLast
         pressWatch = Task { [weak self] in
-            var asked = false
+            // When it was last asked for here (again only once that one is back), and when a reading last came back with the TV on it.
+            var asked: Date?
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 50_000_000)
                 guard let self, !Task.isCancelled else { return }
@@ -958,22 +980,22 @@ final class TVModel {
                 if self.tvReadAt > self.pressFirst {
                     // Heard: this one is answered. Pressed again meanwhile, that one is watched from its own moment.
                     if self.tvReadAt > self.pressLast { self.pressWatch = nil; return }
-                    self.pressFirst = self.pressLast; asked = false
+                    self.pressFirst = self.pressLast; asked = nil
                     continue
                 }
-                // One look, clear of a run of presses (a status steps aside just after a key).
-                if !asked, now.timeIntervalSince(self.pressLast) > 0.3 || since > 0.7 {
-                    asked = true
-                    // One already on its way was asked for before the press and says nothing of it: another after it.
-                    let joins = self.loading != nil
-                    Task { await self.load(); if joins, self.tvReadAt < self.pressFirst { await self.load() } }
+                // Looked at, clear of a run of presses (a status steps aside just after a key), and again as each look comes back
+                // without the word: one on its way at the press was asked for before it, and one that failed is no last word.
+                if self.loading == nil, now.timeIntervalSince(asked ?? .distantPast) > 0.5, now.timeIntervalSince(self.pressLast) > 0.3 || since > 0.7 {
+                    asked = now
+                    Task { await self.load() }
                 }
-                guard since >= OutRule.press else { continue }
+                let against = self.missedAskedAt > self.pressFirst || self.offReadAt > self.pressFirst
+                guard OutRule.pressLost(since: since, quiet: now.timeIntervalSince(max(self.pressFirst, self.onlineHeardAt)), against: against) else { continue }
                 self.pressWatch = nil; self.pressSaidAt = now
                 // Gone to the home screen since: nobody is here to be told.
                 if self.foregroundAt > self.pressFirst || Self.tvOut(self) { return }
-                HandLog.note(String(format: "no word from the TV %.2f s after %@", since, name))
-                self.playHeld = nil; self.skipping = nil; self.openingApp = nil
+                HandLog.note(String(format: "no word from the TV %.2f s after %@ (%@)", since, name, against ? "a reading since says so" : "silence"))
+                self.playHeld = nil; self.playAsked = nil; self.skipping = nil; self.openingApp = nil
                 SeekQueue.shared.unanswered()
                 self.say("The TV isn’t answering"); Haptic.fire(.warn)
                 return
@@ -1062,6 +1084,11 @@ final class TVModel {
     // the press, and not long before the note: with the key through and the readings lost, "The TV is still on" was a guess
     // (gate B on r31, B2).
     @ObservationIgnored private var tvReadAt = Date.distantPast
+    // When the last reading that failed was asked for, the last that said the TV isn't there, and when one last came back with the
+    // TV on it, whenever it was asked for (watchPress).
+    @ObservationIgnored private var missedAskedAt = Date.distantPast
+    @ObservationIgnored private var offReadAt = Date.distantPast
+    @ObservationIgnored private var onlineHeardAt = Date.distantPast
     // When the Mac last answered, whatever it said of the TV.
     @ObservationIgnored private var heardAt = Date.distantPast
     private func heardSince(_ d: Date) -> Bool { tvReadAt > d && Date().timeIntervalSince(tvReadAt) < 6 }
@@ -1249,6 +1276,10 @@ final class TVModel {
     func shownPlaying(_ reported: Bool?) -> Bool? { playHeld?.playing ?? reported }
     // A status that settles a held press: it agrees, or it was read on the TV after the press and still says otherwise.
     func settlePlayHold(_ s: TVStatus) {
+        if let a = playAsked, s.online, tvReadAt > a.at {
+            let now = s.session?.playing ?? s.music?.playing
+            if a.want == nil || now == nil || now == a.want || tvReadAt.timeIntervalSince(a.at) > 3 { playAsked = nil }
+        }
         guard let h = playHeld, let now = s.session?.playing ?? s.music?.playing else { return }
         if now == h.playing { playHeld = nil; return }
         let read = (s.session?.sampledAt ?? s.music?.sampledAt).map { Date(timeIntervalSince1970: $0 / 1000) }
@@ -1552,7 +1583,7 @@ final class TVModel {
         guard let u = url("/api/tv/status") else { return }
         let askedAt = Date()
         var r = URLRequest(url: u); r.timeoutInterval = 8; r.cachePolicy = .reloadIgnoringLocalCacheData
-        guard let (d, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { missed(); return }
+        guard let (d, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { if !Task.isCancelled { missedAskedAt = askedAt }; missed(); return }
         // Decoded off the main thread, as the browse rows are: the whole status every second on the main actor was a bite
         // out of every frame drawn while it landed (review of dfd490e, speed 2). The same bytes as last time aren't decoded
         // again at all, and nothing below publishes unless something changed.
@@ -1571,7 +1602,7 @@ final class TVModel {
         if !reachable { reachedAt = Date(); reachable = true }
         // Which kind of Mac this is, by its own word in every reading (TVBridge.saysGot).
         TVBridge.saysGot = s.got == true
-        if s.online { tvReadAt = askedAt; decidePower(s) }
+        if s.online { tvReadAt = askedAt; onlineHeardAt = Date(); decidePower(s) } else { offReadAt = askedAt }
         #if os(iOS)
         if wasFailing { live.retryNow() }
         // The Now Playing card follows on its own, one reading after another, never ahead of the page: awaited here, a
@@ -2038,6 +2069,8 @@ final class TVModel {
     }
     func say(_ t: String) {
         toast = t
+        // In the build's logs: every note there is, with its moment (a TV that is well gets none).
+        HandLog.note("note said: " + t)
         toastTask?.cancel()
         // Read out by VoiceOver too, and up long enough to read (12-16 HIG review: 2 s and silent).
         #if canImport(UIKit)
@@ -2069,6 +2102,7 @@ final class TVModel {
         // What this press shows ahead of the TV, taken back if the key doesn't get through.
         let skip = !long && !repeating && (name == "next" || name == "previous") ? holdSkip() : nil
         let play = ["play", "pause", "resume"].contains(name) ? playHeld?.at : nil
+        let asked = ["play", "pause", "resume"].contains(name) ? playAsked?.at : nil
         let power = name == "sleep" || name == "wake" ? powerAsk?.at : nil
         guard var r = request("key", ["key": name, "long": long, "repeat": repeating, "seq": TVBridge.keyNumber(), "session": TVBridge.keySession]) else { return }
         // Waited for as long as an answer can still come: at 3 s it said "The TV didn’t get that" over keys the TV had taken
@@ -2099,6 +2133,7 @@ final class TVModel {
                 // the TV has shown it); any other key is told by what is known: nothing heard from the TV since, or a TV
                 // that is there and never said it took this one.
                 if let play, self.playHeld?.at == play { self.playHeld = nil }
+                if let asked, self.playAsked?.at == asked { self.playAsked = nil }
                 if self.foregroundAt > pressedOn || self.pressEnded(since: pressedOn) { return }
                 if self.tvReadAt < pressedOn { if skip == nil, power == nil { self.noteUnanswered(nil) } }
                 else if skip == nil, power == nil, play == nil { self.say("The TV was too slow to answer"); Haptic.fire(.warn) }
@@ -2109,12 +2144,13 @@ final class TVModel {
                 // The glyph, the song and the power key go back in the same moment the failure is said, never seconds later:
                 // a ⏯ left saying the press sent the opposite the next time (audit 12-22, item 3).
                 if let play, self.playHeld?.at == play { self.playHeld = nil }
+                if let asked, self.playAsked?.at == asked { self.playAsked = nil }
                 if let skip { self.undoSkip(skip) }
                 if let power, self.powerAsk?.at == power { self.powerAsk = nil }
                 // Too late for its place, by the Mac's word: said once for a stretch of them (LateNotes), not once a key.
                 if self.pressEnded(since: pressedOn) {} else if !out.late || self.lateNotes.say(at: CACurrentMediaTime()) { self.say("The TV didn’t get that"); Haptic.fire(.warn) }
                 // An answer that only came too late still shows: what the TV really did is read straight away.
-                if play != nil || skip != nil || power != nil { await self.load() }
+                if play != nil || asked != nil || skip != nil || power != nil { await self.load() }
             }
         }
         // Outside the chain, so a slow picture never holds up the next press. The live stream shows the press by

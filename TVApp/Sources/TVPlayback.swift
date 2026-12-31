@@ -1092,6 +1092,7 @@ struct EpisodePicker: View {
 // redraws, and nothing is measured.
 struct LoadingRing: View {
     var radius: CGFloat
+    var tint = TVLook.accent
     @Environment(\.accessibilityReduceMotion) private var still
     // 1.4 s a lap, set by one clock: each ring starts where the reference clock has every ring in its lap, then runs at the
     // same rate, so the flick's TV handing its light to the Remote's picture is one unbroken light, never one that stops
@@ -1107,9 +1108,9 @@ struct LoadingRing: View {
             RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 2)
             // Its glow, a wider faint stroke under it rather than a blur.
             RunningEdge(radius: radius, phase: still ? 0.1 : phase)
-                .stroke(TVLook.accent.opacity(0.28), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                .stroke(tint.opacity(0.28), style: StrokeStyle(lineWidth: 7, lineCap: .round))
             RunningEdge(radius: radius, phase: still ? 0.1 : phase)
-                .stroke(TVLook.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
         }
         // Only the lap itself takes this animation, and only the once it's set going.
         .animation(running ? .linear(duration: Self.lap).repeatForever(autoreverses: false) : nil, value: phase)
