@@ -840,6 +840,7 @@ struct MacMusicSection: View {
     }
     private var cardSubtitle: String {
         if !session { return subtitle }
+        if MusicRules.neverCame(airplay: s?.airplay == true, state: s?.speakerState, lost: s?.speakerLost == true, builtin: store.builtin) { return MusicRules.mend }
         if let a = s?.song?.artist, !a.isEmpty { return a }
         if let who = s?.sender { return "From \(who)" }
         return "AirPlay"

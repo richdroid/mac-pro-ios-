@@ -38,14 +38,16 @@ func at(_ s: Double) -> Date { zero.addingTimeInterval(s) }
         print("where the sound goes")
         func say(_ air: Bool, _ state: String?, _ lost: Bool = false, _ builtin: Bool? = true, _ name: String = "HK Invoke") -> String? { MusicRules.sound(airplay: air, state: state, lost: lost, speaker: name, builtin: builtin)?.text }
         check("connected: nothing to say", say(true, "connected") == nil && say(false, "connected") == nil)
-        check("never connected, the Mac's own speakers: no sound", say(true, "off") == "No sound: HK Invoke isn’t connected")
+        check("never connected, the Mac's own speakers: no sound", say(true, "off") == "No sound: HK Invoke isn’t answering")
         check("and it is a warning", MusicRules.sound(airplay: true, state: "off", lost: false, speaker: "HK Invoke", builtin: true)?.warn == true)
         check("let go, the Mac's own speakers: no sound either", say(true, "released") == "No sound: HK Invoke isn’t connected")
-        check("not known where it goes: only that it isn't connected", say(true, "off", false, nil) == "HK Invoke isn’t connected")
+        check("not known where it goes: the same", say(true, "off", false, nil) == "No sound: HK Invoke isn’t answering")
         check("never connected, another output he picked: it plays there", say(true, "off", false, false) == "HK Invoke isn’t connected")
         check("let go, another output he picked: nothing to say", say(true, "released", false, false) == nil)
         check("its link dropped", say(true, "connected", true, true) == "No sound: HK Invoke isn’t connected" && say(true, "connected", true, false) == "HK Invoke lost its link")
-        check("a speaker with no name", say(true, "off", false, true, "Speaker") == "No sound: the speaker isn’t connected" && say(true, "off", false, nil, "Speaker") == "The speaker isn’t connected")
+        func plug(_ state: String?, _ lost: Bool, _ b: Bool?) -> Bool { MusicRules.neverCame(airplay: true, state: state, lost: lost, builtin: b) }
+        check("the plug is named only for a speaker that never came", plug("off", false, true) && plug("off", false, nil) && !plug("off", true, true) && !plug("off", false, false) && !plug("released", false, true) && !plug("connecting", false, true) && !plug("retrying", false, true) && !plug("connected", false, true))
+        check("a speaker with no name", say(true, "off", false, true, "Speaker") == "No sound: the speaker isn’t answering" && say(true, "off", false, false, "Speaker") == "The speaker isn’t connected")
         check("Music on the Mac itself does play on its speakers", say(false, "off") == "On the Mac’s speakers" && say(false, "released") == "On the Mac’s speakers")
         check("AirPlay is never said to be on the Mac's speakers", ["off", "released", "connected"].allSatisfy { s in [true, false, nil].allSatisfy { b in [true, false].allSatisfy { l in say(true, s, l, b)?.contains("Mac’s speakers") != true } } })
 

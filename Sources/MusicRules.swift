@@ -37,12 +37,17 @@ enum MusicRules {
         let off = state == "off" || state == "released"
         guard airplay else { return off || lost ? ("On the Mac’s speakers", false) : nil }
         guard off || lost else { return nil }
+        // Never came, for all the Mac's tries: that, and what brings it back (`mend`), not only "isn't connected".
+        if neverCame(airplay: airplay, state: state, lost: lost, builtin: builtin) { return ("No sound: \(name == "The speaker" ? "the speaker" : name) isn’t answering", true) }
         if builtin == true { return ("No sound: \(name == "The speaker" ? "the speaker" : name) isn’t connected", true) }
         if lost { return ("\(name) lost its link", true) }
         // He let it go and another output plays: the speaker's own key says it was let go.
         if state == "released", builtin == false { return nil }
         return ("\(name) isn’t connected", true)
     }
+
+    static func neverCame(airplay: Bool, state: String?, lost: Bool, builtin: Bool?) -> Bool { airplay && state == "off" && !lost && builtin != false }
+    static let mend = "Unplug it for 10 seconds"
 
     // "Playing on HK Invoke" stays on the Lock Screen for hours unless something takes it off. Once per session: when he
     // ends it, or when it is first seen to be over (also at the first look, for one left from before).
