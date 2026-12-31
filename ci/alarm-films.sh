@@ -64,7 +64,7 @@ ring() { # kind: a new ring, the app started for it and in front
 film() { until_s -12; N=$1; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 ${d:+--display=$d} --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; }
 shots() { local s; for s in "$@"; do until_s $s; shot $N-$s; done; }
 # (iOS clears the top of the screen for a picture, and the alarm's banner with it: in these runs none is taken once a film runs)
-[ "$PART" = page ] || [ "$PART" = gone ] && eval "$(declare -f shot | sed '1s/shot/shot_/')" && shot() { [ -n "$REC" ] || shot_ "$@"; }
+[ "$PART" = page ] || [ "$PART" = gone ] && eval "$(declare -f shot | sed '1s/shot/shot_/')" && shot() { [ -n "$REC$RUN" ] || shot_ "$@"; }
 # The ring left with nothing of it on the phone for the next one. (Films are published as they are: making them small took this
 # machine up to 17 minutes each.)
 cut_() {
@@ -110,7 +110,46 @@ box() { xcrun simctl get_app_container "$DEVICE" $APP data; }
 away() { front com.apple.Preferences; }
 S=com.apple.Preferences
 
+# The rings of Rulings 13 and 14 (12-31), filmed only around what they are to show: a film of our moving page is some 3 MB a second, one
+# of seven minutes couldn't be published, and filming keeps the machine busy. What is not filmed is in the logs: the alarms iOS lists
+# and the app keeps, second by second. clip FROM: a film from then on; noclip TO: until then.
+clip() { until_s $(($1-4)); C=$((C+1)); say "film $N-$C"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N-$C.mp4 > /dev/null 2>&1 & REC=$!; until_s $1; }
+noclip() { until_s $1; kill -INT $REC; wait $REC; REC=; say "end $N-$C"; }
+clear_() { trace; ctl up > /dev/null; front $APP; ctl stop > /dev/null; sleep 12; say "cleared"; }
+down_() { ctl down > /dev/null; say "out of reach"; }
+card_stop() { finger 'Button "Stop"'; say "Stop on the card"; }
+its_stop() { alarm_stop; say "Stop on the alarm: $1"; }
+gone_() { C=0; case $x in
+# i. Settings in front, nobody touches: the simulator's first alarm, thrown away. u. The page in front, not filmed: whether filming it is what
+# makes the alarm late to be drawn.
+i) ring his; away; until_s 150;;
+u) ring his; until_s 245;;   # (opening the app counts as him for three minutes: the alarm is held till about 200 s)
+# p. In reach, nobody there: the page gone at iOS's word, Home's card with its Stop; Stop there. t. Alarms behind the page, one touch at a
+# minute: the alarm by five minutes; a touch brings the page back; Stop.
+p) ring his; clip 135; noclip 240; clip 255; card_stop; noclip 277;;
+t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.5 0.5 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;
+# n. Out of reach from 75 s, the page still up: Home's card keeps a Stop; pressed; the ring's next at five minutes; Stop on it; quiet.
+n) ring his; clip 71; down_; until_s 185; card_stop; noclip 207; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 525;;
+# nt. The same with Alarms behind the page: how long no Stop is on the screen.
+nt) TAB=2; ring his; clip 71; down_; noclip 175;;
+# v. Out of reach, Stop on the page, twice; the Chumby back before the alarm that stayed: the kept Stop lands, and it never comes.
+v) ring his; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; down_; clip 180; slide; say "Stop on the page"; sleep 12; slide; say "Stop on the page again"; noclip 212
+  clip 246; ctl up > /dev/null; say "the Chumby back"; noclip 270; clip 296; noclip 325;;
+# o. From another app: Stop on the alarm, then on the one that stayed.
+o) ring his; away; until_s 98; down_; clip 160; its_stop "nothing answering"; noclip 182; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 525;;
+# kr. Home's card, an alarm of the ring's own ten seconds off: Stop, answered, and it never comes over "Stopping…". kx. The same with nothing
+# answering: it rings within the minute; stopped, none is left.
+kr) ring his; until_s 20; tap Close; clip 74; until_s 78; card_stop; noclip 115;;
+kx) ring his; until_s 20; tap Close; until_s 62; down_; clip 74; until_s 78; card_stop; until_s 170; its_stop "the last"; noclip 182; until_s 330;;
+# ks. The Chumby answers a Stop and rings on: one alarm, at the ring's own five minutes; stopped there, none is left.
+ks) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; noclip 150; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 400;;
+# x. One touch, then out of reach. h. Stopped on the Chumby itself.
+x) ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; down_; clip 75; noclip 165;;
+h) ring his; until_s 60; touch_ 0.5 0.12 0.08; clip 96; until_s 100; ctl stop; noclip 125; clip 296; noclip 312;;
+esac; clear_; }
+
 scene_() { local x=${1%%-*} P=${1#*-}; [ $P = $1 ] && P=up; pose $P; N=$x-$P; say "SCENE $1"
+[ "$PART" = gone ] && { gone_; return; }
 case $x in
 # a. The app in front, touched a minute in: Stop slid at 2:10. Upright, past the second backup's time (5 min), all quiet.
 a) ring his; film $N; shots 6 40; until_s 60; touch_ 0.5 0.12 0.08; shots 92; until_s 128; slide; few stopping; shots 150; [ $P = up ] && shots 250 312; cut_;;
@@ -129,29 +168,12 @@ q) ring his; away; until_s -20; xcrun simctl terminate "$DEVICE" $APP; say "app 
 h) ring his; film $N; shots 6; until_s 60; touch_ 0.5 0.12 0.08; shots 80; until_s 100; ctl stop; few over; shots 105 130 170 312; cut_;;
 # t. One touch a minute in, then nobody: the iPhone's alarm by 5 min. A touch then gives the page back, and Stop. x. The same with
 # the Chumby and the Mac out of reach from just after the touch.
-t) [ "$PART" = gone ] && TAB=2   # (what a touch brings back from another tab)
-  ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; shots 180 240 270 302; until_s $((302+M/2)); touch_ 0.5 0.5 0.08; say "a touch"; few back; sleep 3; slide; few stopping; shots 335; cut_;;
+t) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; shots 180 240 270 302; touch_ 0.5 0.5 0.08; say "a touch"; few back; sleep 3; slide; few stopping; shots 335; cut_;;
 x) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; ctl down; shots 80 95 110 125 140 155; ctl up; cut_;;
 # n. The app left open with nobody there, then everything out of reach: Stop on the iPhone's alarm, a minute, two; the second backup, never
 # stopped, comes at 5 min; Stop, and three minutes with nothing. o. The same from another app.
-n) if [ "$PART" = gone ]; then
-    # (Ruling 13: cut with the page still up, so it leaves with nothing answering; Stop is pressed on Home's card, not on the alarm)
-    ring his; film $N; until_s 75; ctl down > /dev/null; say "out of reach"; until_s 170; finger 'Button "Stop"'; say "Stop on the card, nothing answering"
-    until_s 345; alarm_stop; say "Stop on the next alarm"; until_s 525; ctl up > /dev/null; cut_; return; fi
-  ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop; few stopping; shots 180 230 290 304; until_s $((308+M)); alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
-# u. The page in front and nobody there, NOT filmed: whether filming it is what makes the iPhone's alarm late to be drawn.
-u) ring his; say "scene $N, no film"; until_s 180; trace; front $APP; ctl stop > /dev/null; sleep 12; say "cleared";;
-# nt. The same with Alarms behind the page: how long no Stop is on the screen.
-nt) TAB=2; ring his; film $N; until_s 75; ctl down > /dev/null; say "out of reach"; until_s 150; ctl up > /dev/null; cut_;;
-# ks. The Chumby answers a Stop and rings on: one alarm of the ring's, at its own five minutes; stopped there, none is left.
-ks) ring his; ctl stuck > /dev/null; film $N; until_s 130; alarm_stop; say "Stop on the alarm, the Chumby rings on"; until_s 345; alarm_stop; say "Stop on the last alarm"; until_s 400; cut_;;
-# kr. Home's card with an alarm of the ring's own ten seconds off: Stop, answered, and it never comes over "Stopping…". kx. The same with
-# nothing answering: it rings within the minute; stopped, none is left.
-kr|kx) ring his; film $N; until_s 20; tap Close; until_s 62; [ $x = kx ] && { ctl down > /dev/null; say "out of reach"; }; until_s 78; finger 'Button "Stop"'; say "Stop on the card"
-  if [ $x = kx ]; then until_s 170; alarm_stop; say "Stop on the alarm that waited"; until_s 330; ctl up > /dev/null; else until_s 125; fi; cut_;;
-o) if [ "$PART" = gone ]; then
-    ring his; away; film $N; until_s 98; ctl down > /dev/null; say "out of reach"; until_s 165; alarm_stop; say "Stop on the alarm, nothing answering"; until_s 345; alarm_stop; say "Stop on the last alarm"; until_s 525; ctl up > /dev/null; cut_; return; fi
-  ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
+n) ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop; few stopping; shots 180 230 290 304; until_s $((308+M)); alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
+o) ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
 # p. Left open with nobody there, the iPhone's alarm up over it (untouched, u): one short touch on Stop on Home's ringing card. m. Held 0.8 s.
 p) [ "$PART" = old364 ] && T 400 xcrun simctl install "$DEVICE" "$OLD"
   ring his; film $N; if [ "$PART" = old364 ]; then until_s 190; slide; sleep 3; elif [ "$PART" = page ]; then until_s 265; else until_s $((212+M/2)); shot $N-before; fi; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
@@ -160,11 +182,7 @@ pp) ring his; film $N; until_s 265; say "the page is $(tail -1 "$(box)/Library/C
 m) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"' 0.8; few stopping; shots 235; cut_;;
 # v. The Chumby out of reach with the page up and his hand on it: Stop there, touched again as it is tried; the iPhone's alarm, its
 # Stop; the Chumby back.
-v) if [ "$PART" = gone ]; then
-    # (Ruling 14, by the page: one alarm of the ring stays listed; the Chumby back before its time, the kept Stop lands, and it never comes)
-    ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; ctl down > /dev/null; say "out of reach"; until_s 184; slide; say "Stop on the page, nothing answering"
-    sleep 6; touch_ 0.5 0.12 0.08; sleep 3; slide; say "Stop slid again"; until_s 250; ctl up > /dev/null; say "the Chumby back"; until_s 330; cut_; return; fi
-  ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; ctl down; until_s 184; slide; say "Stop on the page, nothing answering"; sleep 6; touch_ 0.5 0.12 0.08; sleep 8; touch_ 0.5 0.12 0.08
+v) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; ctl down; until_s 184; slide; say "Stop on the page, nothing answering"; sleep 6; touch_ 0.5 0.12 0.08; sleep 8; touch_ 0.5 0.12 0.08
   until_s 300; alarm_stop; say "Stop on the iPhone alarm"; until_s 330; ctl up; until_s 350; cut_;;
 # k. The page closed by him, then Stop on Home's card.
 k) ring his; film $N; shots 8; until_s 20; tap "Close"; sleep 4; shot $N-home; finger 'Button "Stop"'; few stopping; shots 50 100; cut_;;
@@ -257,6 +275,7 @@ if [ $FULL = 1 ]; then
 fi
 permit duo; on || { cp /tmp/ring-stand.log dist/; echo "NO PERMISSION: nothing filmed"; exit 1; }
 up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
+RUN=1
 for x in "$@"; do
   scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-${GITHUB_REF_NAME#alarm-}.log; up_ dist/ring-stand-${GITHUB_REF_NAME#alarm-}.log
   if [ $FULL = 1 ]; then
