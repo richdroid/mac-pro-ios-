@@ -83,7 +83,7 @@ turntyping() {
     sleep 2; typing x || echo "typing failed in $n $k" | tee -a dist/PROBLEMS.txt
     sleep 1; xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-$k-typed.png > /dev/null 2>&1
   done
-  kill -INT $r3 $r1; wait $r3 $r1
+  kill -INT $r3 $r1; ended $r3 $r1
   xcrun simctl terminate "$DEVICE" $MAC || true
   smooth $n; turned tall
 }
