@@ -9,14 +9,14 @@ set +e
 mkdir -p dist
 exec > >(tee dist/sim.log) 2>&1
 # Nothing here may stand still for ever: a folded run on 12-31 hung before its first film and held its machine for two hours.
-# Any simctl call has 90 s (a boot 5 min), a touch 60; a recorder told to stop has 30, then it is ended.
+# Any simctl call has 90 s (a boot or an install 5 min: one machine of 12-31 took more than 90 s to install), a touch 60; a recorder told to stop has 30, then it is ended.
 limited() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
 xcrun() {
   local rc
   case "$*" in
     *recordVideo*) exec /usr/bin/xcrun "$@" ;;  # always in the background, so its number is the recorder's own
-    *"simctl boot"*) limited 300 /usr/bin/xcrun "$@"; rc=$? ;;
-    *) limited 90 /usr/bin/xcrun "$@"; rc=$? ;;
+    *"simctl boot"*|*"simctl install"*|*"simctl erase"*|*"simctl privacy"*) limited 300 /usr/bin/xcrun "$@"; rc=$? ;;
+    *) limited ${LIMIT:-90} /usr/bin/xcrun "$@"; rc=$? ;;
   esac
   [ $rc = 142 ] && echo "$(date +%T) stood still, ended: xcrun $*" | cut -c1-200 >> dist/STUCK.txt
   return $rc
@@ -388,9 +388,11 @@ dh_ready closed || true; sleep 5
 awake() {
   local i
   for i in 1 2 3; do
-    xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null && xcrun simctl io "$DEVICE" screenshot /tmp/awake.png > /dev/null 2>&1 && { echo "the phone is awake (go $i)"; return 0; }
-    echo "the phone doesn't start the app (go $i): started again"
-    xcrun simctl shutdown "$DEVICE"; sleep 5; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+    LIMIT=240 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null && xcrun simctl io "$DEVICE" screenshot /tmp/awake.png > /dev/null 2>&1 && { echo "the phone is awake (go $i)"; return 0; }
+    # Its own start had gone wrong (12-31: "Data Migration Failed", and nothing could be opened): emptied, and begun again.
+    echo "the phone doesn't start the app (go $i): emptied and started again"
+    xcrun simctl shutdown "$DEVICE"; sleep 5; xcrun simctl erase "$DEVICE"; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b | tail -2
+    xcrun simctl install "$DEVICE" "${APP:-build-sim/Build/Products/Debug-iphonesimulator/MacPro.app}"; xcrun simctl privacy "$DEVICE" grant media-library $MAC
     open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20; dh_ready closed || true
   done
   echo "the phone never started the app" | tee -a dist/PROBLEMS.txt; exit 1
