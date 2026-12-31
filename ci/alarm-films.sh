@@ -137,10 +137,10 @@ v) ring his; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08
   clip 246; ctl up > /dev/null; say "the Chumby back"; noclip 270; clip 296; noclip 325;;
 # o. From another app: Stop on the alarm, then on the one that stayed.
 o) ring his; away; until_s 98; down_; clip 160; its_stop "nothing answering"; noclip 182; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 525;;
-# kr. Home's card, an alarm of the ring's own ten seconds off: Stop, answered, and it never comes over "Stopping…". kx. The same with nothing
+# kr. Home's card, an alarm of the ring's own ten to twenty-five seconds off (the finger takes 2 to 16 s to land; 12-31, upright, it landed after the alarm): Stop, answered, and it never comes over "Stopping…". kx. The same with nothing
 # answering: it rings within the minute; stopped, none is left.
-kr) ring his; until_s 20; tap Close; clip 74; until_s 78; card_stop; noclip 115;;
-kx) ring his; until_s 20; tap Close; until_s 62; down_; clip 74; until_s 78; card_stop; until_s 170; its_stop "the last"; noclip 182; until_s 330;;
+kr) ring his; until_s 20; tap Close; clip 58; until_s 64; card_stop; noclip 115;;
+kx) ring his; until_s 20; tap Close; until_s 52; down_; clip 58; until_s 64; card_stop; until_s 170; its_stop "the last"; noclip 182; until_s 330;;
 # ks. The Chumby answers a Stop and rings on: one alarm, at the ring's own five minutes; stopped there, none is left.
 ks) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; noclip 150; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 400;;
 # sn. Out of reach, not yet known to Home (it says so after 25 s): Snooze on its card says it can't reach the Chumby, and the iPhone's alarms
