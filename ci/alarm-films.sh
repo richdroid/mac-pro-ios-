@@ -222,7 +222,7 @@ if [ $FULL = 1 ]; then
   xcrun simctl spawn "$DEVICE" log stream --level debug --style compact --predicate 'process == "mobiletimerd" OR subsystem CONTAINS[c] "AlarmKit"' > dist/os-all.log 2>&1 & STREAM=$!
   ( while sleep 1; do echo "$(date +%H:%M:%S) $(pgrep -f 'Chumby.app/Chumby' | tr '\n' ' ')| $(pgrep -lf 'ClockAngel|WidgetRenderer|chronod' | sed 's/ .*\// /' | tr '\n' ' ')"; done > dist/pids.txt ) & PIDS=$!
 fi
-permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }
+permit duo; on || { cp /tmp/ring-stand.log dist/; echo "NO PERMISSION: nothing filmed"; exit 1; }
 up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
 for x in "$@"; do
   scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-${GITHUB_REF_NAME#alarm-1230-}.log; up_ dist/ring-stand-${GITHUB_REF_NAME#alarm-1230-}.log
@@ -236,3 +236,5 @@ done
 [ $FULL = 1 ] && kill $STREAM $PIDS 2>/dev/null; cp /tmp/mock.log dist/mock.log; trace
 xcrun simctl spawn "$DEVICE" log show --last 90m --style compact --predicate 'process == "mobiletimerd"' 2>/dev/null | grep -i -E "alert|due|dismiss" | cut -c1-220 | tail -1500 > dist/os-alarms.log
 ls -l dist
+# A run that filmed nothing is a failure, never a success.
+grep -q "FILM end" dist/ring-stand.log
