@@ -37,7 +37,8 @@ struct Bezier: Equatable, Sendable {
 // Out: the page he tapped grows to 1.1 in 120 ms and is gone; the tapped name alone, about its left foot, tips back to 80
 // degrees, grows to 1.5 and drops, in 152 ms; both on cubic-bezier(0.3825, 0.0025, 0.8775, -0.1075), both seen until their
 // last moment (snap-out). In, 350 ms each and together: the page from half its size on cubic-bezier(0.33, 0.18, 0.11, 1);
-// the title's place from 225 px below on cubic-bezier(0.24, 1.15, 0.11, 1.1575), which carries it a little past and back;
+// the title's place from 225 px below on cubic-bezier(0.24, 1, 0.11, 1) (WJ: 0.24, 1.15, 0.11, 1.1575, which carries it past
+// its place and back: see placeCurve);
 // the title's letters, about their left middle, from 80 degrees and 1.5 to flat on cubic-bezier(0, 0.62, 0.8225, 0.9625);
 // all seen from their first moment (snap-in).
 //
@@ -58,7 +59,10 @@ enum Continuum {
     static let screen = 400.0
     static let outCurve = Bezier(0.3825, 0.0025, 0.8775, -0.1075)
     static let pageCurve = Bezier(0.33, 0.18, 0.11, 1)
-    static let placeCurve = Bezier(0.24, 1.15, 0.11, 1.1575)
+    // WJ's curve with its two heights brought down to 1, over the same time and never ahead of it. As written it carried the
+    // title 7 % of its way past its place (29 points open upright), and what stands there is Back: the name went up over the
+    // button and came down again (run 267, tap-twice-portrait 39.70 to 39.90). WinJS's page had nothing above its title.
+    static let placeCurve = Bezier(0.24, 1, 0.11, 1)
     static let lettersCurve = Bezier(0, 0.62, 0.8225, 0.9625)
 
     // A name on the glass: its width and height against rest, and how far below its place it stands (points).

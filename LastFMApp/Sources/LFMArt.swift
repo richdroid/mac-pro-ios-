@@ -82,6 +82,11 @@ final class ArtStore: @unchecked Sendable {
     func keep(megabytes: Int) { images.totalCostLimit = megabytes * 1024 * 1024 }
 
     // Only what's in memory: for a view's first frame, so a cover seen before is there at once, never faded in again.
+    // Whether it is known that no picture will come for it: no address of its own, and the store asked before and without one.
+    func none(_ ref: ArtRef) -> Bool {
+        guard ref.url == nil else { return false }
+        return ref.isPhoto || LastFM.shared.mock || lock.withLock { itunes[ref.key]?.isEmpty ?? false }
+    }
     func cached(_ ref: ArtRef, px: Int) -> CGImage? { images.object(forKey: "\(ref.key)@\(px)" as NSString)?.image }
     // The largest other size of it already decoded (the sizes the app draws covers at), for a first frame.
     func cachedNear(_ ref: ArtRef, px: Int) -> CGImage? {
@@ -532,6 +537,8 @@ struct ArtView: View {
     // (run 39: the grey disc showed through as the hero's cover changed).
     @State private var under: CGImage?
     @State private var turn = 0
+    // The one that was asked for and never came.
+    @State private var lost: ArtRef?
     // On a tile's face no stand-in is drawn: the tile's own colour and sign stand under it until the picture is here
     // (TileCover, TileStandRule), which is told when it comes and when it goes.
     var stand = true
@@ -545,7 +552,7 @@ struct ArtView: View {
     }
     var body: some View {
         ZStack {
-            if under == nil, stand { Stand(ref: ref) }
+            if under == nil, stand { Stand(ref: ref, none: lost == ref || ArtStore.shared.none(ref)) }
             if let under { Image(decorative: under, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill) }
             if let image {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
@@ -575,8 +582,11 @@ struct ArtView: View {
             ArtWait.end(wait)
             // (The wait outlived the view, or its picture is another by now: that one's own task sets it.)
             if Task.isCancelled { return }
-            if let i = got { swap(to: i, from: had) }
-            else if had != nil { shown?(false); withAnimation(.linear(duration: W8.fadeOut)) { image = nil } }
+            if let i = got { if lost != nil { lost = nil }; swap(to: i, from: had) }
+            else {
+                if had != nil { shown?(false) }
+                if had != nil || lost != ref { withAnimation(.linear(duration: W8.fadeOut)) { image = nil; lost = ref } }
+            }
         }
     }
     // A first picture fades in over the stand-in (a late value: 250 ms, linear; animation-sources A38, B17); a later one
@@ -594,9 +604,16 @@ struct ArtView: View {
     }
     struct Stand: View {
         let ref: ArtRef
+        // Whether none will come. Until that is known its place is the plain ground (Windows Phone's chrome): the colour made
+        // from a name is not the cover's, and a list whose covers were a moment behind it stood in blues and greens that then
+        // turned into other pictures (run 267, tap-artist-portrait 14.80 to 15.20).
+        let none: Bool
         var body: some View {
+            if none { named } else { Rectangle().fill(S.chrome) }
+        }
+        private var named: some View {
             let p = Palette.from(name: ref.artist + ref.album)
-            ZStack {
+            return ZStack {
                 LinearGradient(colors: [p.vivid.color.opacity(0.85), p.deep.color], startPoint: .topLeading, endPoint: .bottomTrailing)
                 // No picture: the name on its own colour, as Windows Phone's music and people tiles stood without one (12-23,
                 // thing 7: "never a disc"). Only once it's known there is none to come (no address), so a list whose covers

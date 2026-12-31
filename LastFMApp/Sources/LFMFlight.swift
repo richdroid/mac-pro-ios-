@@ -59,14 +59,22 @@ extension View {
 @MainActor @Observable final class TitleHold {
     static let shared = TitleHold()
     private(set) var held: String?
+    // The small capitals over the title ("ARTIST") are held with it, and fade in where they stand once the page is at rest. Drawn
+    // with the page they grew with it from half its size while the title already stood at its place, so they began under the title
+    // and went up through it (run 267, tap-twice-portrait 40.10 to 40.25).
+    private(set) var caps = false
     @ObservationIgnored private var serial = 0
     func hold(_ s: String) {
         serial += 1; held = s.lowercased()
+        if !caps { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { caps = true } }
         let id = serial
         // Never kept back for good, whatever became of the push.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { MainActor.assumeIsolated { if self.serial == id { self.release() } } }
     }
-    func release() { if held != nil { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { held = nil } } }
+    func release() {
+        if held != nil { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { held = nil } }
+        if caps { withAnimation(.linear(duration: W8.fadeIn)) { caps = false } }
+    }
 }
 
 // The row whose name is on its way back to it (Back from the page it opened; NameBack): that row draws no name of its own

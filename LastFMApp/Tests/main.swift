@@ -1178,12 +1178,20 @@ do {
     let deepest = stride(from: 0.0, through: C.nameOut, by: 0.001).map { C.leaving($0, width: w).dy }.max() ?? 0
     check(deepest > 70 && deepest < 90, "continuum: the name sinks about 79 px of the source's screen at its deepest", "\(deepest)")
     check(near(C.leaving(C.nameOut, width: w / 2).dy, l1.dy / 2), "continuum: its distances are by the screen's width")
-    // In: the title from 225 px below, 1.5 wide and tipped; at rest exactly the title; a little past its place on the way.
+    // In: the title from 225 px below, 1.5 wide and tipped; at rest exactly the title; never past its place on the way (Back stands there).
     let t0 = C.coming(0, width: w), t1 = C.coming(C.inTime, width: w)
     check(near(t0.dy, 225) && near(t0.sx, 1.5) && near(t0.sy, 1.5 * c80), "continuum: the title begins 225 px below, 1.5 wide, tipped to 80 degrees", "\(t0)")
     check(t1 == C.Pose(sx: 1, sy: 1, dy: 0), "continuum: the title ends as the page draws it", "\(t1)")
     let highest = stride(from: 0.0, through: C.inTime, by: 0.001).map { C.coming($0, width: w).dy }.min() ?? 0
-    check(highest < -1 && highest > -40, "continuum: the title's place goes a little past and comes back (the source's curve)", "\(highest)")
+    check(highest >= -0.001, "continuum: the title comes up to its place and never past it", "\(highest)")
+    // Nor do its letters, still larger than they will be on the way, reach above where they come to rest: `tall` the title's
+    // line on the two screens this plays on, hung from its middle.
+    for (wide, tall) in [(466.0, 78.0), (669.0, 78.0), (669.0, 98.0)] {
+        let over = stride(from: 0.0, through: C.inTime, by: 1.0 / 240).map { t -> Double in let p = C.coming(t, width: wide); return (p.sy - 1) * tall / 2 - p.dy }.max() ?? 0
+        check(over < 2, "continuum: the title's letters never rise over what stands above it", "\(wide) \(over)")
+    }
+    let source = Bezier(0.24, 1.15, 0.11, 1.1575)
+    check(stride(from: 0.0, through: 1.0, by: 0.01).allSatisfy { C.placeCurve.at($0) <= source.at($0) + 1e-6 || $0 > 0.7 }, "continuum: the title is never ahead of the source's on its way up")
     check(C.coming(0.1, width: w).dy < 225 * 0.35, "continuum: the title is most of the way up after 100 ms", "\(C.coming(0.1, width: w))")
     // One name on the glass at every moment, never two, never none.
     var names: [C.Name] = []

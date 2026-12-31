@@ -1114,8 +1114,8 @@ struct WorldChart: View {
     }
 }
 
-// A chart's shape before it is in (run 173 review, #90): its first seven ranks, each with its cover's place in a quiet tint
-// of the accent (WP's own stand-in for missing art) and the height of a row, entering as WP7's list does, so the page is
+// A chart's shape before it is in (run 173 review, #90): its first seven ranks, each with its cover's place (the plain ground a
+// cover on its way has, ArtView.Stand) and the height of a row, entering as WP7's list does, so the page is
 // never a header alone; the rows land in the same places.
 struct ChartGhost: View {
     var title: String?
@@ -1127,9 +1127,20 @@ struct ChartGhost: View {
             VStack(spacing: 0) {
                 ForEach(1...rows, id: \.self) { i in
                     HStack(spacing: S.gap) {
-                        Text("\(i)").font(.zune(size: WP.pt(28), .thin)).monospacedDigit().foregroundStyle(Z.subtle).frame(width: 40)
-                        Rectangle().fill(S.accent.opacity(0.16)).frame(width: ListItem.art(w8), height: ListItem.art(w8))
-                        VStack(alignment: .leading, spacing: 0) { Text("M").font(ListItem.title(w8)); Text("M").font(ListItem.line(w8)) }.hidden()
+                        // All that a row has (EntryRow: the move under the rank, the bar under the time), or the ghost's rows stand
+                        // closer than the chart's and every rank is seen twice as one fades into the other (run 267,
+                        // tap-artist-portrait 14.70 to 14.80).
+                        VStack(spacing: S.pair) {
+                            Text("\(i)").font(.zune(size: 28, .thin)).monospacedDigit().foregroundStyle(Z.subtle).lineLimit(1)
+                            NewMark().hidden()
+                        }
+                        .frame(width: 40)
+                        Rectangle().fill(S.chrome).frame(width: ListItem.art(w8), height: ListItem.art(w8))
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("M").font(ListItem.title(w8)); Text("M").font(ListItem.line(w8))
+                            Color.clear.frame(width: 4, height: 4).padding(.top, S.pair)
+                        }
+                        .hidden()
                         Spacer(minLength: 0)
                     }
                     .padding(.vertical, S.row / 2)

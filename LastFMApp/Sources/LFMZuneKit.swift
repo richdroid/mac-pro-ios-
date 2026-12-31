@@ -115,6 +115,7 @@ struct AppTitle: View {
     // review: "NADIA SOREL", "CHOOSE DATE", "LIBRARY" drawn under Back); elsewhere at the top margin.
     var besideBack = false
     @Environment(\.paneLayout) private var pane
+    @Environment(\.offscreen) private var offscreen
     var body: some View {
         // WP7's application title: PhoneTextNormalStyle, 20 px in capitals, regular weight, white, at the face's own
         // spacing (fidelity-audit-1214 F5: it was 18 pt, tracked 0.6).
@@ -127,6 +128,8 @@ struct AppTitle: View {
             // Beside Back as the hubs and detail pages put it, 64 pt in from the page's margin (run 164 review, #52: the plain
             // pages had it 24 pt nearer, touching Back's disc).
             .padding(.leading, S.margin + (across ? 64 : 0))
+            // Not there while the title is on its way to its place under it (TitleHold.caps).
+            .opacity(!offscreen && TitleHold.shared.caps ? 0 : 1)
             .accessibilityAddTraits(.isHeader)
             // On a pushed page's Back row: faded out by the first points of its scroll (CapsFade, LFMParts.swift).
             .modifier(CapsFade())
