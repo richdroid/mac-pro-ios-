@@ -75,7 +75,7 @@ private enum Kit {
     // the Chumby (90 s in, and again after its loud beep), loud, and its title says why it is there.
     // Gate 12-13: a plain fact, never a claim about the Chumby (a Stop on it can miss a force-quit app): which ring, by
     // its minute, "Chumby alarm · 3:25 PM".
-    static func backupTitle(_ e: BackupPlan.Entry) -> String { e.unreached == true ? RingOne.unreachedTitle : "Chumby alarm · " + e.ringAt.formatted(date: .omitted, time: .shortened) }
+    static func backupTitle(_ e: BackupPlan.Entry) -> String { e.title ?? "Chumby alarm · " + e.ringAt.formatted(date: .omitted, time: .shortened) }
     static func schedule(_ e: BackupPlan.Entry) async throws {
         let title = backupTitle(e)
         // 12-11 (gate): the same keys as the ring's own alarm, which goes once this sounds (one alarm up per ring): its Stop
@@ -352,13 +352,14 @@ final class ChumbyBackupAlarm: ObservableObject {
         RingTrace.note("Stop: \(n) iPhone alarms ended, " + (stays.map { "one stays, \(RingTrace.time($0.fireAt))" } ?? "none stays"))
         return n
     }
-    // His Stop found no way to the Chumby (RingDesk.cannot): the one that stays says so.
-    func stopUnreached() {
+    // What became of his Stop, when it isn't over (RingDesk): the one that stays says so.
+    func stopCame(_ out: RingOutcome) {
+        guard let title = RingOne.title(out) else { return }
         queue { [self] in
-            guard enabled, Kit.state == .authorized, let r = RingOne.reworded(lanes, now: Date()), let e = r.result.add.first else { return }
+            guard enabled, Kit.state == .authorized, let r = RingOne.reworded(lanes, title: title, now: Date()), let e = r.result.add.first else { return }
             await commit(r.result, keepOldOnFail: true, lane: Self.laneAt(r.lane))
-            let said = lanes.flatMap { $0 }.contains { $0.unreached == true && $0.fireAt == e.fireAt }
-            RingTrace.note("iPhone alarm \(RingTrace.time(e.fireAt)) " + (said ? "says it can’t reach the Chumby" : "keeps its words, iOS refused the new one"))
+            let said = lanes.flatMap { $0 }.contains { $0.title == title && $0.fireAt == e.fireAt }
+            RingTrace.note("iPhone alarm \(RingTrace.time(e.fireAt)) " + (said ? "says “\(title)”" : "keeps its words, iOS refused the new one"))
             report()
         }
     }

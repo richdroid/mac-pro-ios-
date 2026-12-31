@@ -143,6 +143,8 @@ n) if [ "$PART" = gone ]; then
 u) ring his; say "scene $N, no film"; until_s 180; trace; front $APP; ctl stop > /dev/null; sleep 12; say "cleared";;
 # nt. The same with Alarms behind the page: how long no Stop is on the screen.
 nt) TAB=2; ring his; film $N; until_s 75; ctl down > /dev/null; say "out of reach"; until_s 150; ctl up > /dev/null; cut_;;
+# ks. The Chumby answers a Stop and rings on: one alarm of the ring's, at its own five minutes; stopped there, none is left.
+ks) ring his; ctl stuck > /dev/null; film $N; until_s 130; alarm_stop; say "Stop on the alarm, the Chumby rings on"; until_s 345; alarm_stop; say "Stop on the last alarm"; until_s 400; cut_;;
 # kr. Home's card with an alarm of the ring's own ten seconds off: Stop, answered, and it never comes over "Stopping…". kx. The same with
 # nothing answering: it rings within the minute; stopped, none is left.
 kr|kx) ring his; film $N; until_s 20; tap Close; until_s 62; [ $x = kx ] && { ctl down > /dev/null; say "out of reach"; }; until_s 78; finger 'Button "Stop"'; say "Stop on the card"
@@ -161,7 +163,7 @@ m) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"' 0.8; f
 v) if [ "$PART" = gone ]; then
     # (Ruling 14, by the page: one alarm of the ring stays listed; the Chumby back before its time, the kept Stop lands, and it never comes)
     ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; ctl down > /dev/null; say "out of reach"; until_s 184; slide; say "Stop on the page, nothing answering"
-    sleep 6; touch_ 0.5 0.12 0.08; until_s 250; ctl up > /dev/null; say "the Chumby back"; until_s 330; cut_; return; fi
+    sleep 6; touch_ 0.5 0.12 0.08; sleep 3; slide; say "Stop slid again"; until_s 250; ctl up > /dev/null; say "the Chumby back"; until_s 330; cut_; return; fi
   ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; ctl down; until_s 184; slide; say "Stop on the page, nothing answering"; sleep 6; touch_ 0.5 0.12 0.08; sleep 8; touch_ 0.5 0.12 0.08
   until_s 300; alarm_stop; say "Stop on the iPhone alarm"; until_s 330; ctl up; until_s 350; cut_;;
 # k. The page closed by him, then Stop on Home's card.

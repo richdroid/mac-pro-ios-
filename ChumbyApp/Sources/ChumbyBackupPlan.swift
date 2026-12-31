@@ -45,9 +45,9 @@ enum BackupPlan {
     // `waited`: put a minute ahead by a press (RingOne.pressed), once only per ring too.
     // `held`: kept a minute ahead while the ringing page is in his hand (RingOne.held).
     struct Entry: Codable, Equatable { var id: UUID; var ringAt: Date; var name: String; var fireAt: Date; var again: Double? = nil; var reshown: Bool? = nil; var held: Bool? = nil; var waited: Bool? = nil
-        // `last`: the one of its ring that stayed at a Stop (RingOne.stopPressed); `unreached`: that Stop found no way to the
-        // Chumby, and its title says so.
-        var last: Bool? = nil; var unreached: Bool? = nil
+        // `last`: the one of its ring that stayed at a Stop (RingOne.stopPressed); `title`: what became of that Stop, in
+        // place of its own words (RingOne.reworded).
+        var last: Bool? = nil; var title: String? = nil
         // The end of the snooze that moved it here, if one did (12-29: told from its times alone, the second backup always
         // looked snoozed, so a Stop of a later ring left it to come up after).
         var until: Date? = nil }
@@ -225,7 +225,7 @@ enum BackupPlan {
         for e in entries where !sounding.contains(e.id) && e.fireAt > now && rings.contains(where: { abs($0.timeIntervalSince(e.ringAt)) <= 120 }) {
             let fire = until.addingTimeInterval((e.again ?? 60) + Double(delay) * 60)
             guard fire != e.fireAt else { continue }
-            var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.last = nil; n.unreached = nil; n.until = until
+            var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.last = nil; n.title = nil; n.until = until
             r.entries = r.entries.map { $0.id == e.id ? n : $0 }; r.cancel.append(e); r.add.append(n)
         }
         return r
@@ -467,7 +467,7 @@ enum BackupPlan {
                 let fire = Date(timeIntervalSince1970: u).addingTimeInterval((e.again ?? 60) + Double(delay) * 60)
                 // (held past that snooze's own time while he had the page open: not put back to it, RingOne)
                 guard fire != e.fireAt, fire > now, !(e.held == true && fire < e.fireAt) else { continue }
-                var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.last = nil; n.unreached = nil; n.until = Date(timeIntervalSince1970: u)
+                var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.last = nil; n.title = nil; n.until = Date(timeIntervalSince1970: u)
                 r.entries = r.entries.map { $0.id == e.id ? n : $0 }; r.cancel.append(e); r.add.append(n)
                 continue
             }
@@ -556,7 +556,7 @@ enum BackupPlan {
     static func snoozedHere(_ entries: [Entry], sounding: Set<UUID>, now: Date, until: Date, makeID: () -> UUID = UUID.init) -> Result {
         var r = Result(entries: entries, cancel: [], add: [])
         for e in entries where sounding.contains(e.id) && e.fireAt <= now && alive(e, now) {
-            var n = e; n.id = makeID(); n.fireAt = until; n.held = nil; n.last = nil; n.unreached = nil; n.until = until
+            var n = e; n.id = makeID(); n.fireAt = until; n.held = nil; n.last = nil; n.title = nil; n.until = until
             r.entries = r.entries.map { $0.id == e.id ? n : $0 }; r.cancel.append(e); r.add.append(n)
         }
         return r
@@ -568,7 +568,7 @@ enum BackupPlan {
         // already there (the card, the app's page, the Mac's push and the next reading can all report one snooze)
         let fire = until.addingTimeInterval((e.again ?? 60) + Double(delay) * 60)
         if e.fireAt == fire { return Result(entries: entries, cancel: [], add: []) }
-        var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.last = nil; n.unreached = nil; n.until = until
+        var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.last = nil; n.title = nil; n.until = until
         return Result(entries: entries.map { $0.id == e.id ? n : $0 }, cancel: [e], add: [n])
     }
 
@@ -732,13 +732,15 @@ enum RingOne {
         }
         return zip(r, lanes).allSatisfy { Set($0.entries.map(\.id)) == Set($1.map(\.id)) } && stays == old ? nil : r
     }
-    // The Stop found no way to the Chumby: the one that stays says so, in its title (iOS takes one line from an app). The new one is set
+    // The Stop found no way to the Chumby, or the Chumby answered and rings on: the one that stays says so, in its title (iOS takes one
+    // line from an app). Not known which (it took the Stop and hasn't confirmed it): its own words. The new one is set
     // before the old goes, and refused, the old one stays (ChumbyBackupAlarm.commit). Not in its last seconds.
-    static let unreachedTitle = "Can’t reach the Chumby"
-    static func reworded(_ lanes: [[BackupPlan.Entry]], now: Date, makeID: () -> UUID = UUID.init) -> (lane: Int, result: BackupPlan.Result)? {
+    static let unreached = "Can’t reach the Chumby", wentOn = "Chumby didn’t stop"
+    static func title(_ out: RingOutcome) -> String? { if case .failed(let why) = out { return why == RingSend.cantStop ? unreached : wentOn }; return nil }
+    static func reworded(_ lanes: [[BackupPlan.Entry]], title: String, now: Date, makeID: () -> UUID = UUID.init) -> (lane: Int, result: BackupPlan.Result)? {
         for (i, lane) in lanes.enumerated() {
-            guard let e = lane.first(where: { $0.last == true && $0.unreached != true && $0.ringAt <= now && $0.fireAt > now.addingTimeInterval(reading) }) else { continue }
-            var n = e; n.id = makeID(); n.unreached = true
+            guard let e = lane.first(where: { $0.last == true && $0.title != title && $0.ringAt <= now && $0.fireAt > now.addingTimeInterval(reading) }) else { continue }
+            var n = e; n.id = makeID(); n.title = title
             return (i, BackupPlan.Result(entries: lane.filter { $0.id != e.id } + [n], cancel: [e], add: [n]))
         }
         return nil

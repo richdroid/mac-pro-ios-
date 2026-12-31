@@ -2712,15 +2712,19 @@ do {
         expect(!BackupPlan.stopped(c, now: s(301), name: "Work").flatMap(\.entries).contains { $0.ringAt == w }, "answered in time: it never comes")
         expect(RingOne.stopPressed(fresh(), now: s(-60)) == nil, "never a ring still to come")
         // its title, once no way is found: set again at the same time, the old one called off after
-        let t = RingOne.reworded(page, now: s(110))
-        expect(t?.lane == 1 && t?.result.add.first?.fireAt == s(300) && t?.result.add.first?.unreached == true && t?.result.cancel.map(\.fireAt) == [s(300)] && t?.result.entries.count == 2, "the one that stays says why it comes, at its own time")
+        let t = RingOne.reworded(page, title: RingOne.unreached, now: s(110))
+        expect(t?.lane == 1 && t?.result.add.first?.fireAt == s(300) && t?.result.add.first?.title == RingOne.unreached && t?.result.cancel.map(\.fireAt) == [s(300)] && t?.result.entries.count == 2, "the one that stays says why it comes, at its own time")
         var told = page; told[1] = t!.result.entries
-        expect(RingOne.reworded(told, now: s(120)) == nil && RingOne.stopPressed(told, now: s(120)) == nil && RingOne.reworded(page, now: s(295)) == nil && RingOne.reworded(fresh(), now: s(110)) == nil, "once; not in its last seconds; never without a Stop")
+        expect(RingOne.reworded(told, title: RingOne.unreached, now: s(120)) == nil && RingOne.stopPressed(told, now: s(120)) == nil && RingOne.reworded(page, title: RingOne.unreached, now: s(295)) == nil && RingOne.reworded(fresh(), title: RingOne.unreached, now: s(110)) == nil, "once; not in its last seconds; never without a Stop")
+        // the Chumby reached after all, and ringing on: that is what it says; which words for which end
+        expect(RingOne.reworded(told, title: RingOne.wentOn, now: s(130))?.result.add.first?.title == RingOne.wentOn, "reached later and still ringing: the other words")
+        expect(RingOne.title(.failed(RingSend.cantStop)) == RingOne.unreached && RingOne.title(.failed("It’s still ringing.")) == RingOne.wentOn, "no way: can't reach; answered and went on: didn't stop")
+        expect(RingOne.title(.unconfirmed) == nil && RingOne.title(.confirmed(until: nil)) == nil && RingOne.title(.nothingRinging) == nil && RingOne.title(.past) == nil, "not known, or over: no words of its own")
         // planned again, it is left as it is; a Snooze begins afresh
         let again = BackupPlan.reconcile(kept: told[1], wanted: [BackupPlan.Ring(at: day, name: "Work", lead: 240, leadAgain: 60)], delay: 1, now: s(130))
-        expect(again.entries.contains { $0.ringAt == w && $0.unreached == true && $0.last == true }, "planning again keeps it, title and all")
+        expect(again.entries.contains { $0.ringAt == w && $0.title == RingOne.unreached && $0.last == true }, "planning again keeps it, title and all")
         let z = BackupPlan.snoozed(told[1], now: s(130), name: "Work", until: s(600), delay: 1).add.first
-        expect(z != nil && z?.last == nil && z?.unreached == nil, "snoozed after all: a ring like any other")
+        expect(z != nil && z?.last == nil && z?.title == nil, "snoozed after all: a ring like any other")
     }
     // the ringing page's octopus: his clock stops once he is at rest, and he is off again at the next ring
     do {

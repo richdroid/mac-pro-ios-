@@ -25,7 +25,7 @@ struct ChumbyApp: App {
         RingBackup.stopped = { name in await ChumbyBackupAlarm.shared.stopNow(name: name) }
         RingBackup.snoozed = { name, until in await ChumbyBackupAlarm.shared.snoozeNow(name: name, until: until) }
         RingBackup.pressed = { ChumbyBackupAlarm.shared.pressed($0, stop: $1) }
-        RingBackup.unreached = { ChumbyBackupAlarm.shared.stopUnreached() }
+        RingBackup.came = { ChumbyBackupAlarm.shared.stopCame($0) }
         RingBackup.stopSent = { name in ChumbyBackupAlarm.shared.stopUnconfirmed(name: name) }
         RingBackup.stoppedAgain = { name in await ChumbyBackupAlarm.shared.stopAgainNow(name: name) }
     }
