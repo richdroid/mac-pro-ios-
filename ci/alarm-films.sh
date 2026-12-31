@@ -121,6 +121,10 @@ clear_() { trace; ctl up > /dev/null; front $APP; ctl stop > /dev/null; sleep 12
 down_() { ctl down > /dev/null; say "out of reach"; }
 card_stop() { finger 'Button "Stop"'; say "Stop on the card"; }
 its_stop() { alarm_stop; say "Stop on the alarm: $1"; }
+back_() { ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; down_; clip $1; until_s 120; ctl up > /dev/null; say "the Chumby back"; }   # filmed from $1
+# Folded the banner is touched by its place, as soon as the app says it has put it up (the hand's look can take longer than it stays).
+note_() { [ $POSE = folded ] || { hand notice "Chumby didn" 30; return; }
+  local k; for k in $(seq 60); do tail -3 "$(box)/Library/Caches/ring-trace.txt" | grep -q "notice: " && break; sleep 0.5; done; sleep 1; touch_ 0.5 0.1 0.08; say "touched where the notice is"; sleep 5; }
 gone_() { C=0; case $x in
 # i. Settings in front, nobody touches: the simulator's first alarm, thrown away. u. The page in front, not filmed: whether filming it is what
 # makes the alarm late to be drawn.
@@ -128,8 +132,12 @@ i) ring his; away; until_s 150;;
 u) ring his; until_s 245;;   # (opening the app counts as him for three minutes: the alarm is held till about 200 s)
 # p. In reach, nobody there: the page gone at iOS's word, Home's card with its Stop; Stop there. t. Alarms behind the page, one touch at a
 # minute: the alarm by five minutes; a touch brings the page back; Stop.
-p) ring his; clip 135; noclip 240; clip 255; card_stop; noclip 277;;
-t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.67 || echo 0.6) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
+p) ring his; clip 0; noclip 30; clip 135; noclip 240; clip 255; card_stop; noclip 277;;
+# w. The whole of a ring from another app, l. on the locked phone: everything that says it rings (notice, card, the iPhone's alarm). w ends
+# by the alarm's own Stop, l by a Stop on the Chumby.
+w) ring his; away; clip 0; until_s 125; its_stop "from another app"; noclip 150;;
+l) ring his; away; hand lock; clip 0; until_s 140; ctl stop; say "stopped on the Chumby"; noclip 155; hand unlock;;
+t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.75 || echo 0.562) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
 # n. Out of reach from 75 s, the page still up: Home's card keeps a Stop; pressed; the ring's next at five minutes; Stop on it; quiet.
 n) ring his; clip 71; down_; until_s 185; card_stop; noclip 207; clip 296; until_s 335; its_stop "the last"; noclip 350; clip 466; noclip 520;;   # (the last: the trying ends, five minutes from the press)
 # nt. The same with Channels behind the page (Alarms has a Stop of its own on its card, seen 12-31 upright): how long no Stop is on the screen.
@@ -146,12 +154,16 @@ kx) ring his; until_s 20; tap Close; until_s 52; down_; clip 58; until_s 64; car
 # ks. The Chumby answers a Stop and rings on: one alarm, at the ring's own five minutes; stopped there, none is left.
 ks) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; noclip 158; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 400;;
 # kn. The same, and the notice that says so is touched: the app opens on the ringing page, with its Stop.
-kn) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; hand notice "Chumby didn" 30; say "the page is $(tail -1 "$(box)/Library/Caches/ring-trace.txt")"; sleep 12; noclip 0;;
+kn) ring his; away; ctl stuck > /dev/null; clip 126; until_s 130; its_stop "the Chumby rings on"; note_; say "the page is $(tail -1 "$(box)/Library/Caches/ring-trace.txt")"; sleep 12; noclip 0;;
 # sn. Out of reach, not yet known to Home (it says so after 25 s): Snooze on its card says it can't reach the Chumby, and the iPhone's alarms
 # keep their times.
 sn) ring his; until_s 20; tap Close; clip 40; until_s 42; down_; until_s 45; finger 'Button "Snooze"'; say "Snooze on the card"; noclip 72; clip 86; noclip 125;;
-# x. One touch, then out of reach. h. Stopped on the Chumby itself.
-x) ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; down_; clip 75; noclip 165;;
+# x. One touch, then out of reach; the Chumby back while the iPhone's alarm sounds, nobody touching (12-31: that took the alarm down): it
+# sounds on; then a touch gives the page back. y, z. Back the same way, then stopped, or snoozed, on the Chumby itself: the alarm goes.
+# h. Stopped on the Chumby itself, the page up.
+x) back_ 85; until_s 155; touch_ 0.9 0.4 0.08; say "a touch"; sleep 15; noclip 0;;   # (beside the Chumby, on nothing)
+y) back_ 105; until_s 140; ctl stop; say "stopped on the Chumby"; noclip 160; until_s 330;;
+z) back_ 105; until_s 140; ctl snooze; say "snoozed on the Chumby"; noclip 160; until_s 230;;
 h) ring his; until_s 60; touch_ 0.5 0.12 0.08; clip 96; until_s 100; ctl stop; noclip 125; clip 296; noclip 312;;
 esac; clear_; }
 
@@ -280,14 +292,27 @@ if [ $FULL = 1 ]; then
   xcrun simctl spawn "$DEVICE" log stream --level debug --style compact --predicate 'process == "mobiletimerd" OR subsystem CONTAINS[c] "AlarmKit"' > dist/os-all.log 2>&1 & STREAM=$!
   ( while sleep 1; do echo "$(date +%H:%M:%S) $(pgrep -f 'Chumby.app/Chumby' | tr '\n' ' ')| $(pgrep -lf 'ClockAngel|WidgetRenderer|chronod' | sed 's/ .*\// /' | tr '\n' ' ')| load $(sysctl -n vm.loadavg | tr -d '{}') | film $(pgrep -f 'simctl io.*recordVideo' > /dev/null && echo on || echo off) | log lines $(wc -l < dist/os-all.log)"; done > dist/pids.txt ) & PIDS=$!
 fi
+# Notices too, as on his phone (12-31: every ring until then was filmed with iOS never asked, so none could come): the app is made to ask
+# again, and iOS's question is answered through the hand, which can see it. The app then tells its settings anew.
+notes_() {
+  local k; for k in 1 2 3; do
+    xcrun simctl terminate "$DEVICE" $APP; xcrun simctl spawn "$DEVICE" defaults delete local.macpro.Chumby notifyAsked
+    T 60 xcrun simctl launch "$DEVICE" $APP -tab 0 > /dev/null; sleep 8; hand press Allow; sleep 4; W=12 open_ -tab 0
+    say "notices, try $k: $(grep "MAC settings show previews" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-)"
+    grep "MAC settings show previews" /tmp/ring-stand.log | tail -1 | grep -q "not asked" || return 0
+  done; say "NOTICES OFF"
+}
 permit duo; on || { cp /tmp/ring-stand.log dist/; echo "NO PERMISSION: nothing filmed"; exit 1; }
+[ "$PART" = gone ] && notes_
 up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
 RUN=1
 for x in "$@"; do
   scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-${GITHUB_REF_NAME#alarm-}.log; up_ dist/ring-stand-${GITHUB_REF_NAME#alarm-}.log
   if [ $FULL = 1 ]; then
     xcrun simctl spawn "$DEVICE" log show --start "$(date -r $((AT+80)) '+%Y-%m-%d %H:%M:%S')" --style compact --predicate 'process == "SpringBoard" AND (eventMessage CONTAINS[c] "alarm" OR eventMessage CONTAINS[c] "aperture" OR eventMessage CONTAINS[c] "activity")' 2>/dev/null | cut -c1-400 | tail -8000 > dist/os-screen-$x.log
-    cp dist/os-all.log os-all.log; cp dist/pids.txt pids.txt; zip -qj os-${GITHUB_REF_NAME#alarm-}-$x.zip os-all.log pids.txt dist/os-screen-$x.log; up_ os-${GITHUB_REF_NAME#alarm-}-$x.zip
+    # (and what it did with the app's own notices, from the ring's minute on)
+    xcrun simctl spawn "$DEVICE" log show --start "$(date -r $((AT-5)) '+%Y-%m-%d %H:%M:%S')" --style compact --predicate 'process == "SpringBoard" AND subsystem CONTAINS[c] "UserNotif" AND eventMessage CONTAINS[c] "chumby"' 2>/dev/null | cut -c1-300 | head -3000 > dist/os-note-$x.log
+    cp dist/os-all.log os-all.log; cp dist/pids.txt pids.txt; zip -qj os-${GITHUB_REF_NAME#alarm-}-$x.zip os-all.log pids.txt dist/os-screen-$x.log dist/os-note-$x.log; up_ os-${GITHUB_REF_NAME#alarm-}-$x.zip
   fi
   [ "$PART" = old364 ] && mv dist/$N.mp4 dist/${GITHUB_REF_NAME#alarm-}-$N.mp4   # (never over the new build's)
   for f in dist/*.mp4; do [ -f $f ] && up_ $f && rm $f; done

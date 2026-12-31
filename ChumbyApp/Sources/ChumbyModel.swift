@@ -164,7 +164,7 @@ final class ChumbyModel: ObservableObject {
         let pressing = RingDesk.pressing != nil || ringWorking != nil
         let here = front && RingOne.here(came: ringCameAt, now: now)
         let pressed = [RingDesk.pressing?.at, ringWorking != nil ? ringPressedAt : nil].compactMap { $0 }.max()
-        let his = RingOne.his(here: here, heard: heard, pressed: pressed, now: now)
+        let his = ringPageRule.has(RingOne.his(here: here, heard: heard, pressed: pressed, now: now), alarmUp: alarm.up, came: ringCameAt, now: now)
         let page = ringPageRule.sounding(up: ringScreen, begins: begins, front: front, his: his, alarmUp: alarm.up, alarmGone: alarm.gone, pressing: pressing, now: now)
         if page != ringScreen {
             ringScreen = page
@@ -174,7 +174,7 @@ final class ChumbyModel: ObservableObject {
         // Something else on the screen (an alert) can keep the page from coming up: it is tried again here, and until it is
         // really up nothing waits for it.
         if ringScreen { RingPresenter.sync(self) }
-        if RingOne.holds(front: front, page: ringScreen && RingPresenter.up, here: here, heard: heard, now: now) { alarm.hold() }
+        if his, RingOne.holds(front: front, page: ringScreen && RingPresenter.up, here: here, heard: heard, now: now) { alarm.hold() }
     }
     // The app on the screen, not merely running: iOS can wake it behind the Lock Screen, page and all.
     private static var onScreen: Bool {

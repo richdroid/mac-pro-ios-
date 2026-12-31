@@ -749,8 +749,9 @@ const aringScene = (name, kind) => {
   const now = Date.now(), two = kind === 'two', at = Math.ceil((now + (kind === 'quiet' ? 3600000 : kind === 'far' ? 1440000 : kind === 'soon' ? 300000 : 45000)) / 60000) * 60000;
   const day = ms => { const d = new Date(ms); return String(d.getHours() * 60 + d.getMinutes()); };
   const st = JSON.parse(JSON.stringify(data.state)), music = { type: 'audio', arg: 'pandora', param: '1', param_description: 'Morning Mix', when: 'daily', snooze: '2' };
-  st.alarms = [alarm({ ...music, name: 'Morning', time: day(at) }), ...(two ? [alarm({ ...music, name: 'Second', time: day(at + 180000) })] : []), ...(kind === 'acts' ? [alarm({ ...music, name: 'Later', time: day(at + 14400000) })] : [])];
-  st.escalate = kind === 'his' ? [240, 60] : two ? [180, 60] : [60, 60]; st.ends = [];   // (two: the first's second backup, 4 min in, falls after the second has begun)
+  const first = kind === 'long' ? 'Calendar: Harbor Office: Quarterly Supplier Review' : 'Morning';   // (long: as from a work calendar; made up)
+  st.alarms = [alarm({ ...music, name: first, time: day(at) }), ...(two ? [alarm({ ...music, name: 'Second', time: day(at + 180000) })] : []), ...(kind === 'acts' ? [alarm({ ...music, name: 'Later', time: day(at + 14400000) })] : [])];
+  st.escalate = kind === 'his' || kind === 'long' ? [240, 60] : two ? [180, 60] : [60, 60]; st.ends = [];   // (two: the first's second backup, 4 min in, falls after the second has begun)
   const live = chumbyLive[name] = { sys: { ...data.sys, ring: '' }, state: st, at, timers: [] };
   const ring = (n, t) => { live.sys.ring = `r\t${n}\tMorning Mix`; live.state.rang = { t: Math.floor(t / 1000) + 2, name: n }; standLog(`${name} CHUMBY rings ${n}`); };
   live.end = (kind, until) => {
@@ -760,7 +761,7 @@ const aringScene = (name, kind) => {
     if (until) live.timers.push(live.again = setTimeout(() => ring(n, until), until - Date.now()));
     standLog(`${name} CHUMBY ${kind} ${n}`);
   };
-  live.timers.push(setTimeout(() => ring('Morning', at), at + 2000 - now));
+  live.timers.push(setTimeout(() => ring(first, at), at + 2000 - now));
   if (two) live.timers.push(setTimeout(() => { if (live.sys.ring) live.end('replaced'); ring('Second', at + 180000); }, at + 182000 - now));
   standLog(`${kind || name} set for ${new Date(at).toTimeString().slice(0, 8)}`);
   return live;
@@ -944,7 +945,7 @@ function chumbyScene(q, s) {
   }
   if (scene.startsWith('aring')) {
     const ctl = (q.url.match(/\/ctl\?(\w+)/) || [])[1], live = aringScene(scene, ctl && ctl.startsWith('new_') ? ctl.slice(4) : '');
-    if (ctl) { standLog(`${scene} ctl ${ctl}`); if (ctl === 'stop' && live.sys.ring) live.end('stop'); if (ctl === 'stuck') live.stuck = true; if (ctl === 'slow') live.slow = true; if (ctl === 'down') live.down = true; if (ctl === 'up') live.down = false; return json({ ok: true, at: live.at / 1000 }); }
+    if (ctl) { standLog(`${scene} ctl ${ctl}`); if (ctl === 'stop' && live.sys.ring) live.end('stop'); if (ctl === 'snooze' && live.sys.ring) live.end('snooze', Date.now() + 540000); if (ctl === 'stuck') live.stuck = true; if (ctl === 'slow') live.slow = true; if (ctl === 'down') live.down = true; if (ctl === 'up') live.down = false; return json({ ok: true, at: live.at / 1000 }); }
     if (live.down) { q.socket.destroy(); return true; }
     if (a === 'hist') return json({ ...data.hist, ends: live.state.ends });
     const c = a === 'cmd' && q.method === 'POST' && new URL(q.url, 'http://x').searchParams.get('c');

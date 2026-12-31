@@ -48,6 +48,7 @@ push() { printf '%s' "$1" > /tmp/p.json; xcrun simctl push "$DEVICE" $APP /tmp/p
 # The ringing card with nothing answering (12-31), beside itself in reach: light and dark, its Stop pressed, still tried, given up;
 # the same card on the Alarms tab; and one film over the change, for its height. (No iPhone alarm here: no permission is given.)
 pics() { local a; for a in light dark; do xcrun simctl ui "$DEVICE" appearance $a; sleep 2; T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-$1-$POSE-$a.png > /dev/null 2>&1; done; xcrun simctl ui "$DEVICE" appearance light; say "still card-$1-$POSE"; }
+pic() { T 60 xcrun simctl io "$DEVICE" screenshot --display=$d dist/card-$1-$POSE-$2.png > /dev/null 2>&1; say "still card-$1-$POSE-$2"; }
 # One ring, one text size throughout (12-31: changed in the middle of a ring, the card keeps the taller size till its end). card: the four
 # states on Home, the change to out of reach and the press on film, and the Alarms tab's. card big: the same at the largest text he can
 # choose without the accessibility sizes, without the five minutes to giving up.
@@ -68,15 +69,19 @@ card() {
 }
 # The key pressed, in reach (12-31): "Snoozing…" and "Stopping…" on the key itself. Pictures with an answer that takes 17 s, on Home, on the
 # snoozed card and in Alarms; two films with the usual 2.5 s, press to confirmed. keys big: the pictures at the largest size.
-ringing() { AT=$(curl -s "$H/aringrun/ctl?new_his" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); open_ -address $H/aringrun -tab $1 -notifyAsked YES; sleep $(( AT + 8 - $(date +%s) )); tap Close; sleep 3; }
+ringing() { AT=$(curl -s "$H/aringrun/ctl?new_${2:-his}" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); open_ -address $H/aringrun -tab $1 -notifyAsked YES; sleep $(( AT + 8 - $(date +%s) )); tap Close; sleep 3; }
 over() { curl -s "$H/aringrun/ctl?stop" > /dev/null; sleep 5; }
 keys() {
   local AT b=$1 t; xcrun simctl ui "$DEVICE" content_size $([ -n "$b" ] && echo extra-extra-extra-large || echo large); sleep 3
   [ "$PART" = move ] || for t in 0 2; do
-    ringing $t; pics ${b}k$t-ringing; curl -s "$H/aringrun/ctl?slow" > /dev/null; tap Snooze; pics ${b}k$t-snoozing; sleep 14; pics ${b}k$t-snoozed
+    # (one ring for each "Snoozing…": the dark one came too late three times of four, 12-31)
+    ringing $t; pics ${b}k$t-ringing; xcrun simctl ui "$DEVICE" appearance dark; sleep 2; curl -s "$H/aringrun/ctl?slow" > /dev/null; tap Snooze; pic ${b}k$t-snoozing dark; sleep 16; over
+    xcrun simctl ui "$DEVICE" appearance light; ringing $t; curl -s "$H/aringrun/ctl?slow" > /dev/null; tap Snooze; pic ${b}k$t-snoozing light; sleep 18; pics ${b}k$t-snoozed
     tap Stop; pics ${b}k$t-snoozed-stopping; sleep 14; over; ringing $t; curl -s "$H/aringrun/ctl?slow" > /dev/null; tap Stop; pics ${b}k$t-stopping; sleep 14; over
   done
-  [ -z "$b" ] && for t in stop ended snooze; do   # (ended: by the Chumby itself)
+  # a long name, as from a work calendar
+  [ "$PART" = move ] || for t in 0 2; do ringing $t long; pics ${b}k$t-long; tap Snooze; sleep 8; pics ${b}k$t-longsnoozed; over; done
+  [ -z "$b" ] && [ -z "$STILLS" ] && for t in stop ended snooze; do   # (ended: by the Chumby itself)
     ringing 0; N=$PART-$t-$POSE; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
     [ $t = snooze ] && { tap Snooze; sleep 8; }; if [ $t = ended ]; then curl -s "$H/aringrun/ctl?stop" > /dev/null; say "ended on the Chumby"; sleep 5; else tap Stop; fi; sleep 7; end_; over; gh release upload alarm-1230 dist/$N.mp4 --clobber
   done
@@ -84,7 +89,7 @@ keys() {
   cp /tmp/ring-stand.log dist/; (cd dist && zip -q ../keys$b-$POSE.zip card-*$POSE*.png ring-stand.log && rm -f card-*$POSE*.png); gh release upload alarm-1230 keys$b-$POSE.zip --clobber
 }
 if [ "$PART" = move ]; then for P in "$@"; do pose $P; keys; done; rm -f dist/*.mp4; ls -l dist; grep -q "end move-ended" dist/ring-stand.log; exit; fi
-if [ "$PART" = keys ]; then for P in "$@"; do pose $P; keys; [ $P = folded ] && keys big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-k0-stopping" dist/ring-stand.log; exit; fi
+if [ "$PART" = keys ]; then for P in "$@"; do pose $P; STILLS=1; keys; keys big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-k0-stopping" dist/ring-stand.log; exit; fi
 if [ "$PART" = card ]; then for P in "$@"; do pose $P; card; [ $P = folded ] && card big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-away" dist/ring-stand.log; exit; fi
 
 for P in "$@"; do

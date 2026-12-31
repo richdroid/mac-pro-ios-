@@ -645,6 +645,17 @@ enum RingOne {
     struct Page {
         // It would have come up, or was up, and something else had the ring: it comes once that is gone and it still rings.
         private(set) var stoodBack = false
+        // The iPhone's alarm that sounds now was given to the page, by a touch.
+        private(set) var took = false
+        // Whether the ring is his by the page (`his`, RingOne.his) with this phone's own alarm perhaps sounding: that ends only by a
+        // press, on it, in the app or on the Chumby. So he must have touched the app just now (`came`), not at some time in the last
+        // three minutes: the Chumby came back in reach a minute and a half after his last touch, and an alarm that had sounded for 58 s
+        // went, nobody near it (12-31, on film). Once taken it stays the page's until that alarm is off.
+        mutating func has(_ his: Bool, alarmUp: Bool, came: Date, now: Date) -> Bool {
+            let t = now.timeIntervalSince(came)
+            took = alarmUp && his && (took || (t >= -1 && t <= RingOne.reading))
+            return his && (!alarmUp || took)
+        }
         // `up`: the page is up now; `begins`: this reading is the first to say it sounds; `front`: the app is in front.
         mutating func sounding(up: Bool, begins: Bool, front: Bool, his: Bool, alarmUp: Bool, alarmGone: Date?, pressing: Bool, now: Date) -> Bool {
             if up {
@@ -657,7 +668,7 @@ enum RingOne {
             stoodBack = !comes
             return comes
         }
-        mutating func quiet() { stoodBack = false }
+        mutating func quiet() { stoodBack = false; took = false }
     }
     // Whether the iPhone's alarm is kept ahead now. `page`: the page is really on the screen, not only meant to be. Only on the
     // Chumby's own word, never on a press's: a press puts the alarm ahead once, by itself (`pressed`), however often he

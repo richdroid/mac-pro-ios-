@@ -2478,10 +2478,10 @@ do {
         mutating func ask() {
             guard sounds, heard != nil || page else { return }
             let here = front && RingOne.here(came: came.map { ring.addingTimeInterval($0) } ?? .distantPast, now: clock), word = heard.map { ring.addingTimeInterval($0) }
-            let his = RingOne.his(here: here, heard: word, pressed: pressing ? pressedAt.map { ring.addingTimeInterval($0) } : nil, now: clock)
+            let his = rule.has(RingOne.his(here: here, heard: word, pressed: pressing ? pressedAt.map { ring.addingTimeInterval($0) } : nil, now: clock), alarmUp: up != nil, came: came.map { ring.addingTimeInterval($0) } ?? .distantPast, now: clock)
             page = rule.sounding(up: page, begins: !begun, front: front, his: his, alarmUp: up != nil, alarmGone: gone, pressing: pressing, now: clock)
             if front { begun = true }
-            if RingOne.holds(front: front, page: page && !covered, here: here, heard: word, now: clock), let r = RingOne.held(lanes, now: clock) {
+            if his, RingOne.holds(front: front, page: page && !covered, here: here, heard: word, now: clock), let r = RingOne.held(lanes, now: clock) {
                 lanes = r.map(\.entries); up = nil
             }
         }
@@ -2528,8 +2528,35 @@ do {
     // The Chumby out of reach: the page can't know, so nothing holds the alarm.
     s = Sim(); s.run(to: 20); s.open(); s.run(to: 40); s.reach = false; s.run(to: 95)
     expect(s.heardAt == [90] && !s.page && s.both == 0, "no word of the Chumby: the alarm at its time, in the page's place")
-    s.reach = true; s.run(to: 100)
-    expect(s.page && s.up == nil && s.both == 0, "heard from again: the page has it back")
+    // It comes back while that alarm sounds, nobody touching: a sounding alarm ends only by a press (12-31).
+    s.reach = true; s.run(to: 179)
+    expect(!s.page && s.up != nil && s.heardAt == [90] && s.both == 0, "heard from again, no touch: the alarm sounds on, and no page comes")
+    var touched = s; touched.touch(); touched.run(to: 184)
+    expect(touched.page && touched.up == nil && touched.both <= 1 && touched.lanes[0].first?.held == true, "a touch then: the page has it back, the alarm a minute ahead")
+    touched.leave(); touched.run(to: 260); expect(touched.heardAt.count == 2, "which rings if he goes")
+    var opened = s; opened.leave(); opened.run(to: 185); expect(opened.up != nil, "the app left: it sounds on"); opened.open(); opened.run(to: 190)
+    expect(opened.page && opened.up == nil, "and opening the app is a press too")
+    var keyed = s; keyed.press(); keyed.run(to: 182)
+    expect(keyed.up == nil && keyed.both == 0, "a key in the app too")
+    // Touched while still out of reach, and heard from only much later: that touch isn't one for then.
+    s = Sim(); s.run(to: 20); s.open(); s.run(to: 40); s.reach = false; s.run(to: 100); s.touch(); s.run(to: 102)
+    expect(!s.page && s.up != nil, "a touch with nothing answering takes nothing down")
+    s.run(to: 130); s.reach = true; s.run(to: 150)
+    expect(!s.page && s.up != nil, "nor does the Chumby coming back half a minute after it")
+    // The page slow to come up over the alarm (a busy phone): it keeps what the touch gave it.
+    s = Sim(); s.front = true; s.came = -600; s.run(to: 100); s.covered = true; s.touch(); s.run(to: 125)
+    expect(s.page && s.up != nil, "touched, and the page takes 25 s: the alarm sounds until it is there")
+    s.covered = false; s.run(to: 128); expect(s.page && s.up == nil, "then the page has it")
+    // Stop or Snooze pressed on the Chumby itself, its own notes say so: every alarm of that ring here goes, the sounding one too.
+    do {
+        let w = at(2026, 11, 12, 14), now = w.addingTimeInterval(150)
+        let l = ([90.0, 300] + BackupPlan.againLeads).map { [BackupPlan.Entry(id: UUID(), ringAt: w, name: "Work", fireAt: w.addingTimeInterval($0), again: $0)] }
+        func ends(_ e: RingEnd) -> [BackupPlan.Result] { l.enumerated().map { i, x in i < 2 ? BackupPlan.afterEnds(x, ends: [e], now: now, delay: i == 1 ? 4 : 0) : BackupPlan.againFromEnds(x, ends: [e], now: now) } }
+        let stop = ends(RingEnd(t: now.timeIntervalSince1970 - 2, kind: "stop", name: "Work", until: nil))
+        expect(stop.flatMap(\.entries).isEmpty && stop.flatMap(\.cancel).contains(l[0][0]), "Stop on the Chumby: the sounding alarm goes, and every one to come")
+        let until = now.addingTimeInterval(540), snooze = ends(RingEnd(t: now.timeIntervalSince1970 - 2, kind: "snooze", name: "Work", until: until.timeIntervalSince1970))
+        expect(snooze.flatMap(\.cancel).contains(l[0][0]) && !snooze.flatMap(\.entries).isEmpty && snooze.flatMap(\.entries).allSatisfy { $0.fireAt > until }, "Snooze on the Chumby: the sounding one goes, the rest wait for its end")
+    }
     // Any touch in the app is a sign of him, not only opening it.
     s = Sim(); s.front = true; s.came = -600; s.run(to: 40); s.touch(); s.run(to: 200)
     expect(s.page && s.heardAt.isEmpty, "an app left open, then touched: its page alone")

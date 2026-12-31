@@ -396,11 +396,21 @@ struct RingingCard: View {
     @State private var frozen: Shown?
     // Room for the wave and "Snooze" in the card's type, with the capsule's ends.
     @ScaledMetric(relativeTo: .title3) private var snoozeMin: CGFloat = 136
-    // Room for "Stopping…" in the same type, 8 pt to each end: on Alarms, folded, at the largest text size, it was drawn smaller than
-    // the note beside it. Out of reach the key takes what it lacks from the note's column; at every other size it has it already.
-    @ScaledMetric(relativeTo: .body) private var stoppingMin: CGFloat = 112
     @State private var keysWide: CGFloat = 0
-    private func noteMin(_ deaf: Bool) -> CGFloat { deaf && !slab && keysWide > 0 ? min(snoozeMin, max(0, keysWide - 14 - stoppingMin)) : snoozeMin }
+    // On Alarms the keys are equally wide, and their labels one size: the widest of all they can say, whatever they say now, so nothing
+    // changes size at a press (12-31: at the largest text, folded, Snooze's room left Stop with less than its word).
+    @State private var labelsWide: CGFloat = 0
+    private var keyWide: CGFloat? { slab || keysWide <= 0 ? nil : (keysWide - 14) / 2 }
+    private var labelScale: CGFloat { guard let k = keyWide, labelsWide > k - 16 else { return 1 }; return max(0.5, (k - 16) / labelsWide) }
+    private var allLabels: some View {
+        ZStack {
+            Label("Snooze", systemImage: "water.waves").labelStyle(.titleAndIcon)
+            Text("Snoozing…"); Text("Stopping…")
+        }
+        .font(.custom("Trebuchet MS", size: 20).weight(.bold)).lineLimit(1).fixedSize()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { labelsWide = $0 }
+        .hidden().accessibilityHidden(true)
+    }
     var live: Shown? { model.sys.ringing.map { Shown(ring: $0, until: model.snoozeEnds, away: model.unreachable, seen: model.seenAt, at: model.ringBegan) } }
     var shown: Shown? { live ?? frozen }
     // The key a press is on its way from: that key says so itself, "Stopping…" or "Snoozing…", and the other dims (12-31; his rule of
@@ -417,8 +427,15 @@ struct RingingCard: View {
             .onChange(of: live) { _, s in if let s { frozen = s } }
             .onChange(of: pressed) { _, p in if p != nil || live != nil { leavingAs = p } }
     }
-    func name(_ r: Sys.Ringing) -> String {
-        [r.name.hasPrefix(Alarm.calendarPrefix) ? String(r.name.dropFirst(Alarm.calendarPrefix.count)) : r.name, r.sound].filter { !$0.isEmpty }.joined(separator: " · ")
+    private func alarmName(_ r: Sys.Ringing) -> String { r.name.hasPrefix(Alarm.calendarPrefix) ? String(r.name.dropFirst(Alarm.calendarPrefix.count)) : r.name }
+    func name(_ r: Sys.Ringing) -> String { [alarmName(r), r.sound].filter { !$0.isEmpty }.joined(separator: " · ") }
+    // Beside Home's title, on its line: as much as has room, whole, or nothing; never cut (12-31). Snoozed, the alarm's name alone.
+    private func beside(_ r: Sys.Ringing, snoozed: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            if !snoozed { Text(name(r)).fixedSize().padding(.leading, 8) }
+            Text(alarmName(r)).fixedSize().padding(.leading, 8)
+            Color.clear.frame(width: 0, height: 0)
+        }
     }
     @ViewBuilder var content: some View {
         if let s = shown, s.away, !RingOne.stopKept(seen: s.seen, now: Date()) {
@@ -441,7 +458,7 @@ struct RingingCard: View {
             // (never that it has stopped, or hasn't, which nobody knows; "Didn't stop" only when the Chumby had answered)
             let rest = RingOne.note(stopping: stopping, snoozing: snoozing, gaveUp: model.ringGaveUp, failed: failed) ?? (was ? s.until.map { "Snoozed until\n" + seenText($0) } ?? "Snoozed" : (s.at ?? s.seen).map { "Rang at\n" + seenText($0) } ?? "")   // (the alarm's own time, as the page and the iPhone's alarm say it; film, 12-31: "Rang at 11:02" of the 11:01)
             VStack(spacing: slab ? 10 : 14) {
-                (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8)) : AnyLayout(VStackLayout(spacing: 3))) {
+                (slab ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0)) : AnyLayout(VStackLayout(spacing: 3))) {
                     // The title cross-fades in place, as the ringing page's line does: the new word is on its way up as the
                     // old one goes, so the card is never without one (gate, 11-20: two blank frames between "Snoozed
                     // until" and "Stopping…").
@@ -455,9 +472,11 @@ struct RingingCard: View {
                     if slab, deaf {
                     } else if slab, let failed {
                         // (why the press didn't land, in the name's place: the card keeps its size)
-                        Text(failed).font(.custom("Trebuchet MS", size: 14).weight(.medium)).foregroundStyle(ChumbyPalette.warn(scheme == .dark)).lineLimit(1).minimumScaleFactor(0.75)
+                        Text(failed).font(.custom("Trebuchet MS", size: 14).weight(.medium)).foregroundStyle(ChumbyPalette.warn(scheme == .dark)).lineLimit(1).minimumScaleFactor(0.75).padding(.leading, 8)
                     } else {
-                        Text(name(s.ring)).font(.custom("Trebuchet MS", size: slab ? 15 : 16)).foregroundStyle(ChumbyPalette.quiet(scheme == .dark)).lineLimit(1)
+                        // (under Alarms' title the whole line, on two if it needs them)
+                        Group { if slab { beside(s.ring, snoozed: snoozed).lineLimit(1) } else { Text(name(s.ring)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center) } }
+                            .font(.custom("Trebuchet MS", size: slab ? 15 : 16)).foregroundStyle(ChumbyPalette.quiet(scheme == .dark))
                             // (gone at once: fading, it lay over "Can’t reach the Chumby" for a tenth of a second; film, 12-31)
                             .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.01))))
                     }
@@ -490,14 +509,20 @@ struct RingingCard: View {
                         Text(rest).font(.custom("Trebuchet MS", size: 15)).foregroundStyle(ChumbyPalette.quiet(scheme == .dark)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
                             .opacity(deaf ? 1 : 0).animation(.easeOut(duration: 0.15), value: deaf).accessibilityHidden(!deaf)
                     }
-                    .frame(minWidth: snoozed ? 0 : noteMin(deaf), maxWidth: snoozed ? 0 : noteMin(deaf) < snoozeMin ? noteMin(deaf) : .infinity)
+                    .frame(minWidth: snoozed ? 0 : keyWide ?? snoozeMin, maxWidth: snoozed ? 0 : keyWide ?? .infinity)
                     .padding(.trailing, snoozed ? 0 : 14)
                     .allowsHitTesting(!snoozed && !deaf && working == nil).accessibilityHidden(snoozed)
                     // The same capsule as Snooze's, in the app's orange: the system's prominent style padded it taller.
                     Button { model.ringOff() } label: {
                         // (the title stays what it is, so the key says what the press is doing)
                         ZStack {
-                            if stopping { Text("Stopping…").foregroundStyle(ChumbyPalette.ink(scheme == .dark)).minimumScaleFactor(0.6).padding(.horizontal, 8).transition(.ringWord) } else { Label("Stop", systemImage: "stop.fill").transition(.ringWord) }
+                            if stopping { Text("Stopping…").foregroundStyle(ChumbyPalette.ink(scheme == .dark)).minimumScaleFactor(0.6).padding(.horizontal, 8).transition(.ringWord) } else {
+                                // (largest type, folded, on Alarms: the square and the word ran over the key's ends; there the word stands alone, 12-31)
+                                ViewThatFits(in: .horizontal) {
+                                    Label("Stop", systemImage: "stop.fill").fixedSize().padding(.horizontal, 8)
+                                    Text("Stop").minimumScaleFactor(0.7).padding(.horizontal, 8)
+                                }.transition(.ringWord)
+                            }
                         }
                             .lineLimit(1).foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: slab ? 50 : 56)
@@ -508,8 +533,9 @@ struct RingingCard: View {
                     }
                     .buttonStyle(.plain).opacity(snoozing && !deaf ? 0.45 : 1).animation(.easeOut(duration: 0.2), value: press)
                 }
-                .font(.custom("Trebuchet MS", size: 20).weight(.bold))
+                .font(.custom("Trebuchet MS", size: 20 * labelScale).weight(.bold))
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { keysWide = $0 }
+                .background { if !slab { allLabels } }
                 // Stop still takes a press while a Snooze is on its way (a Snooze hit by mistake half asleep must never
                 // lock Stop out for the fourteen seconds the Chumby is given); the desk sends it at once.
                 .allowsHitTesting(!model.ringStopping)
