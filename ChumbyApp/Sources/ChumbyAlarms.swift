@@ -477,7 +477,7 @@ struct RingingCard: View {
                         Text(rest).font(.custom("Trebuchet MS", size: 15)).foregroundStyle(ChumbyPalette.quiet(scheme == .dark)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
                             .opacity(deaf ? 1 : 0).animation(.easeOut(duration: 0.15), value: deaf).accessibilityHidden(!deaf)
                     }
-                    .frame(minWidth: snoozed ? 0 : noteMin(deaf), maxWidth: snoozed ? 0 : .infinity)
+                    .frame(minWidth: snoozed ? 0 : noteMin(deaf), maxWidth: snoozed ? 0 : noteMin(deaf) < snoozeMin ? noteMin(deaf) : .infinity)
                     .padding(.trailing, snoozed ? 0 : 14)
                     .allowsHitTesting(!snoozed && !deaf && working == nil).accessibilityHidden(snoozed)
                     // The same capsule as Snooze's, in the app's orange: the system's prominent style padded it taller.
