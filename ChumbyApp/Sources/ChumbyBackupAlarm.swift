@@ -132,6 +132,14 @@ final class ChumbyBackupAlarm: ObservableObject {
     @Published private(set) var status: Status = .off
     // the next backup armed, for the setting's line
     @Published private(set) var next: Date?
+    // its time, when iOS hasn't got it (12-30: "Next: …" was said from the app's own list, with iOS's empty)
+    @Published private(set) var missing: Date?
+    private func setNext() {
+        let all = entries + early, now = Date(), listed = Kit.state == .authorized ? Kit.listed : nil
+        let m = BackupPlan.firstMissing(all, refused: refused, listed: listed, now: now)
+        if missing != m { missing = m }
+        next = all.map(\.fireAt).filter { $0 > now }.min()
+    }
     // the Chumby's escalation as last read, for the setting's words
     @Published private(set) var escalation = BackupPlan.Escalation.standard
 
@@ -193,7 +201,7 @@ final class ChumbyBackupAlarm: ObservableObject {
     // A ring of the plan is due about now: the open app asks the Chumby for it at once (ChumbyModel.watchRing).
     var due: Bool { let now = Date(); return wanted?.contains { now >= $0.at && now < $0.at.addingTimeInterval(20) } ?? false }
     // What iOS refused in this pass, and why nothing was done when nothing was.
-    private var failures: [String] = []
+    private var failures: [String] = [], refused: [Date] = []
     private var lastTold = ("", Date.distantPast)
     private var tail: Task<Void, Never>?
 
@@ -541,7 +549,7 @@ final class ChumbyBackupAlarm: ObservableObject {
     }
 
     func refreshStatus() {
-        next = (entries + early).map(\.fireAt).filter { $0 > Date() }.min()
+        setNext()
         guard enabled || showing else { status = .off; return }
         switch Kit.state {
         case .authorized: status = .on
@@ -566,7 +574,7 @@ final class ChumbyBackupAlarm: ObservableObject {
     }
 
     private func apply() async {
-        failures = []
+        failures = []; refused = []
         guard !ChumbyNotify.shared.staged else { return }
         // Full-screen alarm off: the ring's own lane empties, one sounding too (commit, BackupPlan.shownOff), then anything
         // AlarmManager lists that isn't planned goes, before anything else can return early.
@@ -613,6 +621,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         sounds(soundsNow)
         // And once more with this pass's own alarms set: anything the lists don't plan goes (BackupPlan.unplanned).
         sweep()
+        setNext()
         report(note: wanted.isEmpty ? "no rings coming up" : nil)
     }
     // The ring's own alarms alone (the backup switched off).
@@ -687,6 +696,7 @@ final class ChumbyBackupAlarm: ObservableObject {
             do { if lane == .shown { try await Kit.scheduleShown(e) } else { try await Kit.schedule(e) } } catch {
                 // 12-08: this used to be swallowed, and a backup that never armed was found only after he overslept
                 kept.removeAll { $0.id == e.id }; failed.append(e)
+                if lane == .main || lane == .early { refused.append(e.fireAt) }
                 let tag: String
                 switch lane { case .early: tag = "2nd "; case .shown: tag = "ring "; case .again: tag = "again "; case .main: tag = "" }
                 failures.append(tag + Self.clock(e.fireAt) + ": " + error.localizedDescription)
@@ -710,7 +720,7 @@ final class ChumbyBackupAlarm: ObservableObject {
         // The list is saved before anything is taken away: ended in between, the app would not know the new one as its own.
         switch lane { case .early: early = kept; case .shown: shownList = kept; case .main: entries = kept; case .again(let i): setAgain(i, kept) }
         for e in cancel { Kit.cancel(e.id); taken.insert(e.id) }
-        next = (entries + early).map(\.fireAt).filter { $0 > Date() }.min()
+        setNext()
     }
     private static var inFront: Bool {
         #if canImport(UIKit)
@@ -781,6 +791,12 @@ struct BackupAlarmSettings: View {
     // The second ring, said as minutes from the ring's start (the Chumby's escalation lead plus the delay, as BackupPlan
     // times it for a music alarm): "5 min in".
     func secondRing(_ d: Int) -> String { "\(backup.escalation.first / 60 + d)\u{00A0}min in" }
+    // The switch's own line: the next one, or that it isn't there.
+    var said: String {
+        guard backup.status == .on, enabled else { return "Rings full screen, through Silent." }
+        if let m = backup.missing { return "Not set for " + Self.when(m) + ". Turn this off and on." }
+        return backup.next.map { "Next: " + Self.when($0) } ?? "Rings full screen, through Silent."
+    }
     // "7:05 AM" today, "Sat 7:05 AM" on another day
     static func when(_ d: Date) -> String {
         let t = d.formatted(date: .omitted, time: .shortened)
@@ -798,7 +814,7 @@ struct BackupAlarmSettings: View {
                 // back from Settings having allowed it: the link goes at once
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in ChumbyBackupAlarm.shared.refreshStatus() }
                 #endif
-            Toggle(isOn: $enabled) { TwoLine("Backup alarm", (backup.status == .on && enabled ? backup.next : nil).map { "Next: " + Self.when($0) } ?? "Rings full screen, through Silent.") }
+            Toggle(isOn: $enabled) { TwoLine("Backup alarm", said) }
                 .padding(.trailing, 2)
                 .onChange(of: enabled) { _, _ in ChumbyBackupAlarm.shared.settingsChanged() }
             if enabled {

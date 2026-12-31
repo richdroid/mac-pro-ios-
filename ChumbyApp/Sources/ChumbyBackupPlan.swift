@@ -317,12 +317,12 @@ enum BackupPlan {
         // 12-30: "armed for" the day after tomorrow's alarm was said for hours with the next ring's gone from iOS. An alarm
         // missing before the first one listed is a failure, by its time (for a ring under way a Stop may have taken it: `lost`).
         let all = primary + early + again, missing = live.map { l in all.filter { $0.fireAt > now && !l.contains($0.id) }.map(\.fireAt) } ?? []
-        let first = lost(all, listed: live, now: now).map(\.fireAt).min()
+        let first = firstMissing(all, listed: live, now: now)
         var summary: String
         if !enabled { summary = "backup off in settings" }
         else if auth != "authorized" { summary = "backup not authorized (\(auth))" }
         else if !failures.isEmpty { summary = "backup FAILED: " + failures.joined(separator: "; ") }
-        else if let first, nextLive.map({ first < $0 }) ?? true { summary = "backup FAILED: " + clock(first) + " not listed by AlarmManager" + (nextLive.map { ", next armed " + clock($0) } ?? "") }
+        else if let first { summary = "backup FAILED: " + clock(first) + " not listed by AlarmManager" + (nextLive.map { ", next armed " + clock($0) } ?? "") }
         else if let next = nextLive { summary = "backup armed for " + clock(next) + (missing.min().map { "; \(missing.count) not listed, first " + clock($0) } ?? "") }
         else if ahead.isEmpty { summary = "no backup to arm" + (note.map { ": " + $0 } ?? "") }
         else { summary = "backup FAILED: scheduled but not listed by AlarmManager" }
@@ -400,6 +400,13 @@ enum BackupPlan {
     static func lost(_ kept: [Entry], listed: [UUID]?, now: Date) -> [Entry] {
         guard let listed = listed.map(Set.init) else { return [] }
         return kept.filter { $0.ringAt > now && !listed.contains($0.id) }
+    }
+
+    // The time of the next alarm, when iOS hasn't got it: nil while the next one of a ring to come is really set.
+    static func firstMissing(_ kept: [Entry], refused: [Date] = [], listed: [UUID]?, now: Date) -> Date? {
+        guard let first = (lost(kept, listed: listed, now: now).map(\.fireAt) + refused.filter { $0 > now }).min() else { return nil }
+        let live = kept.filter { $0.fireAt > now && listed?.contains($0.id) ?? true }.map(\.fireAt).min()
+        return live.map { first < $0 } ?? true ? first : nil
     }
 
     // Keeps exactly one backup per wanted ring. A ring that has begun keeps its backup while that is still ahead (a snooze

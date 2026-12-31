@@ -1,3 +1,16 @@
+// spots: what is on the device's screen, each with its middle and size as fractions of the screenshot (where `touch` presses).
+if args[1] == "spots" {
+  let app = deviceHub(), w = window(for: udid, app), id = selectedUDID(w) ?? simDevice(udid).udid
+  let elements = screenElements(w, id), d = liveDisplay(id, override: displayOverride)
+  guard let root = screen(w), let r = frame(root), let live = screenshot(id, screenshotNumber(d))?.size,
+        let full = (isDuo(id) ? screenshot(id, 3) : screenshot(id, 1))?.size else { fail("no screen") }
+  let k = Double(max(r.width, r.height)) / Double(max(full.width, full.height)), bw = Double(live.width) * k, bh = Double(live.height) * k
+  for e in elements {
+    guard let f = frame(e) else { continue }
+    print(String(format: "%.4f %.4f %.4f %.4f", Double(f.midX - r.minX) / bw, Double(f.midY - r.minY) / bh, Double(f.width) / bw, Double(f.height) / bh), str(e, "AXRole").replacingOccurrences(of: "AX", with: ""), "\"\(label(e))\"", value(e).replacingOccurrences(of: "\n", with: " "))
+  }
+  exit(0)
+}
 // Added to devicehubctl in the tv-flick workflow, before its touch and drag commands: one finger held, then carried
 // through segments. path x y hold [x y seconds ease]...  (fractions of the screenshot; ease 1 slows each segment to a
 // stop, as a finger that eases off before it lifts). A segment to the same point is a pause.

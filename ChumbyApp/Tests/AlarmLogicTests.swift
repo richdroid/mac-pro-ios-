@@ -2635,7 +2635,12 @@ do {
             expect(pass(after, rings, &once) == after && once == ios, "\(what): and the next pass changes nothing")
         }
         var ios = Set<UUID>()
-        let kept = pass(blank, week, &ios)
+        let kept = pass(blank, week, &ios), all = kept.flatMap { $0 }
+        // the same said in the app, on the switch's own line
+        expect(BackupPlan.firstMissing(all, listed: Array(ios), now: n) == nil, "all there: the next one is said")
+        expect(BackupPlan.firstMissing(all, listed: [], now: n) == w.addingTimeInterval(90), "none there: the first one's time")
+        expect(BackupPlan.firstMissing(all.filter { $0.ringAt > w }, refused: [w.addingTimeInterval(90)], listed: Array(ios), now: n) == w.addingTimeInterval(90), "iOS refused the first: its time too")
+        expect(BackupPlan.firstMissing(all, listed: nil, now: n) == nil, "iOS not saying: nothing is claimed missing")
         ios.remove(kept[1][0].id)
         expect(told(kept, ios) == "backup armed for +90; 1 not listed, first +300", "the first there, the second missing: both said: \(told(kept, ios))")
     }

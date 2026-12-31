@@ -1,5 +1,6 @@
-# Build 364's app with a hook for the repair's test (ring-1229 only): -cilose takes away iOS's alarms, all but the second
-# ring's repeats, before the app plans anything, and the app's own lists still hold them.
+# An app with a hook for the repair's test (test runs only, never the build delivered): -cilose takes away iOS's alarms, all but
+# the second ring's repeats, before the app plans anything, and the app's own lists still hold them; a file ci-lose in its
+# Documents does the same while it runs.
 p = 'ChumbyApp/Sources/ChumbyPush.swift'; s = open(p).read()
 a = "        RingLink.start()\n        ChumbyBackupAlarm.shared.rearm()"
 assert s.count(a) == 1; open(p, 'w').write(s.replace(a, "        CILose.now(); CILose.listen()\n" + a))
@@ -18,6 +19,11 @@ open(p, 'a').write("""
         Task { @MainActor in
             while true {
                 try? await Task.sleep(nanoseconds: 500_000_000)
+                let gone = u.deletingLastPathComponent().appendingPathComponent("ci-lose")
+                if FileManager.default.fileExists(atPath: gone.path) {
+                    try? FileManager.default.removeItem(at: gone); lose()
+                    await ChumbyRingCard.diag(["from": "test", "press": "alarms taken away", "outcome": UIApplication.shared.applicationState == .background ? "in the background" : "in front", "ms": 0])
+                }
                 guard let d = try? Data(contentsOf: u), let j = try? JSONSerialization.jsonObject(with: d) as? [AnyHashable: Any] else { continue }
                 try? FileManager.default.removeItem(at: u)
                 let where_ = UIApplication.shared.applicationState == .background ? "in the background" : "in front"
@@ -28,9 +34,9 @@ open(p, 'a').write("""
         }
         #endif
     }
-    static func now() {
+    static func now() { if ProcessInfo.processInfo.arguments.contains("-cilose") { lose() } }
+    static func lose() {
         #if canImport(AlarmKit) && !targetEnvironment(macCatalyst)
-        guard ProcessInfo.processInfo.arguments.contains("-cilose") else { return }
         let all = ((try? AlarmManager.shared.alarms) ?? []).map { a -> (id: UUID, at: Date) in
             if case .fixed(let d)? = a.schedule { return (a.id, d) }
             return (a.id, .distantFuture)

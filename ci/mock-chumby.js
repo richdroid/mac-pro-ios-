@@ -739,7 +739,8 @@ const chumbyLive = { live: { sys: { ...data.sys, ring: '' }, state: JSON.parse(J
 // 12-29: aring<name>, a whole ring from before it: the alarm is set for the first minute at least 45 s after the scene is first
 // asked for, or begun again at the same address (ctl?new_<kind>: the app keeps the address it first read), rings 2 s into it, and goes on until it is stopped: by the app (a Stop takes 2.5 s, as his does while it rings),
 // or on the Chumby itself (/aring<name>/ctl?stop). A Snooze is 2 min and it rings again after it. ctl?down and ctl?up: nothing
-// answers in between. The kind "two": a second alarm, 3 min after the first, that rings whatever became of the first; "quiet": an alarm an hour away; "far": 24 minutes; "soon": 5.
+// answers in between. The kind "two": a second alarm, 3 min after the first, that rings whatever became of the first; "quiet": an alarm an hour away; "far": 24 minutes; "soon": 5; "his": the second backup
+// 5 min in, as on his phone; "acts": a second alarm four hours on, to change.
 // Everything that happens to it, and everything the app tells the Mac (port 9055), goes to /tmp/ring-stand.log by the clock.
 const standLog = s => { const d = new Date(); try { require('fs').appendFileSync('/tmp/ring-stand.log', `${(d / 1000).toFixed(2)} ${d.toTimeString().slice(0, 8)} ${s}\n`); } catch {} };
 const aringScene = (name, kind) => {
@@ -748,8 +749,8 @@ const aringScene = (name, kind) => {
   const now = Date.now(), two = kind === 'two', at = Math.ceil((now + (kind === 'quiet' ? 3600000 : kind === 'far' ? 1440000 : kind === 'soon' ? 300000 : 45000)) / 60000) * 60000;
   const day = ms => { const d = new Date(ms); return String(d.getHours() * 60 + d.getMinutes()); };
   const st = JSON.parse(JSON.stringify(data.state)), music = { type: 'audio', arg: 'pandora', param: '1', param_description: 'Morning Mix', when: 'daily', snooze: '2' };
-  st.alarms = [alarm({ ...music, name: 'Morning', time: day(at) }), ...(two ? [alarm({ ...music, name: 'Second', time: day(at + 180000) })] : [])];
-  st.escalate = two ? [180, 60] : [60, 60]; st.ends = [];   // (two: the first's second backup, 4 min in, falls after the second has begun)
+  st.alarms = [alarm({ ...music, name: 'Morning', time: day(at) }), ...(two ? [alarm({ ...music, name: 'Second', time: day(at + 180000) })] : []), ...(kind === 'acts' ? [alarm({ ...music, name: 'Later', time: day(at + 14400000) })] : [])];
+  st.escalate = kind === 'his' ? [240, 60] : two ? [180, 60] : [60, 60]; st.ends = [];   // (two: the first's second backup, 4 min in, falls after the second has begun)
   const live = chumbyLive[name] = { sys: { ...data.sys, ring: '' }, state: st, at, timers: [] };
   const ring = (n, t) => { live.sys.ring = `r\t${n}\tMorning Mix`; live.state.rang = { t: Math.floor(t / 1000) + 2, name: n }; standLog(`${name} CHUMBY rings ${n}`); };
   live.end = (kind, until) => {
@@ -1071,6 +1072,7 @@ function chumbyScene(q, s) {
           if (why) return json({ ok: false, error: why });
           live.state.alarms = kept(live.state, f);
           live.state.volume = +f.get('v'); live.state.fade = +f.get('f');
+          if (scene.startsWith('aring')) standLog(`${scene} saved: ${live.state.alarms.map(x => `${x.name} ${x.time} ${x.enabled ?? x.on ?? ''}`).join(', ')}`);
         }
         json({ ok: true });
       });
