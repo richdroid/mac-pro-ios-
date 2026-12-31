@@ -129,7 +129,11 @@ i) ring his; away; until_s 150;;
 u) ring his; until_s 245;;   # (opening the app counts as him for three minutes: the alarm is held till about 200 s)
 # p. In reach, nobody there: the page gone at iOS's word, Home's card with its Stop; Stop there. t. Alarms behind the page, one touch at a
 # minute: the alarm by five minutes; a touch brings the page back; Stop.
-p) ring his; clip 135; noclip 240; clip 255; card_stop; noclip 277;;
+p) ring his; clip 0; noclip 30; clip 135; noclip 240; clip 255; card_stop; noclip 277;;
+# w. The whole of a ring from another app, l. on the locked phone: everything that says it rings (notice, card, the iPhone's alarm). w ends
+# by the alarm's own Stop, l by a Stop on the Chumby.
+w) ring his; away; clip 0; until_s 125; its_stop "from another app"; noclip 150;;
+l) ring his; away; hand lock; clip 0; until_s 140; ctl stop; say "stopped on the Chumby"; noclip 155; hand unlock;;
 t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.75 || echo 0.562) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
 # n. Out of reach from 75 s, the page still up: Home's card keeps a Stop; pressed; the ring's next at five minutes; Stop on it; quiet.
 n) ring his; clip 71; down_; until_s 185; card_stop; noclip 207; clip 296; until_s 335; its_stop "the last"; noclip 350; clip 466; noclip 520;;   # (the last: the trying ends, five minutes from the press)
@@ -303,7 +307,9 @@ for x in "$@"; do
   scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-${GITHUB_REF_NAME#alarm-}.log; up_ dist/ring-stand-${GITHUB_REF_NAME#alarm-}.log
   if [ $FULL = 1 ]; then
     xcrun simctl spawn "$DEVICE" log show --start "$(date -r $((AT+80)) '+%Y-%m-%d %H:%M:%S')" --style compact --predicate 'process == "SpringBoard" AND (eventMessage CONTAINS[c] "alarm" OR eventMessage CONTAINS[c] "aperture" OR eventMessage CONTAINS[c] "activity")' 2>/dev/null | cut -c1-400 | tail -8000 > dist/os-screen-$x.log
-    cp dist/os-all.log os-all.log; cp dist/pids.txt pids.txt; zip -qj os-${GITHUB_REF_NAME#alarm-}-$x.zip os-all.log pids.txt dist/os-screen-$x.log; up_ os-${GITHUB_REF_NAME#alarm-}-$x.zip
+    # (and what it did with the app's own notices, from the ring's minute on)
+    xcrun simctl spawn "$DEVICE" log show --start "$(date -r $((AT-5)) '+%Y-%m-%d %H:%M:%S')" --style compact --predicate 'process == "SpringBoard" AND subsystem CONTAINS[c] "UserNotif" AND eventMessage CONTAINS[c] "chumby"' 2>/dev/null | cut -c1-300 | head -3000 > dist/os-note-$x.log
+    cp dist/os-all.log os-all.log; cp dist/pids.txt pids.txt; zip -qj os-${GITHUB_REF_NAME#alarm-}-$x.zip os-all.log pids.txt dist/os-screen-$x.log dist/os-note-$x.log; up_ os-${GITHUB_REF_NAME#alarm-}-$x.zip
   fi
   [ "$PART" = old364 ] && mv dist/$N.mp4 dist/${GITHUB_REF_NAME#alarm-}-$N.mp4   # (never over the new build's)
   for f in dist/*.mp4; do [ -f $f ] && up_ $f && rm $f; done
