@@ -593,7 +593,10 @@ struct RingScreen: View {
     @ViewBuilder var keys: some View {
         let snoozed = shown?.snoozed == true
         VStack(spacing: 14) {
-            if !snoozed && !away {
+            // Nothing answering: Stop stays (it is tried for minutes, and says so), Snooze goes and keeps its room, so Stop is
+            // never moved from under a thumb. A Snooze that lands late would quiet a ring at a time nobody chose.
+            let deaf = model.unreachable
+            if !snoozed {
                 Button { snooze() } label: {
                     // The mark and the word are one piece: when the snooze's length arrives beside them they move over
                     // together (as a Label, the word jumped and the symbol slid across it; film, 11-20).
@@ -618,17 +621,17 @@ struct RingScreen: View {
                 }
                 .buttonStyle(GelPress(enabled: !(snoozing || stopping)))
                 .disabled(snoozing || stopping)
-                .opacity(model.ringWorking != nil && !model.ringStopping ? 0.45 : 1)   // a Snooze on its way, whatever its words by now
+                .opacity(deaf ? 0 : model.ringWorking != nil && !model.ringStopping ? 0.45 : 1).allowsHitTesting(!deaf).accessibilityHidden(deaf)   // a Snooze on its way, whatever its words by now
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             // "Stop" in every state, as every other place says it: stopping a snoozed alarm ends it for good.
-            if !away { SlideToStop(busy: stopping || model.ringStopping) { stop() }.transition(.opacity) }
+            SlideToStop(busy: stopping || model.ringStopping) { stop() }
         }
         // Over, the keys fade where they are and keep their room: folded, the card slid down over them as they went (film, 12-25).
         .opacity(over ? 0 : 1).allowsHitTesting(!over).accessibilityHidden(over)
         .animation(ChumbyModel.ringSpring, value: snoozed)
         .animation(.snappy, value: over)
-        .animation(.snappy, value: away)
+        .animation(.snappy, value: model.unreachable)
     }
 
     func stop() {
