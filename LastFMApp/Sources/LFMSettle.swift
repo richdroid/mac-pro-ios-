@@ -210,8 +210,9 @@ enum TurnRule {
     static func returns(ended: Bool) -> Bool { ended }
     // And this long after that word: the glass itself turned up to 1.2 s after it (run 272, posture-inner: the word at 45.1, the glass
     // from 46.0 to 46.3, the old page in it squeezed for 0.7 s). A new page made sooner comes in over the ground, and the old one never
-    // shows again. No source: own.
-    static let settles = 1.2
+    // shows again. (1.2 s: over 0.3 s of it was seen before the new one, posture-home-inner of run 276; and only a page that takes long to
+    // make is worth going back for.) No source: own.
+    static let settles = 2.0
     // Whatever became of the turn, nothing of it stands over the app longer than this (its word never came, its window never took
     // the shape it was told of). No source: own.
     static let longest = 8.0

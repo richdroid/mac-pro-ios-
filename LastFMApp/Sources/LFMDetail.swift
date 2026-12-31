@@ -881,7 +881,8 @@ struct AlbumPage: View {
             TidePlace(story: story, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil, entrance: 8)
             // The songs once, in the order they will keep: the album's own when Last.fm has said it (the list landed in his
             // order, Second Nature, Neon Rain, and turned into the album's, Seventeen, Rooftops; run 185, second review 4).
-            tracks(ref).enters(9).waits(for: allIn)
+            // (Unseen, they change to that order at once; the change faded, and both orders stood over each other: run 276, tap-bare 40.10.)
+            tracks(ref).animation(nil, value: infoIn).enters(9).waits(for: allIn)
             AfterTurn {
             Group {
             if let info, info.wiki != nil || !info.tags.isEmpty {

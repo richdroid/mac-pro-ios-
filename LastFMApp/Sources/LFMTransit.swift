@@ -830,8 +830,12 @@ extension EnvironmentValues {
         o.beginTime = groundAt; o.duration = Self.groundTime; o.fillMode = .backwards
         // As one: its black, its picture and its wash each faded by themselves let the picture through the wash, and the ground came up
         // a third too light and dropped back (run 272, tap-twice 77.75 to 77.95).
+        // (Asked of the layer alone it was not kept: SwiftUI's own layout after it put it back; run 276, 23.64 and 76.36. As one picture.)
         l.allowsGroupOpacity = true
+        l.rasterizationScale = groundHost?.view.window?.screen.scale ?? 3
+        l.shouldRasterize = true
         l.add(o, forKey: "groundIn")
+        DispatchQueue.main.asyncAfter(deadline: .now() + groundAt + Self.groundTime + 0.05 - CACurrentMediaTime()) { l.shouldRasterize = false }
     }
     // The pages he left by a tap, as they stood, the deepest last: Back shows that picture at once and puts the page itself in its
     // place when it is drawn (the system lays out and draws a page again whole when it comes back into the window: 0.6 to 1.1 s of
@@ -1129,8 +1133,9 @@ extension EnvironmentValues {
             // Over the ground of the page he leaves, under all else.
             sh.insertSubview(host.view, at: sh.subviews.first.map { $0 === box || $0 === ahead || $0 === shown?.picture ? 0 : 1 } ?? 0)
             groundHost = host
-            if !w8, sh.subviews.first !== host.view { groundAt = max(CACurrentMediaTime(), (outAt ?? 0) + 0.04); fadeGround() } else { groundAt = 0 }
+            if !w8, sh.subviews.first !== host.view { groundAt = max(CACurrentMediaTime(), (outAt ?? 0) + 0.04) } else { groundAt = 0 }
             host.view.layoutIfNeeded()
+            fadeGround()
             // Continuum's page grows over this ground and draws none of its own until it has landed (PageGround).
             if flight != nil { TurnState.shared.groundLaid() }
             CATransaction.flush()

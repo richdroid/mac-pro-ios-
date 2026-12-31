@@ -9,7 +9,7 @@ def peak(t):
 # Back by a tap, and the first tap of a launch: from the finger's lift to the first motion, to when the page that comes begins to be
 # seen, the frames missed in the 3 s after, and the most memory held.
 def read_other(t, what):
-    k = "back" if what == "back" else "hub"
+    k = "back" if what == "back" else "(?:hub|page)"
     m = re.search(rf"^t\s+([\d.]+) turn {k} (?:out at tap|first motion)", t, re.M)
     mv = re.search(rf"turn {k} [^\n]*?moves at (\d+) ms", t)
     if not m or not mv: return None

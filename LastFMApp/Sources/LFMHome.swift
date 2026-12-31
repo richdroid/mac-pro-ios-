@@ -614,7 +614,8 @@ private struct PanIndicator: View {
         // 467 ms", and moved at 1135 ms).
         OffscreenWarm.snapshots()
         let key = "\(Hub.nowPlaying.rawValue)|\(pane)"
-        if !done.contains(key), await rest(), HomeLeave.shared.chosen == nil {
+        // (-noHubWarm YES: without it, for the build's comparison of the first tap with and without.)
+        if !done.contains(key), !UserDefaults.standard.bool(forKey: "noHubWarm"), await rest(), HomeLeave.shared.chosen == nil {
             let hub = HubView(hub: .nowPlaying, panel: nil).environment(\.paneLayout, pane)
             if await OffscreenWarm.host("hub nowPlaying\(pane ? " w8" : "")", hub, parts: 4) { done.insert(key) }
         }

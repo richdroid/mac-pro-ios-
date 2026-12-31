@@ -34,7 +34,7 @@ ab_places() {
     ab_app $b; hitches clear
     xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES $(ab_args $s) > /dev/null
     sleep 16
-    an=row1; [ $s = tile ] && an=tile-topArtist
+    an=row1; [ $s = tile ] && an=${AB_TILE_AT:-tile-topArtist}
     xy=$(aim_still "$(ab_box)" $an)
     echo "$p $b $s $an ${xy:-MISSING}" | tee -a dist/ab/places.txt
     eval "AT_${b}_$s='$xy'"
@@ -84,22 +84,25 @@ ab_first() {
   eval "at=\$AT_${b}_tile"
   [ -n "$at" ] || return 1
   early_touch $AB_DISPLAY "${at/ /,},$w"
-  xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES $(ab_args first) > /dev/null
-  n=0; while [ $n -lt 160 ] && ! grep -q 'turn hub .*moves at' "$h" 2>/dev/null; do sleep 0.25; n=$((n + 1)); done
+  xcrun simctl launch "$DEVICE" $APP -launchLog YES -hitchLog YES $(ab_args first) $( [ -n "$AB_WARM" ] && [ $b = B ] && echo "-noHubWarm YES") > /dev/null
+  n=0; while [ $n -lt 160 ] && ! grep -qE 'turn (hub|page) .*moves at' "$h" 2>/dev/null; do sleep 0.25; n=$((n + 1)); done
   [ $n -ge 160 ] && echo "no hub $p first$w $i $b"
   ab_until "$c" $(($(ab_age "$c") + 5))
   { echo "# $p first$w $i $b load $(sysctl -n vm.loadavg)"; cat "$h"; } > dist/ab/$p-first$w-$i-$b.txt
   xcrun simctl terminate "$DEVICE" $APP
   wait $EARLY_PID 2>/dev/null
 }
-# [ab A B] [only upright] [back and first]: those two alone, upright.
+# [ab A B] [only upright] [back and first]: those two alone, upright. The same run twice: one build with (A) and without (B) now
+# playing's hub made ahead, the first tap on now playing's tile 1, 2 and 5 s after Start is drawn.
 ab_back_first() {
   local i w b
+  local waits="1 2"
   AB_BACK="0.06 0.04" AB_DISPLAY=3
+  AB_WARM=; [ "${AB% *}" = "${AB#* }" ] && { AB_WARM=1; AB_TILE_AT=tile-now; AB_N=${AB_N:-10}; waits="1 2 5"; }
   ab_places upright
   for i in $(seq 1 ${AB_N:-14}); do
-    for b in A B; do ab_back upright $i $b; done
-    for w in 1 2; do for b in A B; do ab_first upright $w $i $b; done; done
+    [ -n "$AB_WARM" ] || for b in A B; do ab_back upright $i $b; done
+    for w in $waits; do for b in A B; do ab_first upright $w $i $b; done; done
     [ $((i % 4)) = 0 ] && { python3 ci/lfm-ab.py dist/ab > ab-results.txt; ab_publish; }
   done
   python3 ci/lfm-ab.py dist/ab | tee ab-results.txt
