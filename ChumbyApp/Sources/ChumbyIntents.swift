@@ -656,6 +656,8 @@ actor RingDesk {
     static let cannotNote = Notification.Name("ChumbyRingCannot")
     // A Stop has been tried for as long as one is, and nothing answered.
     static let gaveUpNote = Notification.Name("ChumbyRingGaveUp")
+    // The Chumby answered a Stop and rings on, whichever door it came through.
+    static let wentOnNote = Notification.Name("ChumbyRingWentOn")
     private var cannotSaid: UUID?
     private func cannot(_ kind: Kind, _ id: UUID) async { cannotSaid = id; await Self.sayCannot(kind); if kind == .stop { await RingBackup.came?(.failed(RingSend.cantStop)) } }
     private static func sayCannot(_ kind: Kind) async {
@@ -706,6 +708,7 @@ actor RingDesk {
         Self.note(kind, out)
         if kind == .stop { await RingBackup.came?(out) }
         await Self.answered(id)
+        if kind == .stop, case .failed(let why) = out, why != RingSend.cantStop { NotificationCenter.default.post(name: Self.wentOnNote, object: nil) }
         if kind == .stop, out == .failed(RingSend.cantStop) { NotificationCenter.default.post(name: Self.gaveUpNote, object: nil) }
         return out
     }

@@ -2720,6 +2720,11 @@ do {
         expect(RingOne.reworded(told, title: RingOne.wentOn, now: s(130))?.result.add.first?.title == RingOne.wentOn, "reached later and still ringing: the other words")
         expect(RingOne.title(.failed(RingSend.cantStop)) == RingOne.unreached && RingOne.title(.failed("It’s still ringing.")) == RingOne.wentOn, "no way: can't reach; answered and went on: didn't stop")
         expect(RingOne.title(.unconfirmed) == nil && RingOne.title(.confirmed(until: nil)) == nil && RingOne.title(.nothingRinging) == nil && RingOne.title(.past) == nil, "not known, or over: no words of its own")
+        let rangOn = RingOutcome.failed("It’s still ringing.")
+        expect(RingOne.notice(rangOn, front: false, locked: false, card: true)?.title == "Chumby didn’t stop" && RingOne.notice(rangOn, front: false, locked: false, card: true)?.body == "Try again.", "another app in front, answered and rang on: a notice")
+        expect(RingOne.notice(rangOn, front: true, locked: false, card: true) == nil && RingOne.notice(rangOn, front: false, locked: true, card: true) == nil, "the open app, or the card on a locked phone, says it: no notice")
+        expect(RingOne.notice(rangOn, front: false, locked: true, card: false) != nil, "locked with no card: the notice")
+        expect(RingOne.notice(.failed(RingSend.cantStop), front: false, locked: false, card: true) == nil && RingOne.notice(.confirmed(until: nil), front: false, locked: false, card: false) == nil && RingOne.notice(.unconfirmed, front: false, locked: false, card: false) == nil, "nothing answered, stopped, or not known: not this notice")
         // planned again, it is left as it is; a Snooze begins afresh
         let again = BackupPlan.reconcile(kept: told[1], wanted: [BackupPlan.Ring(at: day, name: "Work", lead: 240, leadAgain: 60)], delay: 1, now: s(130))
         expect(again.entries.contains { $0.ringAt == w && $0.title == RingOne.unreached && $0.last == true }, "planning again keeps it, title and all")

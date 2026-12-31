@@ -737,6 +737,13 @@ enum RingOne {
     // before the old goes, and refused, the old one stays (ChumbyBackupAlarm.commit). Not in its last seconds.
     static let unreached = "Can’t reach the Chumby", wentOn = "Chumby didn’t stop"
     static func title(_ out: RingOutcome) -> String? { if case .failed(let why) = out { return why == RingSend.cantStop ? unreached : wentOn }; return nil }
+    // A Stop the Chumby answered and rang on after, pressed on the iPhone's alarm from another app: iOS has put the alarm away, and
+    // nothing on that screen says it still rings (12-31). A silent notice does. Not over the open app, whose page and card say it, nor on
+    // a locked phone with the ring's card up, which says it and has its Stop.
+    static func notice(_ out: RingOutcome, front: Bool, locked: Bool, card: Bool) -> (title: String, body: String)? {
+        guard title(out) == wentOn, !front, !(locked && card) else { return nil }
+        return (wentOn, "Try again.")
+    }
     static func reworded(_ lanes: [[BackupPlan.Entry]], title: String, now: Date, makeID: () -> UUID = UUID.init) -> (lane: Int, result: BackupPlan.Result)? {
         for (i, lane) in lanes.enumerated() {
             guard let e = lane.first(where: { $0.last == true && $0.title != title && $0.ringAt <= now && $0.fireAt > now.addingTimeInterval(reading) }) else { continue }

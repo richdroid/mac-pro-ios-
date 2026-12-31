@@ -51,6 +51,7 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
             let stop = n.object as? String != RingDesk.Kind.snooze.rawValue
             Task { @MainActor in await ChumbyNotify.shared.cannotReach(stop: stop) }
         }
+        NotificationCenter.default.addObserver(forName: RingDesk.wentOnNote, object: nil, queue: .main) { _ in Task { @MainActor in await ChumbyNotify.shared.wentOn() } }
         if enabled, !UserDefaults.standard.bool(forKey: Self.askedKey) { Task { await ask() } }
         Task { await reportSettings() }
     }
@@ -163,7 +164,8 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         // shows the ring itself, so no banner over it. Everything else stays as it was.
         let c = n.request.content
         // His own press that didn't reach the Chumby is answered over the open app too.
-        if c.userInfo[Self.cannotKey] != nil { done([.banner, .list, .sound]); return }
+        // (the silent one is for another app's screen: opened in that moment, the app says it itself)
+        if c.userInfo[Self.cannotKey] != nil { done(c.sound == nil ? [] : [.banner, .list, .sound]); return }
         if c.interruptionLevel == .timeSensitive, c.sound != nil {
             // 12-25: with the ringing page up, the sound alone: nothing is left behind in Notification Center by a ring he is
             // looking at. And nothing at all in the seconds after a Stop the Chumby has confirmed: it was sent before that.
@@ -246,12 +248,21 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     struct RingTap { var hint: ChumbyRingAttributes.ContentState? }
     private var ringTap: RingTap?
     func takeRingTap() -> RingTap? { defer { ringTap = nil }; return ringTap }
-    // Stop or Snooze pressed on the notification, and the Chumby didn't take it: said in its place, with the same two
-    // keys to try again, since nothing else on a locked phone would say so and the alarm is still going.
+    // Snooze pressed on the notification, and the Chumby didn't take it: said in its place, with the same two keys to try
+    // again, since nothing else on a locked phone would say so and the alarm is still going. (A Stop: wentOn, from every door.)
     func ringAnswered(_ why: String?, stop: Bool) async {
         // (no way to the Chumby: said the moment it was known, on the card or by cannotReach, and not again minutes later)
-        guard let why, why != RingSend.cant(stop: stop) else { return }
-        await say(stop ? "The alarm didn’t stop" : "The alarm didn’t snooze", why)
+        guard !stop, let why, why != RingSend.cantSnooze else { return }
+        await say("The alarm didn’t snooze", why)
+    }
+    // A Stop the Chumby answered, and it rings on, with another app on the screen (RingOne.notice). A tap opens the ringing page.
+    @MainActor func wentOn() async {
+        #if canImport(UIKit)
+        let app = UIApplication.shared
+        guard let n = RingOne.notice(.failed(""), front: app.applicationState != .background, locked: !app.isProtectedDataAvailable, card: ChumbyRingCard.name != nil) else { return }
+        await say(n.title, n.body, silent: true)
+        RingTrace.note("notice: \(n.title)")
+        #endif
     }
     // Pressed with no way to the Chumby: said at once with the keys still there, only where no card or open app says it.
     @MainActor func cannotReach(stop: Bool) async {
@@ -265,11 +276,11 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     func sayCannot(stop: Bool) async {
         await say("Can’t reach the Chumby", stop ? "Stop it there. This iPhone keeps trying for a few minutes." : "Snooze it there. This iPhone keeps trying for a minute.")
     }
-    private func say(_ title: String, _ body: String) async {
+    private func say(_ title: String, _ body: String, silent: Bool = false) async {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = .default
+        content.sound = silent ? nil : .default
         content.interruptionLevel = .timeSensitive
         content.categoryIdentifier = Self.ringCategory
         content.userInfo = ["alert": ChumbyRingActions.noticeID, Self.cannotKey: true]
