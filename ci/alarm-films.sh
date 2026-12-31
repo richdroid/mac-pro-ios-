@@ -134,8 +134,8 @@ t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235;
 n) ring his; clip 71; down_; until_s 185; card_stop; noclip 207; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 525;;
 # nt. The same with Channels behind the page (Alarms has a Stop of its own on its card, seen 12-31 upright): how long no Stop is on the screen.
 nt) TAB=1; ring his; clip 71; down_; noclip 175;;
-# v. Out of reach, Stop on the page, twice; the Chumby back before the alarm that stayed: the kept Stop lands, and it never comes.
-v) ring his; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; down_; clip 180; slide; say "Stop on the page"; sleep 12; slide; say "Stop on the page again"; noclip 212
+# v. Out of reach, Stop on the page, twice (the slide takes up to 40 s to land, and the page is there for 50 after the touch: folded it was too late, 12-31); the Chumby back before the alarm that stayed: the kept Stop lands, and it never comes.
+v) ring his; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; down_; clip 160; slide; say "Stop on the page"; sleep 12; slide; say "Stop on the page again"; noclip 212
   clip 246; ctl up > /dev/null; say "the Chumby back"; noclip 270; clip 296; noclip 325;;
 # o. From another app: Stop on the alarm, then on the one that stayed.
 o) ring his; away; until_s 98; down_; clip 160; its_stop "nothing answering"; noclip 182; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 525;;
