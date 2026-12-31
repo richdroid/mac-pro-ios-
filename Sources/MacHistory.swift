@@ -461,6 +461,7 @@ struct DisplayHoldButton: View {
     // From the page that holds it: the status isn't watched through the model (StatusStore).
     var statusOn: Bool?
     var statusOff = false
+    var stale = false
     var reported: Bool? { display.on ?? statusOn }
     var isOn: Bool { wanted ?? reported ?? !statusOff }
     static let hold = 0.4, settle = 0.12
@@ -468,7 +469,7 @@ struct DisplayHoldButton: View {
         // Dimmed in its own colours while the Mac can't be reached: an opacity laid over it from outside didn't reach
         // the glyph, which draws in its own layer for the symbol swap. Offline it takes exactly the other three's colours,
         // white circle or not, so it doesn't look as if it still works.
-        let dim = model.stale ? offlineDim : 1, lit = isOn && !model.stale
+        let dim = stale ? offlineDim : 1, lit = isOn && !stale
         VStack(spacing: 6) {
             Image(systemName: isOn ? "sun.max.fill" : "moon")
                 .font(.system(size: 20))
@@ -531,7 +532,7 @@ struct DisplayHoldButton: View {
             withAnimation(.linear(duration: 0.3)) { fill = 0.3 / Self.hold }
         }
         // Nothing to switch while the Mac can't be reached.
-        .allowsHitTesting(!model.stale)
+        .allowsHitTesting(!stale)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Mac display")
         .accessibilityValue(isOn ? "On" : "Off")

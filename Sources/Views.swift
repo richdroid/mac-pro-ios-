@@ -1713,11 +1713,14 @@ struct Hero: View, Equatable {
     let healthBad: Int?
     // Read off the model as it draws; here so a landing in which only one of these changed still draws it.
     let fresh: Bool, route: String
+    // The Mac away, handed down by the page with everything else it says: read here only off the model, the card came and
+    // the figures dimmed while this still said "All running" and "Live", in one film of two, on 364 too (12-31).
+    let stale: Bool
     init(s: Status, model: AppModel) {
-        macos = s.macos; up = Format.span(s.uptime); alerts = s.alerts; healthBad = s.healthBad; fresh = model.gotFresh; route = model.route
+        macos = s.macos; up = Format.span(s.uptime); alerts = s.alerts; healthBad = s.healthBad; fresh = model.gotFresh; route = model.route; stale = model.stale
     }
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.macos == b.macos && a.up == b.up && a.alerts == b.alerts && a.healthBad == b.healthBad && a.fresh == b.fresh && a.route == b.route
+        a.macos == b.macos && a.up == b.up && a.alerts == b.alerts && a.healthBad == b.healthBad && a.fresh == b.fresh && a.route == b.route && a.stale == b.stale
     }
     // One hero in every posture: the big centred portrait, its name, the subtitle and the chips, as open upright shows it.
     // The 11-21 folded form (a 72 pt portrait beside the name) looked off-centre and small (Richard, 2026-11-28: "it's how
@@ -1734,7 +1737,7 @@ struct Hero: View, Equatable {
             Text("Mac Pro").font(.system(size: 28, weight: .bold)).padding(.top, 6)
             Text("Late 2013 · macOS \(macos) · up \(up)").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             // Claude's usage running out isn't the Mac being unwell: it has its banner row, and stays out of this.
-            HeroChips(alerts: alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" && ($0.dismissed != true || $0.kind == "disk") && !($0.kind == "claude" && ClaudeSignedIn.justNow) }, healthBad: healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
+            HeroChips(alerts: alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" && ($0.dismissed != true || $0.kind == "disk") && !($0.kind == "claude" && ClaudeSignedIn.justNow) }, healthBad: healthBad, offline: stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
                 model.macPage = .health
             }
             .padding(.top, 9)
@@ -1845,6 +1848,8 @@ struct QuickActions: View {
     // The display's state as the last full status said, for the Display key between live readings.
     var displayOn: Bool?
     var displayOff = false
+    // The Mac away, from the page (see Hero), and whether its screen can be asked for at all.
+    let stale: Bool, noScreen: Bool
     @State private var done: Set<String> = []
     // Sent and not answered yet: a spinner in the circle and no second press (audit 12-22: Copy waited up to 8 s in silence).
     @State private var busy: Set<String> = []
@@ -1862,7 +1867,7 @@ struct QuickActions: View {
     func button(_ id: String, _ icon: String, _ title: String, waits: Bool? = nil, _ action: @escaping () -> Void) -> some View {
         // They all need the Mac, so they wait, dimmed, while it can't be reached. The dim is in the face's own colours,
         // the same values Display uses, so the system's disabled dimming isn't stacked on top.
-        Button(action: action) { face(id, icon, title, waits: waits ?? model.stale) }.buttonStyle(FlatStyle()).disabled((waits ?? model.stale) || busy.contains(id))
+        Button(action: action) { face(id, icon, title, waits: waits ?? stale) }.buttonStyle(FlatStyle()).disabled((waits ?? stale) || busy.contains(id))
     }
     func face(_ id: String, _ icon: String, _ title: String, waits: Bool) -> some View {
         let dim = waits ? offlineDim : 1
@@ -1884,9 +1889,9 @@ struct QuickActions: View {
         HStack(alignment: .top, spacing: 4) {
             // The Mac's screen has its own connection: it stays live while the status can't be read (Richard's ruling,
             // 2026-11-11), and waits only when the Mac can't be reached or wants its code.
-            button("screen", "macwindow", "Screen", waits: model.problem != nil || model.needsSignIn) { model.openScreen() }
+            button("screen", "macwindow", "Screen", waits: noScreen) { model.openScreen() }
             // Dims itself, in its own colours, to match the other three.
-            DisplayHoldButton(statusOn: displayOn, statusOff: displayOff).disabled(model.stale)
+            DisplayHoldButton(statusOn: displayOn, statusOff: displayOff, stale: stale).disabled(stale)
             button("copy", "doc.on.doc", "Copy from Mac") {
                 fails["copy"] = nil
                 busy.insert("copy")
@@ -2063,7 +2068,7 @@ struct StatusTab: View {
             // The disk is told by the orange indicator only, never a banner (2026-12-17: "im sick of the disk popup in app … keep it to the orange indicator").
             if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID && $0.kind != "disk" }), !alerts.isEmpty { AlertBanner(alerts: alerts) }
             Section { Hero(s: s, model: model).equatable().place("top") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden)
-            if showQuick { Section { QuickActions(displayOn: s.displayOn, displayOff: s.screen == "display off").place("quick") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden) }
+            if showQuick { Section { QuickActions(displayOn: s.displayOn, displayOff: s.screen == "display off", stale: model.stale, noScreen: model.problem != nil || model.needsSignIn).place("quick") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden) }
         }
         if side != .left { graphics }
         if side != .right { text }
