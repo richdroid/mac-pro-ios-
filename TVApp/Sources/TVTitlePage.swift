@@ -179,17 +179,26 @@ struct TitleRoute: Hashable { let id: UUID }
         Task { await findStreams() }
     }
     // Chosen by his hand: the page opened on it (FlickTarget.chosen), a row here, the card's sideways swipe, or a throw from
-    // this page. The TV's episode no longer leads, whatever it goes on to, until he leaves the page or chooses again.
+    // this page. The TV's episode no longer leads, until the one he chose has been on and the TV has gone on from it (FollowRule).
     @ObservationIgnored private(set) var picked = false
     // The stream the page ticked by itself: another one ticked is his choice of this episode too.
     @ObservationIgnored private var ownTick: String?
     var tickedByHand: Bool { chosen != nil && chosen != ownTick }
+    // The page's episode has been on the TV since he chose it: seen here, or thrown from here and landed while he was elsewhere.
+    @ObservationIgnored private var hadOn = false
+    private var hasPlayed: Bool { hadOn || (sentToken != nil && RecentFlicks.shared.list.contains { $0.video == episode?.id && $0.at >= sentAt }) }
+    func sawOnTV(_ model: TVModel) {
+        if let m = meta, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id == episode?.id { hadOn = true }
+    }
     func followTV(_ model: TVModel) {
-        guard !picked, chosen == nil || chosen == ownTick, let m = meta, sentToken == nil, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id != episode?.id else { return }
+        guard let m = meta, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id != episode?.id,
+              FollowRule.follows(picked: picked, played: hasPlayed, throwing: thrownRow != nil, ticked: chosen != nil && chosen != ownTick && !(hasPlayed && chosen == sentToken)) else { return }
+        // Back to following: his choice has had its turn, and what the card said of its throw goes with it.
+        sentToken = nil; playedAt = nil; picked = false; hadOn = false
         move(to: e)
     }
     func choose(_ e: StremioEpisode) {
-        picked = true; acts += 1; thrownRow = nil
+        picked = true; acts += 1; thrownRow = nil; hadOn = false
         move(to: e)
     }
     // An episode thrown from its own row, until the TV has it; and what he has chosen or thrown on the page itself, counted, so
@@ -205,7 +214,7 @@ struct TitleRoute: Hashable { let id: UUID }
         let shown = season
         move(to: e)
         if listOpen { season = shown }
-        sentToken = token; sentAt = since; playedAt = Date()
+        sentToken = token; sentAt = since; playedAt = Date(); hadOn = true
         note = nil; failedAt = .distantPast
     }
     private func move(to e: StremioEpisode) {
@@ -1053,6 +1062,7 @@ struct TitlePage: View {
     // episodes open, it jumped to the TV's season and closed as he read it.
     var following: Bool { !choosingEpisode && carry.phase == .rest }
     func follow() {
+        st.sawOnTV(model)
         guard following else { return }
         if let l = Hand.shared.lifted, l.carry !== carry { return }
         st.followTV(model)

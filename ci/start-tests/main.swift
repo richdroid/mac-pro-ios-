@@ -223,6 +223,36 @@ func oldYes(_ agoMs: Double) -> [String: Any] { agoMs < 0 ? ["ok": true, "token"
         st.landed = true
         check(m.names(TVBridge.tv, st), "H5: landed on the Mac's word, the reading takes over")
     }
+    // A show's page and the TV going on: the episode he chose leads until it has been on, then the page goes with the TV.
+    #if !OLD
+    do {
+        NextUp.shared.series = nil
+        let eps = (9...13).map { StremioEpisode(id: "tt1234567:2:\($0)", season: 2, episode: $0, name: "Episode \($0)", thumb: "") }, meta = StremioMeta(episodes: eps)
+        let show = MediaItem(title: "Sample Show", id: "tt1234567", kind: "series")
+        func on(_ n: Int, _ m: TVModel, _ p: TitleState) { m.status = TVStatus(session: .init(playing: true, description: ["Sample Show"], show: "Sample Show", season: 2, episode: n)); p.sawOnTV(m); p.followTV(m) }
+        func page(_ n: Int) -> (TVModel, TitleState) { RecentFlicks.shared.list = []; return (world(), TitleState(show, meta, at: eps[n - 9])) }
+        do { let (m, p) = page(9); on(9, m, p); on(10, m, p); on(11, m, p); check(p.episode?.episode == 11, "nothing chosen: the page goes with the TV") }
+        do { let (m, p) = page(9); on(9, m, p); p.choose(eps[3]); on(10, m, p); check(p.episode?.episode == 12, "E12 picked and not thrown: the TV going on to E10 leaves it") }
+        do {
+            let (m, p) = page(9); p.threwCard(); p.sentToken = "s2"; p.chosen = "s2"; p.ownTick = "s0"; p.sentAt = Date()
+            on(8, m, p); check(p.episode?.episode == 9, "E9 thrown and not on yet: it stays")
+            on(9, m, p); on(10, m, p); check(p.episode?.episode == 10 && p.sentToken == nil, "E9 thrown, been on, the TV gone on to E10: so has the page")
+            on(11, m, p); check(p.episode?.episode == 11, "and on to E11")
+        }
+        do {
+            let (m, p) = page(9); p.sentToken = "s2"; p.chosen = "s2"; p.sentAt = Date().addingTimeInterval(-60)
+            RecentFlicks.shared.add(.init(title: "Sample Show", art: "", imdb: "tt1234567", type: "series", video: eps[0].id, episode: "S2 E9", at: Date()))
+            on(10, m, p); check(p.episode?.episode == 10, "E9 landed while he was on the Remote, next pressed there: the page is on E10")
+        }
+        do {
+            let (m, p) = page(9); p.sentToken = "s2"; p.chosen = "s2"; p.sentAt = Date(); on(9, m, p); p.choose(eps[3]); on(10, m, p)
+            check(p.episode?.episode == 12, "E9 been on, then E12 picked: his pick stands")
+        }
+        do { let (m, p) = page(9); on(9, m, p); p.picked = true; p.chosen = "s1"; p.ownTick = "s0"; on(10, m, p); check(p.episode?.episode == 9, "another stream ticked for E9: the page stays") }
+        do { let (m, p) = page(9); on(9, m, p); p.thrownRow = eps[2]; on(11, m, p); check(p.episode?.episode == 9, "a row's throw on its way: the page waits for its landing (goOver)") }
+        RecentFlicks.shared.list = []
+    }
+    #endif
     // H2. The TV has gone on to E3; the show's looked-up episode is still E2. Everything asked of the reading says E3.
     do {
         let m = world(.init(playing: true, description: ["Sample Show", "x"], show: "Sample Show", season: 1, episode: 3))

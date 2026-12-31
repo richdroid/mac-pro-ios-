@@ -55,7 +55,13 @@ enum FlickReceipt {
 @MainActor enum FlickAttempt { static func takeReceipt() -> [String: Any]? { ["id": UUID().uuidString, "title": "Heat"] } }
 @MainActor final class StreamCache { static let shared = StreamCache(); func forget(type: String, imdb: String, video: String) {}; func streams(type: String, imdb: String, video: String, again: Bool) async -> [StremioStream]? { nil } }
 @MainActor enum ShelfSend { static var restart: String? }
-@MainActor final class TitleState {}
+@MainActor final class TitleState {
+    var item: MediaItem, meta: StremioMeta?, episode: StremioEpisode?, season = 0, streams: [StremioStream] = [], failed: Set<String> = [], startOver = false, chosen: String?, ownTick: String?
+    var sentToken: String? { didSet { if sentToken != nil { picked = true } } }
+    var sentAt = Date.distantPast, playedAt: Date?, failedAt = Date.distantPast, note: String?, picked = false, hadOn = false, thrownRow: StremioEpisode?, acts = 0
+    init(_ i: MediaItem, _ m: StremioMeta, at e: StremioEpisode) { item = i; meta = m; episode = e }
+    func findStreams() async {}
+}
 
 struct TVStatus: Equatable {
     struct Session: Equatable {

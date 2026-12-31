@@ -289,6 +289,13 @@ enum LeftRule {
     }
 }
 
+// Whether a show's page goes over to the episode the TV has gone on to. One he chose leads until it has been on (`played`): then
+// the page goes on with the TV, as it does when he has chosen nothing. Never from under a throw on its way, nor once he has
+// ticked another stream for the episode he is looking at.
+enum FollowRule {
+    static func follows(picked: Bool, played: Bool, throwing: Bool, ticked: Bool) -> Bool { !throwing && !ticked && (!picked || played) }
+}
+
 // An episode stopped at its very end, with another to come: not a pause.
 enum EndRule {
     static func between(episode: Bool, playing: Bool, at: Double, length: Double) -> Bool { episode && !playing && length > 0 && at >= length - 1500 }
