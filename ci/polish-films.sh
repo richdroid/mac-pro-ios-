@@ -66,6 +66,23 @@ card() {
   curl -s "$H/aringrun/ctl?up" > /dev/null; sleep 12; curl -s "$H/aringrun/ctl?stop" > /dev/null; sleep 6
   cp /tmp/ring-stand.log dist/; (cd dist && zip -q ../card$b-$POSE.zip card-*$POSE*.png ring-stand.log && rm -f card-*$POSE*.png); gh release upload alarm-1230 card$b-$POSE.zip dist/$N.mp4 --clobber
 }
+# The key pressed, in reach (12-31): "Snoozing…" and "Stopping…" on the key itself. Pictures with an answer that takes 17 s, on Home, on the
+# snoozed card and in Alarms; two films with the usual 2.5 s, press to confirmed. keys big: the pictures at the largest size.
+ringing() { AT=$(curl -s "$H/aringrun/ctl?new_his" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); open_ -address $H/aringrun -tab $1 -notifyAsked YES; sleep $(( AT + 8 - $(date +%s) )); tap Close; sleep 3; }
+over() { curl -s "$H/aringrun/ctl?stop" > /dev/null; sleep 5; }
+keys() {
+  local AT b=$1 t; xcrun simctl ui "$DEVICE" content_size $([ -n "$b" ] && echo extra-extra-extra-large || echo large); sleep 3
+  for t in 0 2; do
+    ringing $t; pics ${b}k$t-ringing; curl -s "$H/aringrun/ctl?slow" > /dev/null; tap Snooze; pics ${b}k$t-snoozing; sleep 14; pics ${b}k$t-snoozed
+    tap Stop; pics ${b}k$t-snoozed-stopping; sleep 14; over; ringing $t; curl -s "$H/aringrun/ctl?slow" > /dev/null; tap Stop; pics ${b}k$t-stopping; sleep 14; over
+  done
+  [ -z "$b" ] && for t in stop snooze; do
+    ringing 0; N=keys-$t-$POSE; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3
+    [ $t = snooze ] && { tap Snooze; sleep 8; }; tap Stop; sleep 7; end_; over; gh release upload alarm-1230 dist/$N.mp4 --clobber
+  done
+  cp /tmp/ring-stand.log dist/; (cd dist && zip -q ../keys$b-$POSE.zip card-*$POSE*.png ring-stand.log && rm -f card-*$POSE*.png); gh release upload alarm-1230 keys$b-$POSE.zip --clobber
+}
+if [ "$PART" = keys ]; then for P in "$@"; do pose $P; keys; [ $P = folded ] && keys big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-k0-stopping" dist/ring-stand.log; exit; fi
 if [ "$PART" = card ]; then for P in "$@"; do pose $P; card; [ $P = folded ] && card big; done; rm -f dist/*.mp4; ls -l dist; grep -q "still card-away" dist/ring-stand.log; exit; fi
 
 for P in "$@"; do

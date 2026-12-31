@@ -92,8 +92,8 @@ final class ChumbyModel: ObservableObject {
     // the Lock Screen card, the notification, Siri): the desk's own note (RingDesk.note).
     private var ringStoppedAt: Date? { RingDesk.confirmed(RingDesk.stoppedKey) }
     private var ringSnoozedAt: Date? { RingDesk.confirmed(RingDesk.snoozedKey) }
-    // A Stop or Snooze on its way and not yet confirmed by the Chumby: Home's ringing card and the ringing page say
-    // "Stopping…" or "Snoozing…" with their keys dimmed, as the Lock Screen card does. Nil when nothing is pending.
+    // A Stop or Snooze on its way and not yet confirmed by the Chumby: the ringing card's own key says "Stopping…" or "Snoozing…",
+    // the ringing page's line does, with its keys dimmed, as the Lock Screen card does. Nil when nothing is pending.
     @Published private(set) var ringWorking: String?
     // When this ring began: the Chumby's own note of its newest ring, when that is this alarm's (the page's and the card's time).
     var ringBegan: Date? {

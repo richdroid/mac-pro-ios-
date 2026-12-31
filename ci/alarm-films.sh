@@ -131,7 +131,7 @@ u) ring his; until_s 245;;   # (opening the app counts as him for three minutes:
 p) ring his; clip 135; noclip 240; clip 255; card_stop; noclip 277;;
 t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.67 || echo 0.6) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
 # n. Out of reach from 75 s, the page still up: Home's card keeps a Stop; pressed; the ring's next at five minutes; Stop on it; quiet.
-n) ring his; clip 71; down_; until_s 185; card_stop; noclip 207; clip 296; until_s 335; its_stop "the last"; noclip 350; until_s 525;;
+n) ring his; clip 71; down_; until_s 185; card_stop; noclip 207; clip 296; until_s 335; its_stop "the last"; noclip 350; clip 466; noclip 520;;   # (the last: the trying ends, five minutes from the press)
 # nt. The same with Channels behind the page (Alarms has a Stop of its own on its card, seen 12-31 upright): how long no Stop is on the screen.
 nt) TAB=1; ring his; clip 71; down_; noclip 175;;
 # v. Out of reach, Stop on the page, twice (the slide takes up to 40 s to land, and the page is there for 50 after the touch: folded it was too late, 12-31); the Chumby back before the alarm that stayed: the kept Stop lands, and it never comes.
