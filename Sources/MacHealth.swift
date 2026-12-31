@@ -750,11 +750,10 @@ struct MacHealthView: View {
         return Button {
             // Open flat the part beside it is one List cell, swapped whole: under an animation it was laid out too tall (OpensInPlace).
             if flat { chosen = g.id; return }
-            withAnimation(Motion.quick) {
-                if expanded.contains(g.id) { expanded.remove(g.id) } else { expanded.insert(g.id) }
-            }
+            // No animation around it: the row is one List cell, and its lines open by the clock (OpensInPlace).
+            if expanded.contains(g.id) { expanded.remove(g.id) } else { expanded.insert(g.id) }
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: g.symbol).font(.body).foregroundStyle(.secondary).frame(width: 26)
                     Text(g.name).foregroundStyle(.primary).lineLimit(1)
@@ -764,9 +763,11 @@ struct MacHealthView: View {
                         ExpandChevron(open: open)
                     }
                 }
-                if open, !flat {
-                    Text(stateLine(g)).font(.footnote).foregroundStyle(isBad(g) ? dot(g) : Color.secondary)
-                        .padding(.leading, 38).fixedSize(horizontal: false, vertical: true)
+                if !flat {
+                    OpensInPlace(open) {
+                        Text(stateLine(g)).font(.footnote).foregroundStyle(isBad(g) ? dot(g) : Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true).padding(.leading, 38).padding(.top, 4)
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -902,13 +903,20 @@ struct MacHealthView: View {
                     Section {
                         let gs = groups
                         ForEach(gs) { g in
-                            row(g, first: g.id == gs.first?.id, flat: flat).place(g.id).ownSeparatorRow()
-                                // Open flat, the part shown on the right is lit on the left.
-                                .listRowBackground(flat && picked?.id == g.id ? Color(white: 0.2) : nil)
-                            // Folded and upright, an open part's links and actions under its line, in its own row.
-                            if !flat, expanded.contains(g.id), hasExtras(g) {
-                                partExtras(g).padding(.leading, 38).padding(.bottom, 8).frame(maxHeight: .infinity, alignment: .top).ownSeparatorRow()
+                            VStack(alignment: .leading, spacing: 0) {
+                                row(g, first: g.id == gs.first?.id, flat: flat)
+                                // Folded and upright, an open part's links and actions under its line. In the same cell: a row
+                                // of their own slid in under one still growing, the pressed name jumped 8 pt and the card
+                                // stood split for a few frames (film 12-31).
+                                if !flat {
+                                    OpensInPlace(expanded.contains(g.id) && hasExtras(g)) {
+                                        partExtras(g).padding(.leading, 38).padding(.bottom, 8)
+                                    }
+                                }
                             }
+                            .place(g.id).ownSeparatorRow()
+                            // Open flat, the part shown on the right is lit on the left.
+                            .listRowBackground(flat && picked?.id == g.id ? Color(white: 0.2) : nil)
                         }
                     }
                     if side == .all, roomy { Section { detailCard } }

@@ -80,6 +80,7 @@ jailfilms() {
   PRE=9 GAP=2 film control-foot$x $d 3 "drag 0.3 0.85 0.3 0.2 0.6;drag 0.3 0.85 0.3 0.2 0.6;drag 0.3 0.85 0.3 0.2 0.6" -tab 5
   }
   # D-M7: a process opened in its row, and quit.
+  PRE=9 GAP=3 film process-row$x $d 3 "!seek 0.3 procs.row.47;!seek 0.3 procs.row.47" -tab 0 -openLink macproapp://control/processes
   PRE=9 GAP=3 film processes$x $d 4 "!seek 0.3 'Music, A built-in macOS app, 6%';!answer 'Quit Music?' Cancel" -tab 0 -openLink macproapp://control/processes
   $whole && {
   # D-M2: Back by a touch where iOS put it.

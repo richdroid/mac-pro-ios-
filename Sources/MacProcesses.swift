@@ -41,8 +41,13 @@ enum ProcessSort: String, Identifiable, Hashable, CaseIterable {
 struct ProcessLine: View {
     let p: MacProcess, other: String, open: Bool
     var body: some View {
-        Text(p.purpose ?? other).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
-        if open { Text(p.detailLine(p.purpose == nil ? "" : other)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).transition(.opacity) }
+        VStack(alignment: .leading, spacing: 0) {
+            Text(p.purpose ?? other).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+            // By the clock, not under an animation: the row is one List cell (OpensInPlace).
+            OpensInPlace(open) {
+                Text(p.detailLine(p.purpose == nil ? "" : other)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 1)
+            }
+        }
     }
 }
 
@@ -76,7 +81,8 @@ struct ProcessesView: View {
                 Text(p.plain).font(.body.weight(.semibold)).lineLimit(2)
                 ProcessLine(p: p, other: by == .cpu ? mem : "\(cpu) CPU", open: opened == p.pid)
             }
-            Spacer(minLength: 8)
+            // The lines beside it take the row's whole width (OpensInPlace), so this is only the gap.
+            Color.clear.frame(width: 8, height: 1)
             if working == p.pid { ProgressView() }
             // No grey ✕ on the rows that can be quit (12-08): a dimmed ✕ that acts is what he called "confusing" on Apps
             // (Richard, 2026-11-07); the row itself asks, as before.
@@ -86,7 +92,7 @@ struct ProcessesView: View {
         .contentShape(Rectangle())
     }
     @ViewBuilder func row(_ p: MacProcess, by: ProcessSort) -> some View {
-        if p.locked != nil { Button { withAnimation(Motion.quick) { opened = opened == p.pid ? nil : p.pid } } label: { face(p, by: by) }.buttonStyle(.plain) }
+        if p.locked != nil { Button { opened = opened == p.pid ? nil : p.pid } label: { face(p, by: by) }.buttonStyle(.plain).accessibilityIdentifier("procs.row.\(p.pid)") }
         else {
             Button { pending = Pending(process: p, force: false) } label: { face(p, by: by) }
                 .buttonStyle(.plain)
@@ -224,7 +230,8 @@ struct ProcessesCard: View {
                 Text(p.plain).font(.body.weight(.semibold)).lineLimit(2)
                 ProcessLine(p: p, other: sort == .cpu ? mem : "\(cpu) CPU", open: opened == p.pid)
             }
-            Spacer(minLength: 8)
+            // The lines beside it take the row's whole width (OpensInPlace), so this is only the gap.
+            Color.clear.frame(width: 8, height: 1)
             if working == p.pid { ProgressView() }
             else if p.locked != nil { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Can’t be quit from here") }
             Text(sort == .cpu ? cpu : mem).font(.body.weight(.medium)).monospacedDigit()
@@ -233,7 +240,7 @@ struct ProcessesCard: View {
         .contentShape(Rectangle())
     }
     @ViewBuilder func row(_ p: MacProcess) -> some View {
-        if p.locked != nil { Button { withAnimation(Motion.quick) { opened = opened == p.pid ? nil : p.pid } } label: { face(p) }.buttonStyle(.plain) }
+        if p.locked != nil { Button { opened = opened == p.pid ? nil : p.pid } label: { face(p) }.buttonStyle(.plain) }
         else {
             Button { pending = Pending(process: p, force: false) } label: { face(p) }
                 .buttonStyle(.plain)
