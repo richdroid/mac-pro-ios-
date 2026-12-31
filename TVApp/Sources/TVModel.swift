@@ -178,6 +178,23 @@ final class TVModel {
     func poster(for s: TVStatus.Session) -> String? {
         picture(for: s).flatMap { $0.contains("/api/tv/icon") ? nil : $0 }
     }
+    // What the Remote's picture draws for a film or a show: wide, so it fills the box. An episode's own still; else the title's
+    // wide picture; else its poster.
+    func remoteArt(_ s: TVStatus.Session) -> String? {
+        if s.pkg == "com.stremio.one" {
+            if s.seasonEpisode != nil, let u = MirrorView.showPicture(s, NextUp.shared.series, wide: true) { return u }
+            let id = (s.streamOf ?? "").split(separator: ":").first.map(String.init)
+            if let p = poster(for: s) { return WidePicture.shared.best(p, imdb: id) }
+            return episodeArt(s).map { WidePicture.shared.best($0, imdb: id) }
+        }
+        return poster(for: s)
+    }
+    // And for a throw on its way: the same rule from what was thrown, so the picture is one from the send to the film.
+    func startArt(_ s: Starting) -> String {
+        guard let r = startingTarget?.item.stremioRef, startingTarget?.item.title == s.title else { return s.art }
+        if r.type == "series", let still = NextUp.cached(r.imdb)?.episodes.first(where: { $0.id == r.video })?.thumb, !still.isEmpty { return still }
+        return WidePicture.shared.best(s.art, imdb: r.imdb)
+    }
     // The picture behind every page: what's on, and never a banner; with none, the last real one stays.
     // A Stremio episode with no poster of its own: the episode's picture (its still, else the show's poster), the one the
     // Remote's picture draws (MirrorView.film), so the wall is that episode's colour. Taken from nowArt alone it was the
@@ -372,6 +389,8 @@ final class TVModel {
         // Nor has it landed: the same token thrown again would read as the last one's landing.
         // And the last one's letting go, held until its landing has been drawn (landStart), is not to end this one.
         landWait = nil
+        // Its wide picture is fetched now, for the Remote to have it by the time he looks.
+        if let u = URL(string: startArt(s)), !ImageStore.shared.ready(u) { Task { await ImageStore.shared.prepare(u) } }
         landedToken = nil; heardAs = nil; unheardEnd = nil; endedLost = false
         watchReach(target.lineage, title: s.title)
         whenLanded { [self] in withAnimation(.easeOut(duration: 0.2)) { starting = s } }
@@ -1684,8 +1703,7 @@ final class TVModel {
     private func turnArts(_ s: TVStatus) -> [URL] {
         var a: [String] = []
         if let v = s.session, v.pkg != "com.codex.musicwebtv", v.playing || s.music == nil || v.pkg == s.app {
-            if let p = poster(for: v) { a.append(p) }
-            else if let k = episodeArt(v) { a.append(k) }
+            if let p = remoteArt(v) { a.append(p) }
         } else if let m = s.music, !m.art.isEmpty { a.append(m.art) }
         return a.compactMap(URL.init(string:))
     }

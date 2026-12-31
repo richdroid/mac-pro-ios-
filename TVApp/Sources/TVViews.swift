@@ -1404,7 +1404,7 @@ struct MirrorView: View {
         // Playing or paused: a paused film is as black on a capture as a playing one, and swapping to the capture on pause
         // (and back on play) made the picture jump with every press (r18).
         if model.videoIsCurrent, let s = model.status?.session {
-            if let p = model.poster(for: s) { return URL(string: p) }
+            if let p = model.remoteArt(s) { return URL(string: p) }
             // A Stremio episode the Mac found no poster for: the episode's own still, else the show's poster, as one
             // picture in the same frame and fade as a film's poster (gate A on r7: an empty purple box for 1.6 s, the TV
             // glyph, then the still, each its own view).
@@ -1416,11 +1416,12 @@ struct MirrorView: View {
     // episode as the TV names them, so the next time the same episode is on (the next launch, or the Remote coming back
     // to it) it's known from the first reading, before the show is looked up again.
     static func showKey(_ s: TVStatus.Session) -> String { "remote.show." + s.showName + "|" + (s.seasonEpisode.map { "\($0.season).\($0.episode)" } ?? "") }
-    static func showPicture(_ s: TVStatus.Session, _ series: NextUp.Series?) -> String? {
-        let key = showKey(s)
+    // `wide`: only an episode's own still, never its show's poster.
+    static func showPicture(_ s: TVStatus.Session, _ series: NextUp.Series?, wide: Bool = false) -> String? {
+        let key = showKey(s) + (wide ? "|still" : "")
         if let series, series.title.isEmpty == false, s.isShow(series.title) || TVStatus.Session.sameName(s.showName, series.title) {
             let still = NextUp.cached(series.imdb)?.episodes.first(where: { $0.id == series.current })?.thumb
-            let pic = still.flatMap { $0.isEmpty ? nil : $0 } ?? (series.art.isEmpty ? nil : series.art)
+            let pic = still.flatMap { $0.isEmpty ? nil : $0 } ?? (series.art.isEmpty || wide ? nil : series.art)
             if let pic {
                 if UserDefaults.standard.string(forKey: key) != pic { UserDefaults.standard.set(pic, forKey: key) }
                 return pic
@@ -3317,7 +3318,8 @@ struct PosterOnBlur: View {
                 Art(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .shadow(color: .black.opacity(0.5), radius: 14, y: 6)
-                    .padding(14)
+                    // Whole, over the bar and its times at the foot: under them its lower part was cut off.
+                    .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 46)
                     // At the picture's right, clear of the title in its top-left corner (gate B on r2: a song's square
                     // cover sat under "Sample Song / Sample Artist").
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -3327,6 +3329,19 @@ struct PosterOnBlur: View {
             guard let url, soft == nil, ImageStore.shared.small(url, 16) == nil else { return }
             if await ImageStore.shared.load(url) != nil { soft = ImageStore.shared.small(url, 16) }
         }
+    }
+}
+// The wide picture when it is in hand as the start comes on, else the poster, and then the wide one over it as it lands: once.
+private struct StartPicture: View {
+    let poster: String, wide: String
+    @State private var landed: String?
+    var body: some View {
+        let u = URL(string: wide), have = u.map { ImageStore.shared.ready($0) } ?? false || landed == wide
+        ZStack {
+            PosterOnBlur(url: URL(string: have ? wide : poster)).id(have).transition(.pictureSwap)
+        }
+        .animation(PictureTurn.curve, value: have)
+        .task(id: wide) { if let u, !ImageStore.shared.ready(u) { await ImageStore.shared.prepare(u); if ImageStore.shared.ready(u) { landed = wide } } }
     }
 }
 private struct StartingPicture: View {
@@ -3342,7 +3357,7 @@ private struct StartingPicture: View {
                     .multilineTextAlignment(.center).lineLimit(2).padding(.horizontal, 24)
             }
             // Failed: dimmed to half by black over it, not by fading it, which let the picture under it show through (r19).
-            PosterOnBlur(url: URL(string: start.art))
+            StartPicture(poster: start.art, wide: model.startArt(start))
                 .overlay { Color.black.opacity(start.failed ? 0.5 : 0) }
             // Not while the flick's screen is moving onto it: that picture carries its own light, and two drew a second
             // frame lagging beside the moving one (r19).
