@@ -89,16 +89,18 @@ struct ClaudeSignInRows: View {
     }
 }
 
-// Whether a sheet is wider than it is tall, the keyboard's height left out of it. Open upright the keyboard leaves it wider
+// Whether a sheet is wider than it is tall, whatever the keyboard takes of it. Open upright the keyboard leaves it wider
 // than tall: the sheet went to its two halves with the first tap in a box, the box was made anew without his finger in it,
-// and the keyboard went again, so nothing could be typed (film land-apple, 12-23). A keyboard only ever takes height, so it is
-// judged by the tallest the sheet has been at this width; a new width (a fold, a turn) starts afresh, as PaneReader does.
+// and the keyboard went again, so nothing could be typed (film land-apple, 12-23). Judged since by the tallest it had been at
+// one width, it did the same again: the keyboard takes width too there (about 75 pt, film installs-signin 12-31), which read
+// as a turn. A keyboard only ever takes: with neither side longer than before, and no less wide than by its share, it is the
+// same sheet with one up. The phone turned or opened makes a side longer, folded up it is far narrower: those start afresh.
 struct SheetPosture {
-    private var width: CGFloat = 0, tallest: CGFloat = 0
+    private var whole: CGSize = .zero
     init() {}
-    private func height(_ s: CGSize) -> CGFloat { abs(s.width - width) > 1 ? s.height : max(tallest, s.height) }
-    func wide(_ s: CGSize) -> Bool { s.width > height(s) }
-    mutating func saw(_ s: CGSize) { tallest = height(s); width = s.width }
+    private func known(_ s: CGSize) -> CGSize { s.width <= whole.width + 1 && s.width > whole.width - 120 && s.height <= whole.height + 1 ? whole : s }
+    func wide(_ s: CGSize) -> Bool { let k = known(s); return k.width > k.height }
+    mutating func saw(_ s: CGSize) { whole = known(s) }
 }
 
 struct ClaudeSignInSheet: View {
