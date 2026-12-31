@@ -1,0 +1,80 @@
+name: A ring, however the phone was left (alarm-1231-*)
+# Branch-only. The Chumby app as it is delivered, against a stand-in Chumby that rings by the clock and really stops, with the
+# iPhone's own backup alarms set for real, filmed; the scenes are shared out over the machines (ci/alarm-films.sh).
+on:
+  push:
+    branches: ['alarm-1231-*']
+permissions:
+  contents: write
+concurrency:
+  group: ${{ github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  ring:
+    env:
+      PART: ${{ fromJSON('{"alarm-1231-page":"page","alarm-1231-gone":"gone","alarm-1231-line":"switch"}')[github.ref_name] }}
+      SCENES: ${{ fromJSON('{"alarm-1231-page":"v-up v-folded p-up p-folded","alarm-1231-gone":"n-up n-folded o-up","alarm-1231-line":"s-up s-folded c-up"}')[github.ref_name] }}
+    runs-on: xcode-27
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The rules
+        if: env.PART != 'old364' && env.PART != 'emptied' && env.PART != 'oslog'
+        run: ci/chumby-tests.sh
+      - name: Project
+        run: |
+          swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+          brew install xcodegen
+          sed -i '' 's|MacAddress: ""|MacAddress: "http://127.0.0.1:9055"|' project.yml
+          xcodegen generate
+      - name: Build for the simulator
+        if: env.PART != 'old364'
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee dist/build.log | tail -1
+      # Build 364 as it is on the phone, and this one, each with a hook that takes iOS's alarms away without the app's lists knowing.
+      - name: The two builds that lose their alarms
+        if: env.PART == 'lost' || env.PART == 'old364' || env.PART == 'emptied' || env.PART == 'switch'
+        run: |
+          set -o pipefail; mkdir -p dist
+          git worktree add -q ../hook HEAD
+          git fetch -q --depth 1 https://github.com/richdroid/mac-pro-ios-.git e78d162e811c0facd430acdb80a5e47d7dd0d811
+          [ $PART != switch ] && git worktree add -q ../old FETCH_HEAD
+          for w in $([ $PART = old364 ] || [ $PART = emptied ] || echo hook) $([ $PART != switch ] && echo old); do
+            cd "$GITHUB_WORKSPACE/../$w"
+            python3 "$GITHUB_WORKSPACE/ci/ring-lose.py"
+            swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
+            sed -i '' 's|MacAddress: ""|MacAddress: "http://127.0.0.1:9055"|' project.yml
+            xcodegen generate
+            xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
+              -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$GITHUB_WORKSPACE/dist/build-$w.log" | tail -1
+          done
+          # (364 alone: it is the app from the start)
+          if [ $PART = old364 ]; then cd "$GITHUB_WORKSPACE"; mkdir -p build-sim/Build/Products/Release-iphonesimulator; cp -R ../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app build-sim/Build/Products/Release-iphonesimulator/; fi
+      - name: Build notes on a failure
+        if: failure()
+        run: grep -hE "error:" dist/build*.log | sort -u | head -40 | tee dist/build-notes.txt || true
+      - name: Rings
+        timeout-minutes: 140
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view alarm-1230 >/dev/null 2>&1 || gh release create alarm-1230 --target "$GITHUB_SHA" --prerelease --title "Alarms (alarm-1230-*)" --notes "Branch-only logs and films. Not a build to install." || true
+          bash ci/alarm-films.sh $SCENES
+      - name: Publish
+        if: always()
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist; P=${GITHUB_REF_NAME#alarm-}
+          (cd dist && zip -qr ../logs-$P.zip . -i '*.log' '*.txt' '*.png'; true)
+          echo "$GITHUB_SHA ${{ job.status }}" > status-$P.txt
+          for f in logs-$P.zip dist/*.mp4 status-$P.txt; do
+            [ -f $f ] || continue
+            for i in 1 2 3; do gh release upload alarm-1230 "$f" --clobber && break; sleep 15; done
+          done

@@ -2,7 +2,7 @@
 # The films of a ring, whoever stops it and however the phone was left (alarm-1230.yml), each against a ring of its own, by its
 # second. alarm-films.sh SCENE[-POSTURE]...: up (open upright), folded, flat (open on its side).
 set +e
-mkdir -p dist; exec > >(tee dist/sim.log) 2>&1
+mkdir -p dist; date; exec > >(tee dist/sim.log) 2>&1
 rm -f /tmp/ring-stand.log; nohup node ci/mock-chumby.js > /tmp/mock.log 2>&1 &
 sleep 2
 APP=local.macpro.Chumby; H=http://127.0.0.1:9000
@@ -43,13 +43,15 @@ permit() {
   say "permissions"; sed -i '' 's/backup armed/backup set/' /tmp/ring-stand.log
   scene aringrun; ctl new_quiet > /dev/null
   T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 2; sleep 14
-  tap "Allow"; sleep 4; tap "Allow"; sleep 4; shot $1-allowed
+  # iOS's own question ("Would Like to Send You Notifications") isn't in Device Hub's tree: left there, it lay over Settings too.
+  allow() { T 30 $D "$DEVICE" touch 0.567 0.574 0.08; sleep 3; }
+  tap "Allow" || allow; sleep 2; tap "Allow" || allow; shot $1-allowed
   local go
-  for go in 1 2 3; do
+  for go in 1 2 3 4 5 6; do
     on && break
-    xcrun simctl terminate "$DEVICE" com.apple.Preferences 2>/dev/null; front com.apple.Preferences; sleep 5
+    xcrun simctl terminate "$DEVICE" com.apple.Preferences 2>/dev/null; front com.apple.Preferences; sleep 9
     hand alarms Chumby; shot $1-settings-$go
-    T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 2; sleep 15; shot $1-back-$go
+    T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 2; sleep 15; shot $1-back-$go; on || allow
   done
   xcrun simctl terminate "$DEVICE" com.apple.Preferences
   on && say "ALARMS ON" || say "ALARMS OFF"
@@ -61,10 +63,12 @@ ring() { # kind: a new ring, the app started for it and in front
 }
 film() { until_s -12; N=$1; say "film $N"; xcrun simctl io "$DEVICE" recordVideo --codec=h264 ${d:+--display=$d} --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; }
 shots() { local s; for s in "$@"; do until_s $s; shot $N-$s; done; }
+# (iOS clears the top of the screen for a picture, and the alarm's banner with it: in these runs none is taken once a film runs)
+[ "$PART" = page ] || [ "$PART" = gone ] && eval "$(declare -f shot | sed '1s/shot/shot_/')" && shot() { [ -n "$REC" ] || shot_ "$@"; }
 # The ring left with nothing of it on the phone for the next one. (Films are published as they are: making them small took this
 # machine up to 17 minutes each.)
 cut_() {
-  kill -INT $REC; wait $REC; say "end $N"; trace
+  kill -INT $REC; wait $REC; REC=; say "end $N"; trace
   front $APP; ctl stop > /dev/null; sleep 12; say "cleared"
 }
 
@@ -82,18 +86,24 @@ pose() { # up | folded | flat
   esac
   POSE=$1; d=3; [ $1 = folded ] && d=1; sleep 6; say "posture $1"
 }
-# Where something on the screen is, by its words: x y w h, fractions of the picture.
-spot() { T 40 $D "$DEVICE" spots > dist/$N-spots.txt 2>&1; grep -m${2:-1} -E "$1" dist/$N-spots.txt | tail -1 | cut -d" " -f1-4; }
-# A real touch on it, held $2 s (what `tap` does is the accessibility press, which touches nothing).
-finger() { local at; at=$(spot "$1" ${3:-1}); [ -z "$at" ] && [ "$1" = 'Button "Stop"' ] && [ $POSE = up ] && { say "no words for Stop: its place"; at="0.668 0.804 0 0"; }
-  [ -n "$at" ] || { say "no $1 on the screen"; return 1; }; set -- "$1" "${2:-0.08}" $at; touch_ $3 $4 $2; say "finger on $1 at $3 $4, $2 s"; }
-touch_() { T 30 $D "$DEVICE" touch $1 $2 $3; }
-slide() { local at; at=$(spot '"Stop the alarm"'); [ -z "$at" ] && [ $POSE = up ] && { say "no words for the slider: its place"; at="0.5 0.652 0.746 0.05"; }
-  [ -n "$at" ] || { say "no slider"; return 1; }
-  T 30 $D "$DEVICE" path $(python3 -c "
-x,y,w,h=map(float,'$at'.split()); l=x-w/2; print('%.4f %.4f 0.1 %.4f %.4f 0.4 1'%(l+w*0.11,y,l+w*0.97,y))"); say "slid Stop"; }
-# Stop on the iPhone's own alarm: by its place open upright (known from the films), by its words elsewhere (slow).
-alarm_stop() { if [ $POSE = up ]; then touch_ 0.912 0.062 0.08; say "finger on the iPhone alarm's Stop"; else hand press Stop; fi; }
+# Where something on the screen is, by its words: x y w h, fractions of the picture. Device Hub's tree is larger than the picture and
+# lower (Home's Stop read 0.71 1.10 upright, drawn at 0.668 0.804): put right by what the films show.
+spot() { T 60 $D "$DEVICE" --display $(shown) spots > dist/$N-spots.txt 2>&1; grep -m${2:-1} -E "$1" dist/$N-spots.txt | tail -1 | cut -d" " -f1-4 | awk -v P=$POSE '{ o = P == "up" ? .222 : P == "folded" ? .3126 : .3155; printf "%.4f %.4f %.4f %.4f\n", $1*.9357, $2*.9357-o, $3*.9357, $4*.9357 }'; }
+# A real touch on it, held $2 s (what `tap` does is the accessibility press, which touches nothing). Stop on Home's card and the slider
+# are at places known from the films, folded and upright.
+finger() { local at=""; [ "$1" = 'Button "Stop"' ] && case $POSE in up) at="0.668 0.804";; folded) at="0.635 0.872";; esac
+  [ -n "$at" ] || at=$(spot "$1" ${3:-1}); [ -n "$at" ] || { say "no $1 on the screen"; return 1; }; set -- "$1" "${2:-0.08}" $at; touch_ $3 $4 $2; say "finger on $1 at $3 $4, $2 s"; }
+# (30 s wasn't always enough on a busy machine: the finger was taken away before it had touched, and "one touch" was still written.
+# The display is told, which saves it looking at pictures of both first.)
+shown() { [ $POSE = folded ] && echo outer || echo inner; }
+touch_() { local r; T 90 $D "$DEVICE" --display $(shown) touch $1 $2 $3; r=$?; say "touch at $1 $2: $([ $r = 0 ] && echo landed || echo "FAILED $r")"; return $r; }
+slide() { local to; case $POSE in up) to="0.183 0.652 0.1 0.84 0.652 0.4 1";; folded) to="0.124 0.872 0.1 0.72 0.872 0.4 1";;
+  *) to=$(spot '"Stop the alarm"' | python3 -c "
+import sys; t=sys.stdin.read().split()
+if t: x,y,w,h=map(float,t); l=x-w/2; print('%.4f %.4f 0.1 %.4f %.4f 0.4 1'%(l+w*0.11,y,l+w*0.97,y))");; esac
+  [ -n "$to" ] || { say "no slider"; return 1; }; T 90 $D "$DEVICE" --display $(shown) path $to && say "slid Stop: $to"; }
+# Stop on the iPhone's own alarm, at its place in the films; open flat by its words (slow).
+alarm_stop() { case $POSE in up) touch_ 0.912 0.062 0.08;; folded) touch_ 0.76 0.096 0.08;; *) hand press Stop; return;; esac; say "finger on the iPhone alarm's Stop"; }
 few() { local k; for k in 1 2 3; do shot $N-$1-$k; done; }
 open_() { T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP "$@" > /dev/null; sleep ${W:-10}; }
 box() { xcrun simctl get_app_container "$DEVICE" $APP data; }
@@ -105,7 +115,10 @@ case $x in
 # a. The app in front, touched a minute in: Stop slid at 2:10. Upright, past the second backup's time (5 min), all quiet.
 a) ring his; film $N; shots 6 40; until_s 60; touch_ 0.5 0.12 0.08; shots 92; until_s 128; slide; few stopping; shots 150; [ $P = up ] && shots 250 312; cut_;;
 # c. In another app: the iPhone's alarm, its Stop. d. Opened as it sounds. e. Put away.
-c) ring his; away; film $N; until_s 91; shots 95; until_s 100; alarm_stop; few stopping; shots 125 160; cut_;;
+c) ring his; away; film $N; until_s 91; shots 95; until_s $((100+M)); alarm_stop; few stopping; shots 125 160; cut_;;
+# i, j. In another app, and nobody touches: the iPhone's alarm left to ring to three minutes. Two rings, the first and the second this
+# simulator draws. No picture is taken: iOS clears the top of the screen for one, and the alarm's banner with it.
+i|j) ring his; away; film $N; until_s 180; cut_;;
 d) ring his; away; film $N; until_s 95; front $APP; few opened; until_s 125; slide; few stopping; shots 145; cut_;;
 e) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 100; away; shots 104 162; alarm_stop; few stopping; shots 185; cut_;;
 # g. A second ring three minutes after the first, the first never stopped.
@@ -120,17 +133,25 @@ t) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; shots 1
 x) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; ctl down; shots 80 95 110 125 140 155; ctl up; cut_;;
 # n. The app left open with nobody there, then everything out of reach: Stop on the iPhone's alarm, a minute, two; the second backup, never
 # stopped, comes at 5 min; Stop, and three minutes with nothing. o. The same from another app.
-n) ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop; few stopping; shots 180 230 290 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
-o) ring his; away; film $N; until_s 85; ctl down; until_s 100; shot $N-up; alarm_stop; few stopping; shots 110 160 220 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
+n) ring his; film $N; until_s 160; ctl down; until_s 170; shot $N-up; alarm_stop; few stopping; shots 180 230 290 304; until_s $((308+M)); alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
+o) ring his; away; film $N; until_s 98; ctl look > /dev/null; ctl down; until_s 108; shot $N-up; alarm_stop; few stopping; shots 118 168 228 280 304; until_s 308; alarm_stop; few stopping2; shots 370 430 495; ctl up; cut_;;
 # p. Left open with nobody there, the iPhone's alarm up over it (untouched, u): one short touch on Stop on Home's ringing card. m. Held 0.8 s.
-p) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
+p) [ "$PART" = old364 ] && T 400 xcrun simctl install "$DEVICE" "$OLD"
+  ring his; film $N; if [ "$PART" = old364 ]; then until_s 190; slide; sleep 3; else until_s $((212+M/2)); shot $N-before; fi; finger 'Button "Stop"'; few stopping; shots 235; cut_;;
 m) ring his; film $N; until_s 212; shot $N-before; finger 'Button "Stop"' 0.8; few stopping; shots 235; cut_;;
+# v. The Chumby out of reach with the page up and his hand on it: Stop there, touched again as it is tried; the iPhone's alarm, its
+# Stop; the Chumby back.
+v) ring his; film $N; until_s 60; touch_ 0.5 0.12 0.08; until_s 150; touch_ 0.5 0.12 0.08; until_s 170; ctl down; until_s 184; slide; say "Stop on the page, nothing answering"; sleep 6; touch_ 0.5 0.12 0.08; sleep 8; touch_ 0.5 0.12 0.08
+  until_s 300; alarm_stop; say "Stop on the iPhone alarm"; until_s 330; ctl up; until_s 350; cut_;;
 # k. The page closed by him, then Stop on Home's card.
 k) ring his; film $N; shots 8; until_s 20; tap "Close"; sleep 4; shot $N-home; finger 'Button "Stop"'; few stopping; shots 50 100; cut_;;
 # b. Alarms lost under 364, this build put over it and opened: the alarm set again sounds; Stop, and quiet.
 b) ctl new_soon > /tmp/soon; AT=$(python3 -c 'import json;print(int(json.load(open("/tmp/soon"))["at"]))'); say "soon rings at $(date -r $AT +%H:%M:%S)"
-  T 400 xcrun simctl install "$DEVICE" "$OLD"; open_ -tab 0; open_ -tab 0 -cilose; say "lost behind its back"
-  T 400 xcrun simctl install "$DEVICE" "$NEW"; W=16 open_ -tab 0; say "the new build opened"
+  T 400 xcrun simctl install "$DEVICE" "$OLD"; W=16 open_ -tab 0
+  # (12-30: the launch that takes them away once ran into its limit, and nothing was gone: it is tried until the app itself has said so)
+  for k in 1 2 3; do : > "$(box)/Documents/ci-lose"; sleep 8; grep "MAC test alarms taken away" /tmp/ring-stand.log | awk -v t=$((AT-400)) '$1>t' | grep -q . && break; W=16 open_ -tab 0; done
+  W=16 open_ -tab 0; say "364 opened again over what iOS has left: $(grep "ALARMS iOS" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-10)"
+  T 400 xcrun simctl install "$DEVICE" "$NEW"; W=16 open_ -tab 0; say "the new build opened: $(grep "ALARMS iOS" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-10)"
   away; film $N; until_s 91; shots 95; until_s 104; alarm_stop; few stopping; shots 118 160 200; cut_;;
 # r. The Mac's quiet push with this build and its alarms lost, the app not opened: in the background, ended by the system, ended by him.
 # (the simulator refuses a push with nothing to show: here it has words, and the same rest)
@@ -147,6 +168,30 @@ r) T 400 xcrun simctl install "$DEVICE" "$HOOK"
   W=8 open_ -tab 0; away; sleep 2; lost; kill -9 $(pid_); sleep 5; push "with words, ended by the system" "$SHOW"
   W=8 open_ -tab 0; away; sleep 2; lost; xcrun simctl terminate "$DEVICE" $APP; sleep 5; push "with words, app ended" "$SHOW"
   W=16 open_ -tab 0; say "opened"; T 400 xcrun simctl install "$DEVICE" "$NEW"; W=12 open_ -tab 0; trace;;
+# s. The Backup alarm's own line in Alarms. 1: iOS's alarms taken away, the app left and come back to (they are set again): the line
+# while that runs. 2: iOS refuses new ones too: the line says which isn't set. 3: iOS takes them again, come back to: it goes by itself.
+s) xcrun simctl install "$DEVICE" "$HOOK"; ctl new_far > /dev/null; DOC=$(box)/Documents; rm -f $DOC/ci-refuse; X=0.5; [ $P = folded ] && X=0.4
+  open_ -tab 2; for k in 1 2 3 4 5 6 7; do T 20 $D "$DEVICE" drag $X 0.75 $X 0.25 0.15; sleep 0.7; done; sleep 2
+  words() { spot x > /dev/null; say "$1: $(grep -o -E '(Next: |Not set for |Rings full)[^"]*' dist/$N-spots.txt | head -1)"; shot $N-$2; }
+  xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!
+  sleep 2; words "as it is" 0; : > $DOC/ci-lose; sleep 4; words "taken away, app in front" 1
+  : > $DOC/ci-refuse; : > $DOC/ci-lose; sleep 8; words "taken away, and iOS refuses" 2
+  rm -f $DOC/ci-refuse; sleep 12; words "iOS takes them again" 3
+  away; sleep 6; front $APP; sleep 6; words "come back to" 5
+  kill -INT $REC; wait $REC; say "end $N"; trace;;
+# w. Build 364, iOS's alarms taken away: the Backup alarm switched off, five seconds, on. Then the same flipped at once.
+w) T 400 xcrun simctl install "$DEVICE" "$OLD"; ctl new_far > /dev/null; DOC=$(box)/Documents; rm -f $DOC/ci-refuse; X=0.5; [ $P = folded ] && X=0.4
+  open_ -tab 2; for k in 1 2 3 4 5 6 7; do T 60 $D "$DEVICE" --display $(shown) drag $X 0.75 $X 0.25 0.15; sleep 0.7; done; sleep 2
+  xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!
+  # (the card is shorter with it off, and the switch stands lower: its place is read again before each press. Folded, the tree's
+  # own heights are the picture's: read from the pictures of 12-30, 0.648.)
+  place() { if [ $P = folded ]; then spot x > /dev/null; Y=$(grep -m1 'Backup alarm' dist/$N-spots.txt | cut -d" " -f2); else Y=$(spot 'Backup alarm' | cut -d" " -f2); fi; say "the switch at $XX $Y: $(grep -m1 -o 'Backup alarm.*' dist/$N-spots.txt)"; }
+  sleep 2; XX=0.709; [ $P = up ] && XX=0.893; place
+  : > $DOC/ci-lose; sleep 6; shot $N-lost; say "taken away"
+  touch_ $XX $Y 0.08; sleep 5; shot $N-off; place; touch_ $XX $Y 0.08; say "ON pressed"; sleep 12; shot $N-on; place; say "off, 5 s, on"; cp /tmp/ring-stand.log ring-stand-$PART.log; up_ ring-stand-$PART.log
+  : > $DOC/ci-lose; sleep 6; say "taken away again"; place
+  T 90 $D "$DEVICE" --display $(shown) touch $XX $Y 0.05 & local one=$!; T 90 $D "$DEVICE" --display $(shown) touch $XX $Y 0.05; wait $one; sleep 10; shot $N-flip; say "flipped at once"
+  kill -INT $REC; wait $REC; say "end $N"; trace;;
 # y. Real fingers on everything else (the window's own watcher takes nothing): a switch, the time wheel, a tab, with no ring and with one
 # on; then the swipe back.
 y) rm -f "$(box)/Library/Caches/tab-log.txt"; AT=$(ctl new_acts | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); say "acts rings at $(date -r $AT +%H:%M:%S)"
@@ -179,12 +224,26 @@ print(x,y,0.03,x-k/w,y-k/h,s,0)"); sleep 2.6; done
   done; scene aringrun;;
 esac; }
 NEW=$PWD/build-sim/Build/Products/Release-iphonesimulator/Chumby.app; OLD=$PWD/../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app; HOOK=$PWD/../hook/build-sim/Build/Products/Release-iphonesimulator/Chumby.app
-permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }
-up_() { gh release upload alarm-1230 "$@" --clobber; }
+# In these two runs the banner is left alone for a minute at least before a press, and iOS's own log is kept whole.
+FULL=0; case $PART in oslog|old364|page|gone) FULL=1;; esac; [ $FULL = 1 ] && M=60 || M=0
+# What iOS itself writes about alarms, all of it, set and cancel too, as it happens; and whether the app's process is there, every second.
+if [ $FULL = 1 ]; then
+  xcrun simctl spawn "$DEVICE" log stream --level debug --style compact --predicate 'process == "mobiletimerd" OR subsystem CONTAINS[c] "AlarmKit"' > dist/os-all.log 2>&1 & STREAM=$!
+  ( while sleep 1; do echo "$(date +%H:%M:%S) $(pgrep -f 'Chumby.app/Chumby' | tr '\n' ' ')| $(pgrep -lf 'ClockAngel|WidgetRenderer|chronod' | sed 's/ .*\// /' | tr '\n' ' ')"; done > dist/pids.txt ) & PIDS=$!
+fi
+permit duo; on || { cp /tmp/ring-stand.log dist/; echo "NO PERMISSION: nothing filmed"; exit 1; }
+up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
 for x in "$@"; do
-  scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-$PART.log; up_ dist/ring-stand-$PART.log
+  scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-${GITHUB_REF_NAME#alarm-}.log; up_ dist/ring-stand-${GITHUB_REF_NAME#alarm-}.log
+  if [ $FULL = 1 ]; then
+    xcrun simctl spawn "$DEVICE" log show --start "$(date -r $((AT+80)) '+%Y-%m-%d %H:%M:%S')" --style compact --predicate 'process == "SpringBoard" AND (eventMessage CONTAINS[c] "alarm" OR eventMessage CONTAINS[c] "aperture" OR eventMessage CONTAINS[c] "activity")' 2>/dev/null | cut -c1-400 | tail -8000 > dist/os-screen-$x.log
+    cp dist/os-all.log os-all.log; cp dist/pids.txt pids.txt; zip -qj os-${GITHUB_REF_NAME#alarm-}-$x.zip os-all.log pids.txt dist/os-screen-$x.log; up_ os-${GITHUB_REF_NAME#alarm-}-$x.zip
+  fi
+  [ "$PART" = old364 ] && mv dist/$N.mp4 dist/${GITHUB_REF_NAME#alarm-}-$N.mp4   # (never over the new build's)
   for f in dist/*.mp4; do [ -f $f ] && up_ $f && rm $f; done
 done
-cp /tmp/mock.log dist/mock.log; trace
+[ $FULL = 1 ] && kill $STREAM $PIDS 2>/dev/null; cp /tmp/mock.log dist/mock.log; trace
 xcrun simctl spawn "$DEVICE" log show --last 90m --style compact --predicate 'process == "mobiletimerd"' 2>/dev/null | grep -i -E "alert|due|dismiss" | cut -c1-220 | tail -1500 > dist/os-alarms.log
 ls -l dist
+# A run that filmed nothing is a failure, never a success.
+grep -q "FILM end" dist/ring-stand.log
