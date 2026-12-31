@@ -737,6 +737,14 @@ enum RingOne {
     // before the old goes, and refused, the old one stays (ChumbyBackupAlarm.commit). Not in its last seconds.
     static let unreached = "Can’t reach the Chumby", wentOn = "Chumby didn’t stop"
     static func title(_ out: RingOutcome) -> String? { if case .failed(let why) = out { return why == RingSend.cantStop ? unreached : wentOn }; return nil }
+    // Out of reach, what the ringing card says beside its Stop about the press; nil: when it rang. (12-31, on film: after a Snooze that
+    // couldn't get there it said "Didn't stop. Try again.")
+    static func note(stopping: Bool, snoozing: Bool, gaveUp: Bool, failed: String?) -> String? {
+        if stopping { return "Or stop it\non the Chumby." }
+        if snoozing { return "Or snooze it\non the Chumby." }
+        if gaveUp { return "Couldn’t stop it.\nTry again." }
+        return failed.map { $0 == RingSend.cantSnooze || $0.hasPrefix("Didn’t snooze") ? "Couldn’t\nsnooze it." : "Didn’t stop.\nTry again." }
+    }
     // A Stop the Chumby answered and rang on after, pressed on the iPhone's alarm from another app: iOS has put the alarm away, and
     // nothing on that screen says it still rings (12-31). A silent notice does. Not over the open app, whose page and card say it, nor on
     // a locked phone with the ring's card up, which says it and has its Stop.

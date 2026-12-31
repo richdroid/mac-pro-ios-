@@ -2737,6 +2737,9 @@ do {
         expect(RingOne.notice(rangOn, front: true, locked: false, card: true) == nil && RingOne.notice(rangOn, front: false, locked: true, card: true) == nil, "the open app, or the card on a locked phone, says it: no notice")
         expect(RingOne.notice(rangOn, front: false, locked: true, card: false) != nil, "locked with no card: the notice")
         expect(RingOne.notice(.failed(RingSend.cantStop), front: false, locked: false, card: true) == nil && RingOne.notice(.confirmed(until: nil), front: false, locked: false, card: false) == nil && RingOne.notice(.unconfirmed, front: false, locked: false, card: false) == nil, "nothing answered, stopped, or not known: not this notice")
+        func note(_ stop: Bool = false, _ snooze: Bool = false, _ gaveUp: Bool = false, _ failed: String? = nil) -> String? { RingOne.note(stopping: stop, snoozing: snooze, gaveUp: gaveUp, failed: failed) }
+        expect(note() == nil && note(true, false, false, RingSend.cantStop) == "Or stop it\non the Chumby." && note(false, true, false, RingSend.cantSnooze) == "Or snooze it\non the Chumby.", "out of reach, a press on its way: do it there")
+        expect(note(false, false, false, RingSend.cantSnooze) == "Couldn’t\nsnooze it." && note(false, false, false, "Didn’t snooze. No answer") == "Couldn’t\nsnooze it." && note(false, false, false, "Didn’t stop. It’s still ringing.") == "Didn’t stop.\nTry again." && note(false, false, true) == "Couldn’t stop it.\nTry again.", "failed: the press he made, never the other one")
         // planned again, it is left as it is; a Snooze begins afresh
         let again = BackupPlan.reconcile(kept: told[1], wanted: [BackupPlan.Ring(at: day, name: "Work", lead: 240, leadAgain: 60)], delay: 1, now: s(130))
         expect(again.entries.contains { $0.ringAt == w && $0.title == RingOne.unreached && $0.last == true }, "planning again keeps it, title and all")
