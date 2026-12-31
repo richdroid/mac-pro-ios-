@@ -12,8 +12,8 @@ concurrency:
 jobs:
   ring:
     env:
-      PART: ${{ fromJSON('{"alarm-1230-lost":"lost","alarm-1230-emptied":"emptied","alarm-1230-away":"away","alarm-1230-hands":"hands","alarm-1230-switch":"switch","alarm-1230-more":"more","alarm-1230-fingers":"fingers","alarm-1230-oslog":"oslog","alarm-1230-old364":"old364"}')[github.ref_name] }}
-      SCENES: ${{ fromJSON('{"alarm-1230-lost":"w-up w-folded","alarm-1230-emptied":"w-up w-folded","alarm-1230-away":"n-folded n-up o-up","alarm-1230-hands":"z-folded y-folded z-up y-up z-flat y-flat a-flat k-flat p-flat","alarm-1230-switch":"s-folded s-up","alarm-1230-more":"p-up a-up p-folded","alarm-1230-fingers":"c-up o-up","alarm-1230-oslog":"p-up p-folded n-up c-up","alarm-1230-old364":"p-up p-folded"}')[github.ref_name] }}
+      PART: ${{ fromJSON('{"alarm-1230-lost":"lost","alarm-1230-emptied":"emptied","alarm-1230-away":"away","alarm-1230-hands":"hands","alarm-1230-switch":"switch","alarm-1230-more":"more","alarm-1230-fingers":"fingers","alarm-1230-oslog":"oslog","alarm-1230-old364":"old364","alarm-1230-p364":"old364"}')[github.ref_name] }}
+      SCENES: ${{ fromJSON('{"alarm-1230-lost":"w-up w-folded","alarm-1230-emptied":"w-up w-folded","alarm-1230-away":"n-folded n-up o-up","alarm-1230-hands":"z-folded y-folded z-up y-up z-flat y-flat a-flat k-flat p-flat","alarm-1230-switch":"s-folded s-up","alarm-1230-more":"p-up a-up p-folded","alarm-1230-fingers":"c-up o-up","alarm-1230-oslog":"p-up p-folded n-up c-up","alarm-1230-old364":"p-up p-folded","alarm-1230-p364":"p-up p-folded"}')[github.ref_name] }}
     if: github.ref_name != 'alarm-1230-lost' && github.ref_name != 'alarm-1230-fingers' && github.ref_name != 'alarm-1230-oslog'   # (both ended 12-30)
     runs-on: xcode-27
     timeout-minutes: 200
@@ -31,6 +31,7 @@ jobs:
           sed -i '' 's|MacAddress: ""|MacAddress: "http://127.0.0.1:9055"|' project.yml
           xcodegen generate
       - name: Build for the simulator
+        if: env.PART != 'old364'
         run: |
           set -o pipefail
           mkdir -p dist
@@ -40,7 +41,7 @@ jobs:
       - name: The two builds that lose their alarms
         if: env.PART == 'lost' || env.PART == 'old364' || env.PART == 'emptied' || env.PART == 'switch'
         run: |
-          set -o pipefail
+          set -o pipefail; mkdir -p dist
           git worktree add -q ../hook HEAD
           git fetch -q --depth 1 https://github.com/richdroid/mac-pro-ios-.git e78d162e811c0facd430acdb80a5e47d7dd0d811
           [ $PART != switch ] && git worktree add -q ../old FETCH_HEAD
@@ -53,6 +54,8 @@ jobs:
             xcodebuild -project MacPro.xcodeproj -scheme Chumby -configuration Release -sdk iphonesimulator \
               -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$GITHUB_WORKSPACE/dist/build-$w.log" | tail -1
           done
+          # (364 alone: it is the app from the start)
+          if [ $PART = old364 ]; then cd "$GITHUB_WORKSPACE"; mkdir -p build-sim/Build/Products/Release-iphonesimulator; cp -R ../old/build-sim/Build/Products/Release-iphonesimulator/Chumby.app build-sim/Build/Products/Release-iphonesimulator/; fi
       - name: Build notes on a failure
         if: failure()
         run: grep -hE "error:" dist/build*.log | sort -u | head -40 | tee dist/build-notes.txt || true
@@ -70,7 +73,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p dist; P=$PART
+          mkdir -p dist; P=${GITHUB_REF_NAME#alarm-1230-}
           (cd dist && zip -qr ../logs-$P.zip . -i '*.log' '*.txt' '*.png'; true)
           echo "$GITHUB_SHA ${{ job.status }}" > status-$P.txt
           for f in logs-$P.zip dist/*.mp4 status-$P.txt; do

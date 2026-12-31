@@ -2,7 +2,7 @@
 # The films of a ring, whoever stops it and however the phone was left (alarm-1230.yml), each against a ring of its own, by its
 # second. alarm-films.sh SCENE[-POSTURE]...: up (open upright), folded, flat (open on its side).
 set +e
-mkdir -p dist; exec > >(tee dist/sim.log) 2>&1
+mkdir -p dist; date; exec > >(tee dist/sim.log) 2>&1
 rm -f /tmp/ring-stand.log; nohup node ci/mock-chumby.js > /tmp/mock.log 2>&1 &
 sleep 2
 APP=local.macpro.Chumby; H=http://127.0.0.1:9000
@@ -47,9 +47,9 @@ permit() {
   allow() { T 30 $D "$DEVICE" touch 0.567 0.574 0.08; sleep 3; }
   tap "Allow" || allow; sleep 2; tap "Allow" || allow; shot $1-allowed
   local go
-  for go in 1 2 3; do
+  for go in 1 2 3 4 5 6; do
     on && break
-    xcrun simctl terminate "$DEVICE" com.apple.Preferences 2>/dev/null; front com.apple.Preferences; sleep 5
+    xcrun simctl terminate "$DEVICE" com.apple.Preferences 2>/dev/null; front com.apple.Preferences; sleep 9
     hand alarms Chumby; shot $1-settings-$go
     T 60 xcrun simctl launch --terminate-running-process "$DEVICE" $APP -tab 2; sleep 15; shot $1-back-$go; on || allow
   done
@@ -225,12 +225,12 @@ fi
 permit duo; on || { cp /tmp/ring-stand.log dist/; exit 0; }
 up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
 for x in "$@"; do
-  scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-$PART.log; up_ dist/ring-stand-$PART.log
+  scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-${GITHUB_REF_NAME#alarm-1230-}.log; up_ dist/ring-stand-${GITHUB_REF_NAME#alarm-1230-}.log
   if [ $FULL = 1 ]; then
     xcrun simctl spawn "$DEVICE" log show --start "$(date -r $((AT+80)) '+%Y-%m-%d %H:%M:%S')" --style compact --predicate 'process == "SpringBoard" AND (eventMessage CONTAINS[c] "alarm" OR eventMessage CONTAINS[c] "aperture" OR eventMessage CONTAINS[c] "activity")' 2>/dev/null | cut -c1-400 | tail -8000 > dist/os-screen-$x.log
-    cp dist/os-all.log os-all.log; cp dist/pids.txt pids.txt; zip -qj os-$PART-$x.zip os-all.log pids.txt dist/os-screen-$x.log; up_ os-$PART-$x.zip
+    cp dist/os-all.log os-all.log; cp dist/pids.txt pids.txt; zip -qj os-${GITHUB_REF_NAME#alarm-1230-}-$x.zip os-all.log pids.txt dist/os-screen-$x.log; up_ os-${GITHUB_REF_NAME#alarm-1230-}-$x.zip
   fi
-  [ "$PART" = old364 ] && mv dist/$N.mp4 dist/364-$N.mp4   # (never over the new build's)
+  [ "$PART" = old364 ] && mv dist/$N.mp4 dist/${GITHUB_REF_NAME#alarm-1230-}-$N.mp4   # (never over the new build's)
   for f in dist/*.mp4; do [ -f $f ] && up_ $f && rm $f; done
 done
 [ $FULL = 1 ] && kill $STREAM $PIDS 2>/dev/null; cp /tmp/mock.log dist/mock.log; trace
