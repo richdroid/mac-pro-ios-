@@ -125,6 +125,16 @@ back_() { ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 6
 # Folded the banner is touched by its place, as soon as the app says it has put it up (the hand's look can take longer than it stays).
 note_() { [ $POSE = folded ] || { hand notice "Chumby didn" 30; return; }
   local k; for k in $(seq 60); do tail -3 "$(box)/Library/Caches/ring-trace.txt" | grep -q "notice: " && break; sleep 0.5; done; sleep 1; touch_ 0.5 0.1 0.08; say "touched where the notice is"; sleep 5; }
+# What the Mac sends for the same ring, as it reaches his phone (12-31: the films had none of it): the payload of push.js ringNotify, by the
+# simulator's own push, a file on this machine. The Mac's id for it (apns-collapse-id, "chumby-ring-<minute>") can't be given this way: iOS
+# gives one of its own, so the phone's own quiet notice for the ring stays beside it in Notification Center, which on the phone it doesn't.
+# mac_ TITLE BODY [no keys]
+mac_() { local f=/tmp/mac-ring.json r c='"category":"CHUMBY_RING",'; [ -n "$3" ] && c=
+  printf '{"aps":{"alert":{"title":"%s","body":"%s"},"thread-id":"chumby","interruption-level":"time-sensitive","sound":"default",%s"relevance-score":1},"alert":"chumby-ring","ring":{"id":"ci-%s","name":"Morning","sound":"Morning Mix","at":%s,"snoozed":false,"snooze":2}}' "$1" "$2" "$c" $AT $AT > $f
+  r=$(T 30 xcrun simctl push "$DEVICE" $APP $f 2>&1); say "the Mac's push \"$1\": $(echo $r | tail -c 120)"; }
+ringing_() { mac_ "Alarm ringing · $(date -r $AT '+%-I:%M %p')" "Morning · Morning Mix"; }
+nag_() { mac_ "Ringing again · since $(date -r $AT '+%-I:%M %p')" "Morning · Use Stop or Snooze on the alarm" nokeys; }
+stopped_() { local k; for k in $(seq 40); do awk '/CHUMBY rings/{x=0} /CHUMBY stop/{x=1} END{exit !x}' /tmp/ring-stand.log && break; sleep 0.5; done; say "the Chumby has stopped"; }
 gone_() { C=0; case $x in
 # i. Settings in front, nobody touches: the simulator's first alarm, thrown away. u. The page in front, not filmed: whether filming it is what
 # makes the alarm late to be drawn.
@@ -137,6 +147,14 @@ p) ring his; clip 0; noclip 30; clip 135; noclip 240; clip 255; card_stop; nocli
 # by the alarm's own Stop, l by a Stop on the Chumby.
 w) ring his; away; clip 0; until_s 125; its_stop "from another app"; noclip 150;;
 l) ring his; away; hand lock; clip 0; until_s 140; ctl stop; say "stopped on the Chumby"; noclip 155; hand unlock;;
+# mp, mw, mx, ml: the Mac's pushes for the ring at 6 s and "Ringing again" at 65: the page up; another app in front; the same with the first
+# at 12 s, when this simulator has the card up (on his phone the card comes 3 s after the minute, the push 6); locked. ms, mf: a push that
+# comes late, 3 and 14 s after a Stop the Chumby has confirmed: from another app; on the page.
+mp) ring his; clip 0; until_s 6; ringing_; until_s 65; nag_; noclip 78;;
+mw|mx) ring his; away; clip 0; until_s $([ $x = mw ] && echo 6 || echo 12); ringing_; until_s 65; nag_; noclip 105;;
+ml) ring his; away; hand lock; clip 0; until_s 6; ringing_; until_s 65; nag_; noclip 105; hand unlock;;
+ms) ring his; away; clip 116; until_s 122; its_stop "from another app"; stopped_; sleep 3; nag_; sleep 11; nag_; sleep 9; noclip 0;;
+mf) ring his; clip 20; until_s 25; slide; say "Stop on the page"; stopped_; sleep 3; ringing_; sleep 11; nag_; sleep 9; noclip 0;;
 t) TAB=2; ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; clip 235; until_s 320; touch_ 0.6 $([ $POSE = folded ] && echo 0.75 || echo 0.562) 0.08; say "a touch"; sleep 5; slide; say "Stop on the page"; sleep 10; noclip 0;;   # (beside "My alarms", on nothing: on an alarm's row it opened the editor first, and the page came 1.3 s after it; 12-31, upright)
 # n. Out of reach from 75 s, the page still up: Home's card keeps a Stop; pressed; the ring's next at five minutes; Stop on it; quiet.
 n) ring his; clip 71; down_; until_s 185; card_stop; noclip 207; clip 296; until_s 335; its_stop "the last"; noclip 350; clip 466; noclip 520;;   # (the last: the trying ends, five minutes from the press)
