@@ -11,6 +11,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   evening:
+    # "[no film]" in the commit's title takes a waiting run out of the queue: the newer run replaces it and asks for no machine.
+    if: ${{ !contains(github.event.head_commit.message, '[no film]') }}
     runs-on: xcode-27
     timeout-minutes: 150
     steps:
