@@ -332,10 +332,10 @@ def pics(f, rx, after=0.0):  # the app's own lines about its picture since then:
     try: t = open(f.box + 'swipe-log.txt').read()
     except OSError: return []
     return [(float(m[1]), m[2]) for m in re.finditer(r'(?m) pic (\d+\.\d+) (.*)$', t) if float(m[1]) >= after and re.search(rx, m[2])]
-def slowpic(f):  # back with the first picture 2.5 s away: the page turns all the same; and a dimmed key pressed in the moment before it does
+def slowpic(f):  # back with the first picture 0.7 s away, a still TV's; 1.6 s, one with a video on; 2.5 s, worse than any measured: the page turns all the same; and a dimmed key pressed in the moment before it does
     for n in range(4):
         get('/set?tv=off'); f.say('the TV goes'); f.wait('Can.t reach the TV', 60); time.sleep(3); e = f.find('^Home$'); t = time.time()
-        get(f'/set?pic={"2500" if n else "700"}&tv=on'); f.say('back, its first picture', '2.5 s away' if n else '0.7 s away')
+        ms = (700, 1600, 2500, 2500)[n]; get(f'/set?pic={ms}&tv=on'); f.say('back, its first picture', ms / 1000, 's away')
         while n > 1 and e and time.time() - t < 6 and not pics(f, 'turn hold', t): time.sleep(.01)
         if n > 1 and e:
             at = time.time(); f.touch(e[0]); time.sleep(3); keys = [l.strip() for l in open('/tmp/tv-evening.log') if ' key ' in l and float(l.split(' ', 1)[0]) >= t]
