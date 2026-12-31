@@ -599,9 +599,9 @@ enum RingBackup {
     @MainActor static var stopped: (@MainActor @Sendable (String?) async -> String)?
     @MainActor static var snoozed: (@MainActor @Sendable (String?, Date) async -> String)?
     // A press set off for the Chumby: no alarm of the phone's comes while it is answered.
-    // (`alarm`: the iPhone's own alarm it was pressed on, if it was)
-    @MainActor static var pressed: (@MainActor @Sendable (String?) -> Void)?
-    static func press(_ alarm: String? = nil) async { await pressed?(alarm) }
+    // (`alarm`: the iPhone's own alarm it was pressed on, if it was; `stop`: a Stop, which ends the ring's repeats too)
+    @MainActor static var pressed: (@MainActor @Sendable (String?, Bool) -> Void)?
+    static func press(_ alarm: String? = nil, stop: Bool) async { await pressed?(alarm, stop) }
     @MainActor static var stopSent: (@MainActor @Sendable (String?) -> Void)?
     // The ring-again alarms alone (a Stop the Chumby didn't confirm).
     @MainActor static var stoppedAgain: (@MainActor @Sendable (String?) async -> String)?
@@ -652,13 +652,23 @@ actor RingDesk {
     static let longest: TimeInterval = 30
     // No way to the Chumby answered a press, said the moment that is known (`object`: "ringoff" or "ringsnooze"); it goes on.
     static let cannotNote = Notification.Name("ChumbyRingCannot")
+    private var cannotSaid: UUID?
+    private func cannot(_ kind: Kind, _ id: UUID) async { cannotSaid = id; await Self.sayCannot(kind) }
+    private static func sayCannot(_ kind: Kind) async {
+        NotificationCenter.default.post(name: cannotNote, object: kind.rawValue)
+        await ChumbyRingCard.change { $0.problem = RingSend.cant(stop: kind == .stop) }
+    }
     // `keep`: how long it is tried with no way through (RingSend's own for the kind when not given). `at`: when the ring
     // pressed on began, and `name` whose it is, when whoever asks knows; else the card's.
     func press(_ kind: Kind, name: String? = nil, at: Double? = nil, keep: TimeInterval? = nil) async -> RingOutcome {
         let keep = keep ?? (kind == .stop ? RingSend.stopFor : RingSend.snoozeFor)
         if let r = running, Date().timeIntervalSince(r.at) < Self.longest + RingSend.stopFor {
             // The same press already on its way: its answer is this one's.
-            if r.kind == kind { return await r.task.value.out }
+            // (out of reach that can be minutes on, and he was told so at the first one: told again at once, 12-31)
+            if r.kind == kind {
+                if cannotSaid == r.id { await Self.sayCannot(kind) }
+                return await r.task.value.out
+            }
             // A Snooze behind a Stop: once the Stop is through, nothing is left to snooze.
             if kind == .snooze { let o = await r.task.value.out; return o == .confirmed(until: nil) ? .nothingRinging : o }
             // A Stop behind a Snooze goes at once (gate, 11-18: it waited up to 14 s): the Chumby takes it whether the
@@ -666,6 +676,7 @@ actor RingDesk {
         }
         let tie = RingSend.Tie(name: name ?? ChumbyRingCard.name, at: at ?? ChumbyRingCard.rang)
         lastSent = nil
+        let id = UUID()
         let send: @Sendable (String) async throws -> RingAnswer = { c in
             try await RingSend.run(stop: kind == .stop, command: c, tie: tie, keep: keep,
                 reach: { try await RingWays.shared.reach() },
@@ -674,16 +685,13 @@ actor RingDesk {
                     let r = try await RingWays.shared.line(fresh: true)
                     return (try JSONDecoder().decode(RingNow.self, from: r.data), rang ? await RingWays.shared.rang() : nil)
                 },
-                cannot: {
-                    NotificationCenter.default.post(name: Self.cannotNote, object: kind.rawValue)
-                    await ChumbyRingCard.change { $0.problem = RingSend.cant(stop: kind == .stop) }
-                })
+                cannot: { await self.cannot(kind, id) })
         }
         let read: @Sendable () async throws -> (data: Data, age: Double) = { try await RingWays.shared.line() }
         // The Mac is told a press is on its way, so its minute's "Ringing again" doesn't sound under his thumb while the
         // Chumby answers (11-25; push.js holds it 20 s). Never waited for: the press goes at once.
         Task.detached { await ChumbyRingCard.pressing() }
-        let id = UUID(), task = Task { await Self.run(kind, send: send, read: read) }
+        let task = Task { await Self.run(kind, send: send, read: read) }
         running = (kind, Date(), id, task)
         await Self.onItsWay(kind, id)
         let words = Task.detached { await ChumbyRingCard.holdWords() }
@@ -792,7 +800,7 @@ enum ChumbyRingActions {
         async let shown: Void = ChumbyRingCard.change { $0.working = "Stopping…"; $0.problem = nil; $0.beat = nil }
         // (The Stop goes to the Chumby at once: the iPhone's own alarms move alongside it, never before it. They have moved
         // before what the Chumby answered is told to them, below.)
-        async let moved: Void = RingBackup.press(alarm)
+        async let moved: Void = RingBackup.press(alarm, stop: true)
         let out = await RingDesk.shared.press(.stop, at: rang)
         await shown
         await moved
@@ -823,7 +831,7 @@ enum ChumbyRingActions {
         }
         let tie = RingSend.Tie(name: name, at: ChumbyRingCard.rang)
         async let shown: Void = ChumbyRingCard.change { $0.working = "Snoozing…"; $0.problem = nil; $0.beat = nil }
-        if from != "alarm" { await RingBackup.press() }   // (the alarm's own Snooze moves it: snoozeHere)
+        if from != "alarm" { await RingBackup.press(stop: false) }   // (the alarm's own Snooze moves it: snoozeHere)
         let out = await RingDesk.shared.press(.snooze)
         await shown
         lastOut = out

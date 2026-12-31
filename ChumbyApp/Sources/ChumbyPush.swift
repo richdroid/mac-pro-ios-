@@ -162,6 +162,8 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         // A ring's notice still sounds and buzzes with the app open (12-19: "did not vibrate phone with notif"); the open app
         // shows the ring itself, so no banner over it. Everything else stays as it was.
         let c = n.request.content
+        // His own press that didn't reach the Chumby is answered over the open app too.
+        if c.userInfo[Self.cannotKey] != nil { done([.banner, .list, .sound]); return }
         if c.interruptionLevel == .timeSensitive, c.sound != nil {
             // 12-25: with the ringing page up, the sound alone: nothing is left behind in Notification Center by a ring he is
             // looking at. And nothing at all in the seconds after a Stop the Chumby has confirmed: it was sent before that.
@@ -254,8 +256,13 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
     // Pressed with no way to the Chumby: said at once with the keys still there, only where no card or open app says it.
     @MainActor func cannotReach(stop: Bool) async {
         #if canImport(UIKit)
-        guard UIApplication.shared.applicationState != .active, ChumbyRingCard.name == nil else { return }
+        // (the app on the screen says it itself: ChumbyModel.ringCannotReach)
+        guard UIApplication.shared.applicationState == .background, ChumbyRingCard.name == nil else { return }
         #endif
+        await sayCannot(stop: stop)
+    }
+    static let cannotKey = "cannot"
+    func sayCannot(stop: Bool) async {
         await say("Can’t reach the Chumby", stop ? "Stop it there. This iPhone keeps trying for a few minutes." : "Snooze it there. This iPhone keeps trying for a minute.")
     }
     private func say(_ title: String, _ body: String) async {
@@ -265,7 +272,7 @@ final class ChumbyNotify: NSObject, UNUserNotificationCenterDelegate {
         content.sound = .default
         content.interruptionLevel = .timeSensitive
         content.categoryIdentifier = Self.ringCategory
-        content.userInfo = ["alert": ChumbyRingActions.noticeID]
+        content.userInfo = ["alert": ChumbyRingActions.noticeID, Self.cannotKey: true]
         try? await center.add(UNNotificationRequest(identifier: ChumbyRingActions.noticeID, content: content, trigger: nil))
     }
 }

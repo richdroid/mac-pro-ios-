@@ -2687,6 +2687,18 @@ do {
     expect(!door.active() && !door.active(), "active again without having left (the iPhone's alarm over it, Control Center): not him")
     door.left()
     expect(door.active() && !door.active(), "back from the background: he opened it, once")
+    // his Stop ends the repeats as it is pressed, and only those; one the press itself put ahead waits for the answer
+    do {
+        let leads: [TimeInterval] = [90, 300] + BackupPlan.againLeads
+        let lanes = leads.map { [one(w, $0), one(w.addingTimeInterval(86400), $0)] }
+        let r = RingOne.repeatsEnd(lanes, now: w.addingTimeInterval(110), name: nil)
+        expect(r.map(\.cancel.count) == [0, 0] + BackupPlan.againLeads.map { _ in 1 } && r.flatMap(\.cancel).allSatisfy { $0.ringAt == w }, "a Stop: this ring's repeats go, the second backup and tomorrow's stay")
+        expect(RingOne.repeatsEnd(r.map(\.entries), now: w.addingTimeInterval(120), name: nil).allSatisfy(\.cancel.isEmpty), "a second Stop finds none left")
+        let late = w.addingTimeInterval(890), put = RingOne.pressed(lanes, sounding: [], now: late)!
+        let e = RingOne.repeatsEnd(put.map(\.entries), now: late, name: nil), ahead = e.flatMap(\.entries).filter { $0.ringAt == w && $0.fireAt > late }
+        expect(ahead.map(\.fireAt) == [late.addingTimeInterval(60)], "ten seconds before a repeat: that one a minute on, in case the Stop fails, and no other")
+        expect(RingOne.repeatsEnd(lanes, now: w.addingTimeInterval(-60), name: nil).allSatisfy(\.cancel.isEmpty), "never a ring still to come")
+    }
     // iOS's late word of one taken away
     let x = UUID(), y = UUID()
     expect(RingOne.sounding([x], taken: [x]).isEmpty && RingOne.sounding([x, y], taken: [x]) == [y], "one taken away is not sounding, whatever iOS still tells")

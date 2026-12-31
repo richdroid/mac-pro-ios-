@@ -320,12 +320,20 @@ final class ChumbyBackupAlarm: ObservableObject {
     }
     // A Stop or Snooze pressed outside the app's page, on its way to the Chumby (RingOne.pressed).
     // `alarm`: the one his Stop was on, which iOS has taken down whatever its list says for a moment yet.
-    func pressed(_ alarm: String? = nil) {
+    // `stop`: it is a Stop, and the ring's repeats end with it (RingOne.repeatsEnd).
+    func pressed(_ alarm: String? = nil, stop: Bool) {
         queue { [self] in
             if let id = alarm.flatMap(UUID.init) { taken.insert(id) }
-            guard enabled, Kit.state == .authorized, let r = RingOne.pressed(lanes, sounding: RingOne.sounding(Kit.alerting, taken: taken), alarm: alarm, now: Date()) else { return }
-            await ahead(r, "waits for the press,")
-            sounds(soundsNow)
+            guard enabled, Kit.state == .authorized else { return }
+            if let r = RingOne.pressed(lanes, sounding: RingOne.sounding(Kit.alerting, taken: taken), alarm: alarm, now: Date()) {
+                await ahead(r, "waits for the press,")
+                sounds(soundsNow)
+            }
+            guard stop else { return }
+            let r = RingOne.repeatsEnd(lanes, now: Date(), name: nil), n = r.map(\.cancel.count).reduce(0, +)
+            guard n > 0 else { return }
+            for (i, x) in r.enumerated() where !x.cancel.isEmpty { await commit(x, lane: Self.laneAt(i), ends: true) }
+            RingTrace.note("\(n) repeats ended with the Stop")
         }
     }
     // The loud lanes in the order they come, as laneAt names them.
@@ -382,15 +390,17 @@ final class ChumbyBackupAlarm: ObservableObject {
     private func ringRef(_ name: String?) -> BackupPlan.Entry? { BackupPlan.current(lanes.flatMap { $0 }, now: Date(), name: name) }
     // A Stop pressed here that the Chumby didn't confirm (it failed, or hasn't said): the ring-again alarms for the ring go
     // all the same (gate 12-22); the +90 s and +5 min ones stay in case it still rings.
+    // (they went at the press, all but one it had put ahead: `pressed`)
     func stopAgainNow(name: String?) async -> String {
+        let said = Said()
         queue { [self] in
-            let r = BackupPlan.stopped(lanes, now: Date(), name: name)
+            let r = BackupPlan.stopped(lanes, now: Date(), name: name), n = r.dropFirst(2).map(\.cancel.count).reduce(0, +)
             for i in Self.againSlots { await commit(r[i + 2], lane: .again(i), ends: true) }
             report()
-            said = "\(r.dropFirst(2).map(\.cancel.count).reduce(0, +)) ring-again cancelled"
+            said.words = n == 0 ? "no repeats left" : "\(n) more repeats cancelled"
         }
         await done()
-        return said
+        return said.words
     }
     // The Mac saw these planned rings leave the Chumby's list (skipped or switched off there): their alarms go now, every
     // lane, until a newer reading has them again (sync sets the rings afresh).
@@ -404,23 +414,26 @@ final class ChumbyBackupAlarm: ObservableObject {
     }
 
     // For a press made outside the app's page: the same, waited for, and said in words for the Mac's log ("ring: phone").
-    private var said = ""
+    // (each press's own words: two at once each said the last one's, 12-31)
+    private final class Said { var words = "" }
     func stopNow(name: String?) async -> String {
+        let said = Said()
         queue { [self] in
             let gone = await stopAll(BackupPlan.stopped(lanes + [shownList], now: Date(), name: name)).sorted { $0.fireAt < $1.fireAt }
             // the next one that would have come; one that had begun is said only when nothing else was left
-            said = (gone.first { $0.fireAt > Date() } ?? gone.last).map { "backup " + Self.clock($0.fireAt) + " cancelled, \(gone.count) in all" } ?? "no backup live"
+            said.words = (gone.first { $0.fireAt > Date() } ?? gone.last).map { "backup " + Self.clock($0.fireAt) + " cancelled, \(gone.count) in all" } ?? "no backup live"
         }
         await done()
-        return said
+        return said.words
     }
     func snoozeNow(name: String?, until: Date) async -> String {
+        let said = Said()
         queue { [self] in
-            if let n = await snoozeAll(name: name, until: until) { said = entries.contains(where: { $0.ringAt == n.ringAt && $0.fireAt == n.fireAt }) ? "backup moved to " + Self.clock(n.fireAt) : "backup move refused, kept" }
-            else { said = BackupPlan.current(entries, now: Date(), name: name).map { "backup at " + Self.clock($0.fireAt) } ?? "no backup live" }
+            if let n = await snoozeAll(name: name, until: until) { said.words = entries.contains(where: { $0.ringAt == n.ringAt && $0.fireAt == n.fireAt }) ? "backup moved to " + Self.clock(n.fireAt) : "backup move refused, kept" }
+            else { said.words = BackupPlan.current(entries, now: Date(), name: name).map { "backup at " + Self.clock($0.fireAt) } ?? "no backup live" }
         }
         await done()
-        return said
+        return said.words
     }
     // A Stop the Chumby hadn't confirmed when the press gave up waiting: should the Mac report the ring over within
     // 3 minutes, that was his Stop, and the backup goes then.

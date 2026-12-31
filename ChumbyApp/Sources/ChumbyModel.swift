@@ -101,7 +101,11 @@ final class ChumbyModel: ObservableObject {
     // No way to the Chumby answered the press on its way (RingDesk.cannotNote, 12-25): said on the page and on Home's card at
     // once, "Can't reach the Chumby. Stop it there.", for as long as the press is still being tried.
     @Published private(set) var ringCannot: String?
+    // A press on the iPhone's alarm with the app in front, and nothing on the screen that says how it goes (the page gone, another
+    // tab, or Home with only when the Chumby was last heard): said as a notice, over the app. Again at a second press.
     func ringCannotReach(stop: Bool) {
+        let told = ringScreen || (tab == 0 && !unreachable && sys.ringing != nil)
+        if Self.onScreen, running, !told { Task { await ChumbyNotify.shared.sayCannot(stop: stop) } }
         guard ringWorking != nil, ringCannot == nil else { return }
         withAnimation(.easeOut(duration: 0.2)) { ringCannot = RingSend.cant(stop: stop) }
         Haptic.fire(.warn)
@@ -179,10 +183,10 @@ final class ChumbyModel: ObservableObject {
     }
     // A key of the app's pressed: said before he is, so no page comes up to ask for the press just made, and the iPhone's
     // alarm, if it is up, waits for the answer (12-30: Stop on Home's card with it up brought the page up under his thumb).
-    private func ringPressedHere() {
+    private func ringPressedHere(stop: Bool) {
         ringPressedAt = Date()
         ringHere()
-        ChumbyBackupAlarm.shared.pressed()   // one that sounds, or is due within half a minute: a minute ahead, once
+        ChumbyBackupAlarm.shared.pressed(stop: stop)   // one that sounds, or is due within half a minute: a minute ahead, once
     }
     private var ringPressedAt: Date?
     // How the newest rings ended, by the Chumby's own notes, read as a ring went quiet (watchRing): the page's last words.
@@ -1114,7 +1118,7 @@ final class ChumbyModel: ObservableObject {
         pressElsewhere = false
         stopInFlight = true
         withAnimation(.easeOut(duration: 0.2)) { ringWorking = "Stopping…" }
-        ringPressedHere()
+        ringPressedHere(stop: true)
         guard api != nil else { stopInFlight = false; ringWorking = nil; fail("ring", "Didn’t stop. \(ChumbyWords.notAnswering)."); return Task { false } }
         let ring = ringPressed
         return Task {
@@ -1172,7 +1176,7 @@ final class ChumbyModel: ObservableObject {
         pressElsewhere = false
         // "Snoozing…" until the Chumby says so, then its own time: never a guessed "Snoozed until" (gate, 11-18).
         withAnimation(.easeOut(duration: 0.2)) { ringWorking = "Snoozing…" }
-        ringPressedHere()
+        ringPressedHere(stop: false)
         let began = Date()
         hold(RingDesk.longest + 2)
         guard api != nil else { ringWorking = nil; withAnimation(Self.ringSpring) { sys.ring = was; snoozedAt = nil }; fail("ring", "Didn’t snooze. \(ChumbyWords.notAnswering)."); return Task { false } }

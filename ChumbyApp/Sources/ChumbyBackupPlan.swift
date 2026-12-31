@@ -702,6 +702,15 @@ enum RingOne {
             return BackupPlan.Result(entries: lane.filter(stays) + x.entries.map(once), cancel: x.cancel, add: x.add.map(once))
         }
     }
+    // The repeats (15 min in and on) end with his Stop, as it is pressed, from every door (his 12-21 word). It was done once the
+    // Chumby had answered, or after five minutes of trying: with the app behind another one iOS had it asleep by then, and they
+    // were all still set (12-31). One a press has just put ahead stays, for a Stop that fails. `lanes` as `held` has them.
+    static func repeatsEnd(_ lanes: [[BackupPlan.Entry]], now: Date, name: String?) -> [BackupPlan.Result] {
+        zip(lanes.indices, zip(lanes, BackupPlan.stopped(lanes, now: now, name: name))).map { i, x in
+            let gone = i < 2 ? [] : x.1.cancel.filter { !($0.waited == true && $0.fireAt > now) }
+            return BackupPlan.Result(entries: x.0.filter { e in !gone.contains { $0.id == e.id } }, cancel: gone, add: [])
+        }
+    }
     // Which alarms sound, of those iOS tells of: its word can come late, and one this app has taken away sounds no more
     // (12-30, on film: "up, gone" heard in the second after the page had taken the ring, which put the page down again).
     static func sounding(_ told: Set<UUID>, taken: Set<UUID>) -> Set<UUID> { told.subtracting(taken) }
