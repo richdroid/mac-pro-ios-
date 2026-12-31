@@ -292,19 +292,21 @@ if [ $FULL = 1 ]; then
   xcrun simctl spawn "$DEVICE" log stream --level debug --style compact --predicate 'process == "mobiletimerd" OR subsystem CONTAINS[c] "AlarmKit"' > dist/os-all.log 2>&1 & STREAM=$!
   ( while sleep 1; do echo "$(date +%H:%M:%S) $(pgrep -f 'Chumby.app/Chumby' | tr '\n' ' ')| $(pgrep -lf 'ClockAngel|WidgetRenderer|chronod' | sed 's/ .*\// /' | tr '\n' ' ')| load $(sysctl -n vm.loadavg | tr -d '{}') | film $(pgrep -f 'simctl io.*recordVideo' > /dev/null && echo on || echo off) | log lines $(wc -l < dist/os-all.log)"; done > dist/pids.txt ) & PIDS=$!
 fi
-# Notices too, as on his phone (12-31: every ring until then was filmed with iOS never asked, so none could come): the app is made to ask
-# again, and iOS's question is answered through the hand, which can see it. The app then tells its settings anew.
+# Notices too, as on his phone (12-31: in some runs iOS's question was answered, in others never put, and a whole pass was filmed without).
+# The app is made to ask again by its launch, the question is answered as it stands on the screen, and the app's own word on its settings
+# decides whether it worked. A picture of each try is published.
+notes_on() { local l; l=$(grep "MAC settings show previews" /tmp/ring-stand.log | grep -v FILM | tail -1); [ -n "$l" ] && ! echo "$l" | grep -qE "not asked|-> denied"; }
 notes_() {
-  local k; for k in 1 2 3; do
-    xcrun simctl terminate "$DEVICE" $APP; xcrun simctl spawn "$DEVICE" defaults delete local.macpro.Chumby notifyAsked
-    T 60 xcrun simctl launch "$DEVICE" $APP -tab 0 > /dev/null; sleep 8; hand press Allow; sleep 4; W=12 open_ -tab 0
-    say "notices, try $k: $(grep "MAC settings show previews" /tmp/ring-stand.log | tail -1 | cut -d' ' -f3-)"
-    grep "MAC settings show previews" /tmp/ring-stand.log | tail -1 | grep -q "not asked" || return 0
-  done; say "NOTICES OFF"
+  local k; for k in 1 2 3 4; do
+    notes_on && break
+    xcrun simctl terminate "$DEVICE" $APP; T 60 xcrun simctl launch "$DEVICE" $APP -tab 0 -notifyAsked NO > /dev/null; sleep $((10+5*k)); shot notes-$k; up_ dist/notes-$k.png
+    tap "Allow" || { [ $k = 1 ] || hand press Allow; } ; [ $k -ge 3 ] && T 30 $D "$DEVICE" --display $(shown) touch $([ $k = 3 ] && echo 0.62 0.6 || echo 0.567 0.574) 0.08; sleep 3; W=14 open_ -tab 0
+    say "asked for notices, try $k"
+  done; notes_on && say "NOTICES ON" || say "NOTICES OFF"
 }
+up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
 permit duo; on || { cp /tmp/ring-stand.log dist/; echo "NO PERMISSION: nothing filmed"; exit 1; }
 [ "$PART" = gone ] && notes_
-up_() { gh release upload ${REL:-alarm-1230} "$@" --clobber; }
 RUN=1
 for x in "$@"; do
   scene_ $x; cp /tmp/ring-stand.log dist/ring-stand-${GITHUB_REF_NAME#alarm-}.log; up_ dist/ring-stand-${GITHUB_REF_NAME#alarm-}.log
