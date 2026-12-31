@@ -1,11 +1,12 @@
 import Foundation
+import SwiftUI
 #if canImport(UIKit)
 import UIKit
 import QuartzCore
 #endif
 
-// Two times off the phone itself, for the Mac's log (12-31): from the app's opening to its first frame that answers a
-// touch, and the longest frame of See all's slide. The simulator stalls at both; what the phone does was never measured.
+// Three times off the phone itself, for the Mac's log (12-31): from the app's opening to its first frame that answers a
+// touch, the longest frame of See all's slide, and of the first key with a moving icon. The simulator stalls at both; what the phone does was never measured.
 // Only lengths of time, nothing of his.
 
 // Where an opening is counted from. iOS may start the app's process long before he opens it (for a push, or ahead of time):
@@ -85,6 +86,20 @@ struct FrameWatch {
         }
     }
 
+    // The first key, in an opening, whose icon moves (Day/Night at its press; a station's when its play turns to a speaker): iOS makes its
+    // icon effects ready at their first use, and the simulator's main thread stood 0.4 to 1.1 s for it. Here, the longest it went
+    // without a turn in the second after. An icon that already moved when its page came up is said, for then the wait was there.
+    private static var iconSaid = false, iconSeen = false, icon: Ticker?
+    static func iconMoves(_ key: String) {
+        guard opened != nil, !iconSaid else { return }
+        iconSaid = true
+        let seen = iconSeen
+        icon = Ticker(limit: 1, until: { _ in false }) { w in
+            icon = nil; keep("icon", "\(key), \(seen ? "one had moved before" : "the first of this opening"), longest wait in 1 s", Int(w.longest * 1000))
+        }
+    }
+    static func iconWasMoving() { iconSeen = true }
+
     private static func ms(since d: Date) -> Int { Int(Date().timeIntervalSince(d) * 1000) }
     // Kept until the Mac is told, ten lines at most: never while something rings, and never within 20 s of an opening.
     private static func keep(_ what: String, _ how: String, _ ms: Int) {
@@ -132,6 +147,18 @@ struct FrameWatch {
     }
 }
 #endif
+
+// Says when a station's icon starts to move, for the timing above (Speed.iconMoves).
+struct IconTimed: ViewModifier {
+    let key: String, moving: Bool
+    func body(content: Content) -> some View {
+        #if canImport(UIKit)
+        content.onAppear { if moving { Speed.iconWasMoving() } }.onChange(of: moving) { _, on in if on { Speed.iconMoves(key) } }
+        #else
+        content
+        #endif
+    }
+}
 
 // The ringing page's octopus: his rattle's phase carried frame to frame, its reach eased in and out.
 final class OctoRattle {

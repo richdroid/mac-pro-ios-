@@ -1955,6 +1955,9 @@ struct NightButton: View {
         ticks?.cancel()
         committed = true
         Haptic.fire(.thunk)
+        #if canImport(UIKit)
+        Speed.iconMoves("Day/Night")
+        #endif
         turned += 1
         withAnimation(.spring(duration: 0.4, bounce: 0.35)) { model.setNight(on ? "off" : model.nightStyle) }
         withAnimation(.spring(duration: 0.45, bounce: 0.5)) { progress = 0 }
@@ -2822,6 +2825,7 @@ struct PandoraRow: View {
             .frame(minHeight: 34).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .modifier(IconTimed(key: "a Pandora station playing", moving: playing))
         .disabled(model.unreachable)
         .animation(.snappy, value: playing)
         .animation(.snappy, value: starting)
