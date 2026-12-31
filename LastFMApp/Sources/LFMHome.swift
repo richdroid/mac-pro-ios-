@@ -9,10 +9,73 @@ import CoreText
 // screen holds the left pane and the rest the right, nothing across the fold.
 // Opening anything: everything on the screen turnstiles away about its left edge, 20 ms apart, the tapped one last, and
 // the hub turns in. Back is the system's.
+// Start lies under every other page. A turn of the phone that gives it another form (the panorama, Windows 8's hub) had it made anew
+// inside the turn, unseen, before the page in front: a second of the three the old page was held up (run 272, posture-inner 45.18,
+// posture-song-inner 9.95). Under another page it now leaves its old form at the turn and is made in the new one afterwards, at
+// rest and in parts, or at once when he goes back to it.
+@MainActor @Observable final class UnderTurn {
+    static let shared = UnderTurn()
+    private(set) var waits = false
+    private(set) var stage: WarmStage?
+    // Whether another page stands over it, and the form it has.
+    @ObservationIgnored private var away = true
+    @ObservationIgnored var wide: Bool?
+    @ObservationIgnored private var left = false
+    @ObservationIgnored private var job: Task<Void, Never>?
+    static var turning: Bool {
+        #if canImport(UIKit)
+        PostureStill.shared.isUp
+        #else
+        false
+        #endif
+    }
+    // Asked as Start is laid out: nothing of it now, its form being another than the one it had.
+    func leaves(_ w: Bool) -> Bool {
+        guard waits, let wide, wide != w else { wide = w; return false }
+        left = true
+        return true
+    }
+    func begins() {
+        guard away else { return }
+        job?.cancel()
+        waits = true; left = false
+        job = Task { [weak self] in
+            repeat { try? await Task.sleep(nanoseconds: 100_000_000) } while !Task.isCancelled && Self.turning
+            guard let self, !Task.isCancelled else { return }
+            guard self.left else { self.waits = false; return }
+            #if canImport(UIKit)
+            @MainActor func rest() async { var n = 0; while !Task.isCancelled, n < 4 { n = HubWarm.quiet(pushed: true) ? n + 1 : 0; try? await Task.sleep(nanoseconds: 50_000_000) } }
+            await rest()
+            guard !Task.isCancelled else { return }
+            let s = WarmStage()
+            self.stage = s; self.waits = false
+            for part in 1...6 {
+                await rest()
+                guard !Task.isCancelled else { return }
+                s.shown = part
+            }
+            s.shown = 99
+            HitchLog.shared.note("Start made in its new form, under the page in front")
+            #else
+            self.waits = false
+            #endif
+        }
+    }
+    // In front again: whole, whatever was still to come.
+    func front() {
+        away = false
+        job?.cancel()
+        if waits { waits = false }
+        if let s = stage, s.shown < 99 { s.shown = 99 }
+    }
+    func behind() { away = true }
+}
+
 struct HomeView: View {
     @Environment(\.paneLayout) private var pane
     @Environment(\.openRoute) private var open
     @Environment(\.offscreen) private var offscreen
+    @Environment(\.warmStage) private var stage
     // Sideways and short (folded and turned, under 500 pt tall): WP7's panorama is portrait only (study line 103), and
     // there it drew a giant "ast.fm" cut at the top and left with no tiles (posture-home 24-62 s). Windows 8's hub is
     // the landscape form (audit item 3).
@@ -23,7 +86,9 @@ struct HomeView: View {
         // Which home is chosen in the same layout pass as the size it is for (run 172, prof-posture-home: chosen a pass later
         // through `short`, a turn laid the panorama out sideways at the new size first, then threw it away for the hub).
         GeometryReader { g in
-            if pane || lies.see(g).short {
+            let wide = pane || lies.see(g).short
+            if !offscreen, UnderTurn.shared.leaves(wide) { Color.clear }
+            else if wide {
                 // Open flat, the wide screen: a Windows 8 hub, not the phone's panorama (Richard, 11-26 on build 81: "look at
                 // a windows 8 metro app").
                 MetroHub(go: go)
@@ -31,6 +96,7 @@ struct HomeView: View {
                 HomePanorama(go: go)
             }
         }
+        .environment(\.warmStage, offscreen ? stage : UnderTurn.shared.stage)
         .opacity(HomeLeave.shared.cleared ? 0 : 1)
         .background {
             Color.clear.ignoresSafeArea()
@@ -54,6 +120,7 @@ struct HomeView: View {
 
         .animation(W8.decelerate(StartGrid.reposition), value: StartLayout.shared.editing)
         .onAppear {
+            if !offscreen { UnderTurn.shared.front() }
             TileClock.shared.start(); HomeSwipe.moving = false; TouchTravel.swiped = false; StartReveal.shared.homeUp()
             #if canImport(UIKit)
             // Home in front again: a posture with no picture of it yet gets one once it rests (LFMLaunch.swift).
@@ -62,6 +129,7 @@ struct HomeView: View {
         }
         // Back on home finds it as it was: everything flat again (reset once the hub has covered it).
         .onDisappear {
+            if !offscreen { UnderTurn.shared.behind() }
             TileClock.shared.stop()
             if StartLayout.shared.editing { StartLayout.shared.end() }
             var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { HomeLeave.shared.chosen = nil; HomeLeave.shared.cleared = false }
@@ -1843,6 +1911,13 @@ struct W8Hub: View {
     @State private var place = ScrollPosition(edge: .leading)
     // He has panned the hub himself: it is his from then on, and never placed again.
     @State private var panned = false
+    // Made in a turn of the phone: the sections in sight first, the old page being held up for them; the others one after another once
+    // the new page is seen (all of them were made inside the turn: run 272, posture-inner 46.13, 1.9 s).
+    @State private var made = UnderTurn.turning ? 0 : Int.max
+    private func stands(_ i: Int) -> Bool {
+        let first = start.flatMap { s in sections.firstIndex { $0.id == s } } ?? 0
+        return i < made || (first - 1...first + 2).contains(i)
+    }
     // The section the hub opens on (`start`) at the hub's left line, with the widths the sections are laid out at. A section
     // that already stands whole at rest is not scrolled to: the hub stays under its title (stills of 9747637, history-recent
     // and scrobble-settings open flat: two sections that both fit, and the hub sat left of its title).
@@ -1918,7 +1993,8 @@ struct W8Hub: View {
                                     ScrollViewReader { proxy in
                                     ScrollView(.vertical) {
                                         // The pages were written with a 24 pt margin of their own: the section's edge is its column's.
-                                        WarmPart(sections.firstIndex { $0.id == p.id } ?? 0) { p.content }.padding(.horizontal, -S.margin).padding(.bottom, foot)
+                                        let order = sections.firstIndex { $0.id == p.id } ?? 0
+                                        WarmPart(order) { if stands(order) { p.content } }.padding(.horizontal, -S.margin).padding(.bottom, foot)
                                             .frame(width: w, alignment: .topLeading)
                                             .overlay(alignment: .top) { Color.clear.frame(height: 1).id("w8.top") }
                                             .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("w8.foot") }
@@ -1982,6 +2058,12 @@ struct W8Hub: View {
                     // Open flat the strip is the screen's edge for the hub: its sections fade out before the whole strip column,
                     // not only its top box (run 157 early review: a third section's words under Back and down the strip).
                     .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? 4000 : 0) }
+                    .task {
+                        guard made < Int.max else { return }
+                        while UnderTurn.turning, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
+                        for i in sections.indices where !stands(i) { made = i + 1; try? await Task.sleep(nanoseconds: 60_000_000) }
+                        made = .max
+                    }
                     .onAppear { toStart(across, left: left, full: g.size.width, trailing: insets.trailing, u: u, compact: compact) }
                     // And again when the hub's left line or width settles after it appeared, until he pans it himself
                     // (stills of 9747637, lately folded sideways: placed once, while the strip's inset still read 0, "lately"

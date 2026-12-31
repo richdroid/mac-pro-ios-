@@ -34,7 +34,13 @@ import QuartzCore
     private(set) var changing = false
     static let leave = 0.10, come = 0.15, together = 0.30
     @ObservationIgnored private var changed: CFTimeInterval = 0
-    private func unveil() { if changing { withAnimation(.linear(duration: Self.come)) { changing = false } } }
+    private func unveil() {
+        guard changing else { return }
+        changing = false
+        #if canImport(UIKit)
+        HitchLog.shared.note(String(format: "now figures in %.0f ms after the song changed", (CACurrentMediaTime() - changed) * 1000))
+        #endif
+    }
     private static func still(_ change: () -> Void) { var t = Transaction(); t.disablesAnimations = true; withTransaction(t, change) }
     // Until `s` seconds after the song changed.
     private func since(_ s: Double) async {
@@ -73,7 +79,10 @@ import QuartzCore
         let same = whose == k
         if same { unveil() } else if !whose.isEmpty {
             changed = CACurrentMediaTime()
-            if !changing { withAnimation(.linear(duration: Self.leave)) { changing = true } }
+            changing = true
+            #if canImport(UIKit)
+            HitchLog.shared.note("now figures leave")
+            #endif
         }
         if !same || track == nil { answered = false; apart = false; moreIn = false }
         task = Task {
@@ -145,7 +154,15 @@ import QuartzCore
 
 // What now playing says of a song: not there while the next song's is on its way (NowStats.changing).
 extension View {
-    func ofSong() -> some View { opacity(NowStats.shared.changing ? 0 : 1) }
+    func ofSong() -> some View { modifier(OfSong()) }
+}
+// Its own view of whether they are there, and its own times: set inside the animations of whoever changed them, the figures of two
+// songs in nine never came back into sight (run 272, record-page 33.75 to 37.60 and 75.70 to 79.60), though they were laid out.
+private struct OfSong: ViewModifier {
+    func body(content: Content) -> some View {
+        let gone = NowStats.shared.changing
+        content.animation(.linear(duration: gone ? NowStats.leave : NowStats.come)) { $0.opacity(gone ? 0 : 1) }
+    }
 }
 
 // A page's worth of big numbers, Zune's way: the figure large and light, what it counts in small capitals under it.

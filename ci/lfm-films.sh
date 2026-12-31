@@ -9,7 +9,7 @@
 # heart, a tile. Up to 10 pt is a tap everywhere; past it the page under the thumb is seen to follow, or the press lands.
 # $1: the posture's end of the name, $2 the display, $3 where Back is.
 films_rolled() {
-  STEPS="rollaim=14,row1,0.4,0.75:7 shot:3 tap=$3:1 shot:2 rollaim=24,row1,0.4,0.75:1 shot:3" film rolled-row$1 $2 26 -tab 1 -kind 0
+  STEPS="rollaim=14,row1,0.4,0.75:7 shot:3 rollaim=24,row1,0.4,0.75:1 shot:3" film rolled-row$1 $2 26 -tab 1 -kind 0
   STEPS="aim=row1,0.4,0.75:7 roll=14,$3:3 shot:3 aim=row1,0.4,0.75:1 roll=24,$3:3 shot:3" film rolled-back$1 $2 28 -tab 1 -kind 0
   STEPS="rollaim=14,heart,0.55,0.35:7 shot:2 rollaim=24,heart,0.55,0.35:2 shot:2" film rolled-heart$1 $2 18 -tab 0 -pose track
   STEPS="rollaim=14,tile-now,0.3,0.34:7 shot:3 tap=$3:1 shot:3 rollaim=24,tile-now,0.3,0.34:1 shot:3" film rolled-tile$1 $2 28 -hub home

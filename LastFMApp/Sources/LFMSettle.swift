@@ -208,6 +208,10 @@ enum TurnRule {
     // then a window of the new shape is drawn into the screen's old one, and a page in it stands squeezed (run 271, posture-inner
     // 49.6 to 52.3, 2.7 s at 0.7 of its width). Without that word only its ground is there, which no shape can squeeze.
     static func returns(ended: Bool) -> Bool { ended }
+    // And this long after that word: the glass itself turned up to 1.2 s after it (run 272, posture-inner: the word at 45.1, the glass
+    // from 46.0 to 46.3, the old page in it squeezed for 0.7 s). A new page made sooner comes in over the ground, and the old one never
+    // shows again. No source: own.
+    static let settles = 1.2
     // Whatever became of the turn, nothing of it stands over the app longer than this (its word never came, its window never took
     // the shape it was told of). No source: own.
     static let longest = 8.0

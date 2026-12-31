@@ -403,6 +403,7 @@ struct RootView: View {
                 for vc in nav0.viewControllers where !(vc.navigationItem.backBarButtonItem is NoMenuBackItem) {
                     vc.navigationItem.backBarButtonItem = NoMenuBackItem(title: "", style: .plain, target: nil, action: nil)
                 }
+                if wait > 1 { PushTurn.shared.standIfNone() }
                 guard PushTurn.on, let nav = TopBar.navigation(), nav.viewControllers.count > 1, let top = nav.topViewController else { continue }
                 if top.navigationItem.backAction != nil { continue }
                 top.navigationItem.backAction = UIAction { _ in
