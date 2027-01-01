@@ -194,14 +194,6 @@ final class MockLastFM: @unchecked Sendable {
                 : Play(uts: 0, artist: rising, album: r.int(artists[rising].albums.count), track: 0)
             upcoming.append(n)
         }
-        // -mockRecord YES: songs in twos off one record, each two off another.
-        if UserDefaults.standard.bool(forKey: "mockRecord") {
-            for i in upcoming.indices {
-                if i % 2 == 0 { upcoming[i] = Play(uts: 0, artist: (i / 2 * 3) % artists.count, album: 0, track: 0); continue }
-                let p = upcoming[i - 1]
-                upcoming[i] = Play(uts: 0, artist: p.artist, album: p.album, track: 1 % max(1, artists[p.artist].albums[p.album].tracks.count))
-            }
-        }
         current = upcoming.first
         queue = Array(upcoming.dropFirst())
     }

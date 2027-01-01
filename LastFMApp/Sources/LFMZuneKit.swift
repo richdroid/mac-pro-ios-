@@ -115,7 +115,6 @@ struct AppTitle: View {
     // review: "NADIA SOREL", "CHOOSE DATE", "LIBRARY" drawn under Back); elsewhere at the top margin.
     var besideBack = false
     @Environment(\.paneLayout) private var pane
-    @Environment(\.offscreen) private var offscreen
     var body: some View {
         // WP7's application title: PhoneTextNormalStyle, 20 px in capitals, regular weight, white, at the face's own
         // spacing (fidelity-audit-1214 F5: it was 18 pt, tracked 0.6).
@@ -128,8 +127,6 @@ struct AppTitle: View {
             // Beside Back as the hubs and detail pages put it, 64 pt in from the page's margin (run 164 review, #52: the plain
             // pages had it 24 pt nearer, touching Back's disc).
             .padding(.leading, S.margin + (across ? 64 : 0))
-            // Not there while the title is on its way to its place under it (TitleHold.caps).
-            .opacity(!offscreen && TitleHold.shared.caps ? 0 : 1)
             .accessibilityAddTraits(.isHeader)
             // On a pushed page's Back row: faded out by the first points of its scroll (CapsFade, LFMParts.swift).
             .modifier(CapsFade())
@@ -289,58 +286,6 @@ private struct PressBody<L: View>: View {
         if section || tile || pane { W8TiltBody(label: label, pressed: pressed) } else { TiltBody(label: label, pressed: pressed) }
     }
 }
-// A small button that nothing pans by: the heart, the rings under the cover. It has its touch to itself from the moment the finger is
-// down, so a thumb that rolls on it presses it and never drags the page from under it; let go well off it, it does nothing.
-struct FirmPress: PrimitiveButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { FirmBody(label: configuration.label, go: configuration.trigger) }
-}
-private struct FirmBody<L: View>: View {
-    let label: L
-    let go: () -> Void
-    @State private var down = false
-    var body: some View {
-        PressBody(label: label, pressed: down)
-            #if canImport(UIKit)
-            .gesture(FirmTouch(down: $down, go: go))
-            #else
-            .onTapGesture(perform: go)
-            #endif
-    }
-}
-#if canImport(UIKit)
-private struct FirmTouch: UIGestureRecognizerRepresentable {
-    @Binding var down: Bool
-    let go: () -> Void
-    // How far off its edge a finger may lift and still have pressed it: UIKit's own buttons allow about 70 points; own.
-    static let reach: CGFloat = 30
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let g = UILongPressGestureRecognizer()
-        g.minimumPressDuration = 0
-        g.delegate = context.coordinator
-        return g
-    }
-    func handleUIGestureRecognizerAction(_ g: UILongPressGestureRecognizer, context: Context) {
-        let c = context.coordinator, w = g.location(in: nil)
-        switch g.state {
-        case .began: c.from = w; down = true
-        case .changed: if hypot(w.x - c.from.x, w.y - c.from.y) > Self.reach + 22, down { down = false }
-        case .ended:
-            let on = down
-            down = false
-            if on { go() }
-        case .cancelled, .failed: down = false
-        default: break
-        }
-    }
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var from = CGPoint.zero
-        // Every pan about it waits for it, and so never begins; the tilt's own recogniser goes on beside it.
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy o: UIGestureRecognizer) -> Bool { o is UIPanGestureRecognizer }
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { !(o is UIPanGestureRecognizer) }
-    }
-}
-#endif
 private struct TiltBody<L: View>: View {
     let label: L
     let pressed: Bool
@@ -731,15 +676,7 @@ struct WPPaging: ScrollTargetBehavior {
     // Until when a tile is turned to its words or a cell of its mosaic is turning: the two never happen at once in one tile.
     @ObservationIgnored private var busy: [String: Date] = [:]
     func isBusy(_ id: String) -> Bool { (busy[id] ?? .distantPast) > Date() }
-    // `moving`: how much of that time it is seen to move (all of it, unless said).
-    func hold(_ id: String, _ seconds: Double, moving: Double? = nil) { busy[id] = max(busy[id] ?? .distantPast, Date().addingTimeInterval(seconds)); moves(moving ?? seconds) }
-    // One clock for what moves on Start and what is made ready out of sight: nothing is made while anything moves (`moving`), and
-    // nothing begins to move while something is made (`rests`). A tile's turn stood crooked for half a second under a part that
-    // took as long (run 271, first-tap-cold1 13.77 to 14.27).
-    @ObservationIgnored private var movingUntil = Date.distantPast
-    func moves(_ seconds: Double) { movingUntil = max(movingUntil, Date().addingTimeInterval(seconds)) }
-    static var moving: Bool { shared.movingUntil > Date() }
-    func rests(_ seconds: Double) { quietUntil = max(quietUntil, Date().addingTimeInterval(seconds)) }
+    func hold(_ id: String, _ seconds: Double) { busy[id] = max(busy[id] ?? .distantPast, Date().addingTimeInterval(seconds)) }
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var holders = 0
     @ObservationIgnored private var quietUntil = Date.distantPast
@@ -766,16 +703,7 @@ struct WPPaging: ScrollTargetBehavior {
             // WP7's HubTileService (Silverlight Toolkit, WindowsPhone71, HubTileService.cs:22-79, 248-305): the first tick after
             // 2500 ms; each picks one tile at random from those free to move and moves it; that tile then sits out the next three
             // ticks (WaitingPipelineSteps); the next tick comes 100 ms to 3 s later, in tenths of a second (Next(1, 31) * 100 ms).
-            // Those 2500 ms count from when Start has come to rest: still, and its frames no longer late. Counted from when it
-            // was made they ran out while it was still coming in, and a tile was mid-turn as the page first stood there.
-            var calm = Date(), began = Date()
-            while !Task.isCancelled, Date().timeIntervalSince(calm) < 2.5 {
-                let t = Date()
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                if Self.still { calm = Date(); began = Date() }
-                else if Date().timeIntervalSince(t) > 0.2, Date().timeIntervalSince(began) < 10 { calm = Date() }
-            }
-            self?.settled = !Task.isCancelled
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
             var stalled: [String: Int] = [:]
             while !Task.isCancelled, let self {
                 for (k, v) in stalled { if v <= 0 { stalled[k] = nil } else { stalled[k] = v - 1 } }
@@ -787,7 +715,7 @@ struct WPPaging: ScrollTargetBehavior {
                 if !still, Date() >= self.quietUntil,
                    let id = self.live.keys.filter({ stalled[$0] == nil && !self.isBusy($0) && self.seen($0) }).randomElement() {
                     // Its words are up until it has turned back: 0.85 s there, 2.5 s of them, 0.85 s back; W8.1's peek 2 s each way.
-                    self.hold(id, w8 ? W8.peek * 3 : 4.3, moving: w8 ? W8.peek : 0.9)
+                    self.hold(id, w8 ? W8.peek * 3 : 4.3)
                     self.turn(id).count += 1
                     stalled[id] = 3
                     #if canImport(UIKit)
@@ -801,9 +729,7 @@ struct WPPaging: ScrollTargetBehavior {
             }
         }
     }
-    func stop() { holders = max(0, holders - 1); if holders == 0 { task?.cancel(); task = nil; settled = false } }
-    // Start has come in and stood still for those 2500 ms: until then nothing on it turns, a new song's tile neither.
-    @ObservationIgnored private(set) var settled = false
+    func stop() { holders = max(0, holders - 1); if holders == 0 { task?.cancel(); task = nil } }
 }
 enum UIAccessibilityReduceMotion {
     @MainActor static var on: Bool {
@@ -881,11 +807,9 @@ struct LiveTile<Front: View, Back: View>: View {
     // Its Windows 8.1 face (W8 mode): the official templates instead of WP7's words (Richard, 12-04 on the open-flat Start:
     // "these tiles look nothing like windows 8 … the colored text only tiles r literally knockoff territory").
     var w8Face: W8Face? = nil
-    // Open flat alone: the words on the picture's own dark colour. (Elsewhere every back is one: the words from its top, the name at
-    // its foot, on the picture darkened.)
+    // The back's words stand on the picture's own dark colour, flat, with the tile's name at their foot, as Windows Phone's flip
+    // tile had them (jj206971); else on the picture, darkened evenly.
     var flat = false
-    // The name with what it names ("top artist, ..."), on the picture's face where that fits whole.
-    var whole: String? = nil
     // Hears each side as it comes up, so the hidden one can be made ready.
     var turned: ((Int) -> Void)? = nil
     @ViewBuilder let front: () -> Front
@@ -909,11 +833,7 @@ struct LiveTile<Front: View, Back: View>: View {
         }
         .clipShape(Rectangle())
         .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
-        .onAppear {
-            clock.join(id, box, stamp)
-            // The build's stills of every tile's back at once (-tileBacks YES).
-            if UserDefaults.standard.bool(forKey: "tileBacks") { face = 1; angle = 180; drop = 2 }
-        }
+        .onAppear { clock.join(id, box, stamp) }
         .onDisappear { clock.leave(id, stamp) }
         .onChange(of: clock.turn(id).count) { _, _ in turn() }
         .accessibilityElement(children: .combine)
@@ -943,13 +863,12 @@ struct LiveTile<Front: View, Back: View>: View {
                 ZStack(alignment: .topLeading) {
                     // The words above the falling picture are on that picture darkened, never on a flat colour (run 130 gate:
                     // "Faultlines / Hollow Pines" on flat brown for seconds).
+                    // Darkened to 0.8 (run 134 gate: the words read over the dot mosaics with no ground at 0.6).
                     ZStack {
                         base
-                        // As dark as that cover needs (BackGround): at an even 0.8 the wide tiles' words stood on what was all but
-                        // a flat colour. A mosaic of many covers, 0.8 (run 134 gate: not read over the dots at 0.6).
-                        if let b = w8Face?.backdrop { BackGround(ref: b) } else { front().frame(width: g.size.width, height: h).clipped(); Color.black.opacity(0.8) }
+                        if let b = w8Face?.backdrop { BackCover(ref: b) } else { front().frame(width: g.size.width, height: h).clipped() }
+                        Color.black.opacity(w8Face?.backdrop != nil ? 0.66 : 0.8)
                         back()
-                        label(name)
                     }
                         .frame(width: g.size.width, height: h)
                         .clipped()
@@ -966,7 +885,6 @@ struct LiveTile<Front: View, Back: View>: View {
     }
     // One face: the picture (and, for the back, its words over it darkened) with the tile's name at its foot.
     @ViewBuilder private func side(front isFront: Bool, _ g: GeometryProxy, named: Bool = true) -> some View {
-        let name = isFront ? whole.flatMap { TileNames.width($0, WP.pt(17)) + 20 <= g.size.width ? $0 : nil } ?? self.name : self.name
         ZStack(alignment: .bottomLeading) {
             let ground = (w8 && fill != .clear ? W8Theme.tile(id) : fill)
             ground
@@ -985,25 +903,25 @@ struct LiveTile<Front: View, Back: View>: View {
                 // The back's words on a picture darkened (WP8's flip tile and its BackBackgroundImage), never words on a flat
                 // colour (Richard, 12-08: "the text only tiles look stupid"): the tile's own backdrop (one cover, never its bars or
                 // its mosaic: run 135 gate, the bars and a ghost "769" read through the words). No picture yet: the solid ground.
-                if let b = w8Face?.backdrop {
-                    // One even darkness, no ramp anywhere, as much as this cover needs for its words wherever they stand.
-                    BackGround(ref: b)
+                if flat, let b = w8Face?.backdrop {
+                    NowFace.ground(b, playing: true)
+                } else if let b = w8Face?.backdrop {
+                    BackCover(ref: b)
+                    // Light enough that it is still seen to be a picture.
+                    Color.black.opacity(0.62)
                 } else {
                     (ground == .clear ? Z.magenta : ground).mix(with: .black, by: 0.45)
                 }
                 back().frame(width: g.size.width, height: g.size.height)
             }
             // The name on the picture as it is where white reads there, else on a band (TileFoot, FootBand).
-            // On both sides, in one place and one size (Windows Phone's flip tile: Title and BackTitle, jj206971), the words of the
-            // back from its top (BackContent).
-            label(name).opacity(named ? 1 : 0)
+            // Only on the picture's side and on a flat back: the darkened back's words say what the tile is (run 135 gate: "this
+            // week" under its words).
+            Text(name).font(.zune(size: WP.pt(17), .regular)).foregroundStyle(.white).lineLimit(1)
+                .padding(.leading, 10).padding(.bottom, 6)
+                .opacity(named && (isFront || flat) ? 1 : 0)
         }
         .frame(width: g.size.width, height: g.size.height)
-    }
-    private func label(_ name: String) -> some View {
-        Text(name).font(.zune(size: WP.pt(17), .regular)).foregroundStyle(.white).lineLimit(1)
-            .padding(.leading, 10).padding(.bottom, 6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
     // Windows 8.1's tile (Tile and toast visual assets, MSDN hh781198; the tile template catalog, hh761491): 150 px medium,
     // 310x150 wide, 70 px small at 100 %, everything here in those pixels times the tile's own scale. The static face is the
@@ -1039,7 +957,7 @@ struct LiveTile<Front: View, Back: View>: View {
                         front().environment(\.tileFoot, TileFoot(width: 24 * s + TileNames.width(name, 14.67 * s), height: 30 * s, named: named))
                             .environment(\.tileSign, TileSign(icon: f.icon, colour: colour, box: 60 * s))
                     } else {
-                        logo(f.icon, 60 * s).modifier(OnItsSign(tile: id))
+                        logo(f.icon, 60 * s).modifier(OnItsSign())
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading).clipped()
@@ -1060,7 +978,8 @@ struct LiveTile<Front: View, Back: View>: View {
                             ZStack {
                                 colour
                                 if flat, let b = f.backdrop { NowFace.ground(b, playing: true) }
-                                else if let b = f.backdrop { BackGround(ref: b) } else if f.picture { front(); Color.black.opacity(0.68) }
+                                else if let b = f.backdrop { BackCover(ref: b) } else if f.picture { front() }
+                                if !flat, f.backdrop != nil || f.picture { Color.black.opacity(0.68) }
                             }
                             .frame(width: size.width, height: size.height).clipped()
                         }
@@ -1093,7 +1012,6 @@ struct LiveTile<Front: View, Back: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private func turn() {
-        clock.moves(w8 ? W8.peek : 0.9)
         if w8, w8Face != nil {
             // Up to the words, and back to the picture 2 s after (run 130 gate: open flat the tiles sat on their words 30 s).
             guard face % 2 == 0 else { return }
@@ -1103,7 +1021,6 @@ struct LiveTile<Front: View, Back: View>: View {
             // Heard once the picture has left the tile: the next one takes its place there, unseen (W8.1's cycle tile).
             DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek) { turned?(1) }
             DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek + 2) {
-                clock.moves(W8.peek)
                 withAnimation(.timingCurve(0.1, 0.9, 0.2, 1, duration: W8.peek)) { face += 1 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + W8.peek) { turned?(0) }
                 // The name back once the words have gone below the foot.
@@ -1115,7 +1032,7 @@ struct LiveTile<Front: View, Back: View>: View {
         case .peek:
             withAnimation(Self.hub) { drop = (drop + 1) % 3 }
             // Never left down: all the way down, it comes back up 2.5 s later (run 130 gate: words alone for seconds).
-            if drop == 2 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.85 + 2.5) { if drop == 2 { clock.moves(0.9); withAnimation(Self.hub) { drop = 0 } } } }
+            if drop == 2 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.85 + 2.5) { if drop == 2 { withAnimation(Self.hub) { drop = 0 } } } }
         case .flip:
             let from = angle.truncatingRemainder(dividingBy: 360)
             var t = Transaction(); t.disablesAnimations = true
@@ -1151,14 +1068,14 @@ struct AppBar<Buttons: View>: View {
     // WP7's minimised bar (ApplicationBar Mode="Minimized"): a 30 px strip with only "•••" until raised, then the whole bar
     // with its buttons' names (Richard's answer, 12-02: home gets the mini bar, with refresh).
     var mini = false
-    @State private var rest = RestInsets("bar")
+    @State private var rest = RestInsets()
     @ViewBuilder let buttons: () -> Buttons
     static var band: CGFloat { 64 }
     // WP7's minimised bar: 30 px of an 800 px screen.
     static var miniBand: CGFloat { 27 }
     var body: some View {
         GeometryReader { g in
-            let i = rest.read(g).insets
+            let i = rest.read(g.safeAreaInsets)
             let l = i.leading, t = i.trailing
             // The buttons centred on the screen (half the side strip's width the other way), and WP7's "•••" at the bar's
             // own right edge, in the strip's foot when there is one (the strip's status sits at its top): kept inside the
@@ -1183,7 +1100,6 @@ struct AppBar<Buttons: View>: View {
             .frame(height: mini && !open ? Self.miniBand : Self.band)
             .frame(maxHeight: .infinity, alignment: .top)
         }
-        .watched(rest)
         .frame(height: open ? Self.band + 22 : (mini ? Self.miniBand : Self.band))
         // Raised and lowered over 0.3 s, eased in and out: on the front-loaded ease a 98 ms stall at the tap ate the travel
         // and the raise read as a cut (runs 123, 124).
@@ -1287,19 +1203,9 @@ struct TileGrid<Item: Identifiable, Cell: View>: View {
 // The window's bounds, for what must reach the screen's foot however its container is laid out: a pushed hub stopped
 // ~17 pt short of the bottom edge with a black band over its last row (run 61 gate, blocking 2), safe area or not.
 enum Win {
-    #if canImport(UIKit)
-    // Asked for many times in a layout: looked for among the scenes only when the one known is no longer the key window.
-    @MainActor private static weak var last: UIWindow?
-    @MainActor static var key: UIWindow? {
-        if let w = last, w.isKeyWindow, w.windowScene != nil { return w }
-        let w = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        last = w
-        return w
-    }
-    #endif
     @MainActor static var bounds: CGRect {
         #if canImport(UIKit)
-        key?.bounds ?? .zero
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.bounds ?? .zero
         #else
         .zero
         #endif
@@ -1307,10 +1213,16 @@ enum Win {
     // The status line's height: the window's own top inset, no navigation bar in it. Nil before there is a window.
     @MainActor static var top: CGFloat? {
         #if canImport(UIKit)
-        key?.safeAreaInsets.top
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top
         #else
         nil
         #endif
+    }
+    // How far below this reader's frame the window goes on: the foot it must still cover.
+    @MainActor static func foot(_ g: GeometryProxy) -> CGFloat {
+        let w = bounds
+        guard w.height > 0 else { return g.safeAreaInsets.bottom }
+        return max(g.safeAreaInsets.bottom, w.maxY - g.frame(in: .global).maxY)
     }
 }
 

@@ -205,11 +205,7 @@ import ImageIO
         let t0 = CACurrentMediaTime()
         Task { @MainActor in
             var steady = 0, grew = false, found = false
-            // (And never given up while the main thread was held: on a slow machine the time ran out in one long turn of it, before
-            // the page had been made, and it was seen growing after all; run 263, pivot-now.)
-            var looks = 0
-            while CACurrentMediaTime() - t0 < 1.5 || looks < 30, steady < 3 {
-                looks += 1
+            while CACurrentMediaTime() - t0 < 1.5, steady < 3 {
                 try? await Task.sleep(nanoseconds: 16_000_000)
                 guard let nav = TopBar.navigation(), nav.viewControllers.count > 1, nav.transitionCoordinator == nil,
                       let v = nav.topViewController?.view, v.window != nil, v.bounds.width > 100 else { continue }
@@ -258,28 +254,11 @@ import ImageIO
 // that has stood on its sign for a while has none to come (HomePictureRule.sign), and stands in no picture's way.
 @MainActor enum SignWait {
     private static var on = Coming()
-    static var young: Int { on.count(CACurrentMediaTime(), within: HomePictureRule.sign) + awaited }
-    static func begin(_ tile: String) -> Int { let i = on.begin(CACurrentMediaTime()); if !tile.isEmpty { tiles[i] = tile }; return i }
-    static func end(_ id: Int) { on.end(id, CACurrentMediaTime()); tiles[id] = nil }
-    // Discover and rediscover have their covers worked out, minutes after a first opening: however long they have stood on their
-    // signs, a picture of Home with them so is not kept while the covers may still come. One was (run 256, upright), and every
-    // opening after it began on a flat pink square and a grey one, though both tiles had their covers by then.
-    private static var tiles: [Int: String] = [:]
-    static var awaited: Int {
-        let now = CACurrentMediaTime()
-        return tiles.filter { on.age($0.key, now) >= HomePictureRule.sign && mayCome($0.value) }.count
-    }
-    private static func mayCome(_ tile: String) -> Bool {
-        switch tile {
-        case "discover": let m = DiscoverModel.shared; return m.recs.isEmpty && !m.failed && m.day != LocalDay.today
-        case "rediscover": let m = RediscoverModel.shared; return m.tile.isEmpty && m.day != LocalDay.today
-        default: return false
-        }
-    }
+    static var young: Int { on.count(CACurrentMediaTime(), within: HomePictureRule.sign) }
+    static func begin() -> Int { on.begin(CACurrentMediaTime()) }
+    static func end(_ id: Int) { on.end(id, CACurrentMediaTime()) }
 }
 struct OnItsSign: ViewModifier {
-    var tile = ""
-    var off = false
     @State private var id: Int?
     @Environment(\.offscreen) private var offscreen
     func body(content: Content) -> some View {
@@ -289,7 +268,7 @@ struct OnItsSign: ViewModifier {
                 let f = g.frame(in: .global), b = Win.bounds
                 return f.width > 1 && f.maxY > 1 && f.minY < b.height - 1 && f.minX < b.width - 1 && f.maxX > 1
             } action: { seen in
-                if seen { if id == nil, !offscreen, !off { id = SignWait.begin(tile) } } else if let i = id { SignWait.end(i); id = nil }
+                if seen { if id == nil, !offscreen { id = SignWait.begin() } } else if let i = id { SignWait.end(i); id = nil }
             }
             .onDisappear { if let i = id { SignWait.end(i); id = nil } }
     }
@@ -324,64 +303,6 @@ private struct LaunchCover: UIViewRepresentable {
         DispatchQueue.main.async { LaunchHandover.run(v, picture: image, fade: Self.fade, done: gone) }
     }
     func sizeThatFits(_ p: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? { p.replacingUnspecifiedDimensions() }
-}
-#endif
-
-#if canImport(UIKit)
-// What the app first stands on has its size from its first frame. The system opens an app inside an animation of its own, and a view
-// that is given its first size meanwhile is animated to it from nothing: the whole of Start grew out of the top left corner for a
-// third of a second (run 263, launch-home-open 14.07 to 14.40). For the launch's first seconds every such growth is taken off
-// before it is drawn.
-@MainActor enum FirstSize {
-    private static var watch: CFRunLoopObserver?
-    private static var until: CFTimeInterval = 0
-    private static var took = 0
-    static func hold(for seconds: Double) {
-        until = CACurrentMediaTime() + seconds
-        lay()
-        guard watch == nil else { return }
-        // Just before what the turn has changed is sent to the screen.
-        let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.beforeWaiting, .exit]).rawValue, true, 1_999_000) { _, _ in
-            MainActor.assumeIsolated { turn() }
-        }
-        watch = o
-        CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
-    }
-    private static var window: UIWindow? { UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first { $0.isKeyWindow } ?? ($0 as? UIWindowScene)?.windows.first }.first }
-    private static func lay() { if let w = window { UIView.performWithoutAnimation { w.layoutIfNeeded() } } }
-    private static func turn() {
-        lay()
-        if let w = window { look(w.layer, 0) }
-        if CACurrentMediaTime() > until, let o = watch {
-            CFRunLoopRemoveObserver(CFRunLoopGetMain(), o, .commonModes)
-            watch = nil
-            LaunchLog.mark("first sizes: \(took) growths taken off")
-        }
-    }
-    // Through what is as large as a page, and no further.
-    private static func look(_ l: CALayer, _ depth: Int) {
-        if grows(l) { took += 1; still(l, 0); return }
-        guard depth < 60 else { return }
-        for s in l.sublayers ?? [] where !s.isHidden && s.bounds.width > 200 && s.bounds.height > 200 { look(s, depth + 1) }
-    }
-    // On its way from next to nothing to a page's size.
-    private static func grows(_ l: CALayer) -> Bool {
-        guard l.bounds.width > 200, l.bounds.height > 200, let keys = l.animationKeys() else { return false }
-        for k in keys where k.hasPrefix("bounds") {
-            guard let a = l.animation(forKey: k) as? CABasicAnimation, let from = a.fromValue as? NSValue else { continue }
-            let s = a.keyPath == "bounds" ? from.cgRectValue.size : a.keyPath == "bounds.size" ? from.cgSizeValue : nil
-            guard let s else { continue }
-            let start = a.isAdditive ? CGSize(width: l.bounds.width + s.width, height: l.bounds.height + s.height) : s
-            if start.width < l.bounds.width * 0.1 || start.height < l.bounds.height * 0.1 { return true }
-        }
-        return false
-    }
-    // It and all that was laid out with it, where they are to be.
-    private static func still(_ l: CALayer, _ depth: Int) {
-        for k in l.animationKeys() ?? [] where k.hasPrefix("bounds") || k.hasPrefix("position") { l.removeAnimation(forKey: k) }
-        guard depth < 24 else { return }
-        for s in l.sublayers ?? [] { still(s, depth + 1) }
-    }
 }
 #endif
 
@@ -444,7 +365,6 @@ struct LaunchGate<C: View>: View {
         #endif
         mounted()
         #if canImport(UIKit)
-        FirstSize.hold(for: 4)
         LaunchPicture.up = true
         if owed {
             DeepLaunch.whole { ms, grew, found in
@@ -471,7 +391,6 @@ struct LaunchGate<C: View>: View {
                 }
                 LaunchLog.mark(String(format: "home drawn, picture fades (%@ after %.0f ms)", lacks.map { "still " + $0 } ?? "whole", (CACurrentMediaTime() - t0) * 1000))
                 going = true
-                FilmReady.mark("start-drawn")
                 // (The picture may have left with its window's size, turned as it opened: nothing of it then says that it has gone.)
                 try? await Task.sleep(nanoseconds: 9_000_000_000)
                 if over { over = false; LaunchPicture.shared.letGo() }

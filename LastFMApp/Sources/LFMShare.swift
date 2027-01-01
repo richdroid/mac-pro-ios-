@@ -19,6 +19,9 @@ import UniformTypeIdentifiers
     private(set) var slow = false
     let name: String
     @ObservationIgnored private var turn = 0
+    // The picture is there and the system has been asked for its sheet: the first one takes the system a moment (run 283: 5 s on a cold
+    // machine), and that is no failure to make a picture.
+    @ObservationIgnored private var made = false
     init(_ name: String) { self.name = name }
 
     struct Made: Sendable { let file: URL; let title: String }
@@ -27,24 +30,28 @@ import UniformTypeIdentifiers
         guard Self.chart.phase != .working, Self.collage.phase != .working, ShareSheet.free else { return }
         turn += 1
         let me = turn, began = CACurrentMediaTime()
-        phase = .working
+        phase = .working; made = false
         LaunchLog.mark("share \(name) pressed")
         Task { try? await Task.sleep(nanoseconds: 300_000_000); if turn == me, phase == .working { slow = true } }
-        Task { try? await Task.sleep(nanoseconds: 5_000_000_000); if turn == me, phase == .working { fail("not made in 5 s") } }
+        Task { try? await Task.sleep(nanoseconds: 5_000_000_000); if turn == me, phase == .working, !made { fail("not made in 5 s") } }
         Task {
-            let made = await Task.detached(priority: .userInitiated) { await make() }.value
+            let picture = await Task.detached(priority: .userInitiated) { await make() }.value
             // (Given up on meanwhile: a sheet never opens by itself over what he has gone on to.)
             guard turn == me, phase == .working else { return }
-            guard let made else { fail("no picture"); return }
+            guard let picture else { fail("no picture"); return }
+            made = true
             LaunchLog.mark(String(format: "share %@ made in %.0f ms, %d bytes", name, (CACurrentMediaTime() - began) * 1000,
-                                  (try? FileManager.default.attributesOfItem(atPath: made.file.path)[.size] as? Int) ?? 0))
+                                  (try? FileManager.default.attributesOfItem(atPath: picture.file.path)[.size] as? Int) ?? 0))
             // Up: the key is let go, the dots go.
-            let up = ShareSheet.show(made, from: box) { [weak self] in
+            let up = ShareSheet.show(picture, from: box) { [weak self] in
                 guard let self, self.turn == me else { return }
                 self.phase = .idle; self.slow = false
                 LaunchLog.mark(String(format: "share %@ sheet up at %.0f ms", self.name, (CACurrentMediaTime() - began) * 1000))
             }
-            if !up { fail("no window to show it in") }
+            if !up { fail("no window to show it in"); return }
+            // (A sheet the system never says is up doesn't keep the key.)
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            if turn == me, phase == .working { phase = .idle; slow = false; LaunchLog.mark("share \(name): no word of the sheet in 15 s") }
         }
         #endif
     }
@@ -85,7 +92,6 @@ private struct ShareWord: View {
             Text("share")
         }
         .buttonStyle(Look(phase: share.phase, height: height, side: height < 44 ? 12 : side, ready: ready))
-        .disabled(!ready)
         .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
         .accessibilityLabel(share.phase == .failed ? "Share, try again" : share.phase == .working ? "Share, getting the picture ready" : "Share")
     }
@@ -123,19 +129,24 @@ private struct ShareWord: View {
 }
 
 // "share" after "report": the ranked chart. Hidden on "world" as "report" is; with no rows, dimmed.
+// Whether there are rows is told to it (`some`), never read here: it stands in a ViewThatFits, and once in eleven launches (run 283,
+// share-fails) a key that had read "not counted yet" there was never told that the chart had come, and stayed dead.
+// What is shared is read at the press. A chart still being counted is waited for, as its picture is.
 struct ChartShareKey: View {
     var world = false
+    var some = true
     var height: CGFloat = 48
     var side: CGFloat = 24
     @State private var box = FrameBox()
-    private var m: ChartsModel { ChartsModel.shared }
     var body: some View {
-        let hit = m.kept(m.period, m.kind).hit
-        ShareWord(share: .chart, height: height, side: side, box: box, ready: hit?.entries.isEmpty == false) {
-            guard let hit, !hit.entries.isEmpty else { return }
-            let rows = SharePosed.rows(Array(hit.entries.prefix(10))), sum = hit.summary, kind = m.kind, stretch = m.period.name
+        ShareWord(share: .chart, height: height, side: side, box: box, ready: some) {
+            let m = ChartsModel.shared, p = m.period, kind = m.kind, stretch = p.name
+            guard !m.known(empty: p, kind) else { return }
             #if canImport(UIKit)
-            ChartShare.chart.press(from: box) { await SharePicture.ranked(rows, sum, kind: kind, stretch: stretch) }
+            ChartShare.chart.press(from: box) {
+                guard let hit = await m.counted(p, kind), !hit.entries.isEmpty else { return nil }
+                return await SharePicture.ranked(await SharePosed.rows(Array(hit.entries.prefix(10))), hit.summary, kind: kind, stretch: stretch)
+            }
             #endif
         }
         .modifier(FilmAim(name: "share-chart"))

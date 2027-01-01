@@ -184,10 +184,10 @@ struct RootView: View {
         // waits (0.35 s at most) for its own figures, so it turns in whole rather than assembling in steps.
         opener.go = { g in
             guard !PushTurn.shared.busy else { return }
-            if case .artist(let a) = g.route { ArtistPage.prefetch(a) } else { g.route.ask() }
+            if case .artist(let a) = g.route { ArtistPage.prefetch(a) }
             // The page's own ground, known from the row he pressed: under the leaving page from the tap (LFMTap.swift).
             let ground = g.route.ground
-            PushTurn.shared.forward("page", waitsForPage: true, ground: { AnyView(PageGround(ref: ground, laid: true)) }, front: g.route.front.map { ($0, g.route.isSong) }) {
+            PushTurn.shared.forward("page", waitsForPage: true, ground: { AnyView(PageGround(ref: ground, laid: true)) }) {
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { stack.wrappedValue.append(.page(g)) }
             }
@@ -396,7 +396,6 @@ struct RootView: View {
     private func armBack() {
         #if canImport(UIKit)
         let stack = $path
-        PushTurn.shared.groundHere = { RootView.ground(stack.wrappedValue.last) }
         Task { @MainActor in
             for wait in [0.05, 0.45, 1.2] {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
@@ -405,7 +404,6 @@ struct RootView: View {
                 for vc in nav0.viewControllers where !(vc.navigationItem.backBarButtonItem is NoMenuBackItem) {
                     vc.navigationItem.backBarButtonItem = NoMenuBackItem(title: "", style: .plain, target: nil, action: nil)
                 }
-                if wait > 1 { PushTurn.shared.standIfNone() }
                 guard PushTurn.on, let nav = TopBar.navigation(), nav.viewControllers.count > 1, let top = nav.topViewController else { continue }
                 if top.navigationItem.backAction != nil { continue }
                 top.navigationItem.backAction = UIAction { _ in
@@ -488,7 +486,6 @@ struct HubView: View {
     let hub: Hub
     let panel: Int?
     @Environment(\.offscreen) private var offscreen
-    @Environment(\.paneLayout) private var pane
     var body: some View {
         Group {
             switch hub {
@@ -503,16 +500,6 @@ struct HubView: View {
         }
         .environment(\.hubName, hub == .nowPlaying ? nil : hub.word)
         .onAppear { if !offscreen { FilmReady.mark("hub-\(hub.rawValue)") } }
-        // The pages its rows open, made while it rests, when it is the first thing opened (Home and Charts see to it themselves).
-        .task(id: pane) {
-            guard !offscreen else { return }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            #if canImport(UIKit)
-            if !Task.isCancelled, hub != .charts { await DetailWarm.run(pane: pane) }
-            // Then what a fold or a turn will show of it.
-            if !Task.isCancelled { await HubWarm.other(hub, pane: pane) }
-            #endif
-        }
         .background { if hub == .nowPlaying { NowBackdrop(song: Store.shared.shown) } else { Backdrop(ref: Ground.hubs.pick?.ref) } }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
@@ -587,16 +574,9 @@ private struct SidewaysPane<C: View>: View {
 @MainActor final class Lies {
     private var rule = LiesRule()
     func see(_ s: CGSize) -> LiesRule { rule.see(s, window: Win.bounds.size); return rule }
-    // A size read inside the safe area, and the whole it is of. The insets are asked for once for each size: asked for in every
-    // layout they had Home and now playing worked out again in every frame of a drag, though neither the size nor the answer
-    // changed (RestInsets.read says why).
-    private static var whole: [CGSize: CGSize] = [:]
+    // A size read inside the safe area.
     func see(_ g: GeometryProxy) -> LiesRule {
-        let s = g.size
-        if let w = Self.whole[s] { return see(w) }
         let i = g.safeAreaInsets
-        let w = CGSize(width: s.width + i.leading + i.trailing, height: s.height + i.top + i.bottom)
-        if s.width > 100, s.height > 100, !RestHold.shared.holding { if Self.whole.count > 60 { Self.whole.removeAll() }; Self.whole[s] = w }
-        return see(w)
+        return see(CGSize(width: g.size.width + i.leading + i.trailing, height: g.size.height + i.top + i.bottom))
     }
 }

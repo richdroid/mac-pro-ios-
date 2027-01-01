@@ -205,8 +205,6 @@ struct Figure: View {
     // The longest figure of its grid at `size`: every column is as wide, so they all take the size the longest can have.
     var widest: CGFloat = 0
     @Environment(\.entranceIndex) private var entrance
-    // Its page says what it is still waiting for (PlacesSaid).
-    @Environment(\.placesSaid) private var said
     // A change against the span before, "↑ 12%": the arrow two thirds of the figure's size beside it, as Charts draws it
     // (title3 beside 30 pt), so the report and Charts say and draw it one way.
     private var arrow: String? { value.hasPrefix("↑ ") ? "↑" : value.hasPrefix("↓ ") ? "↓" : nil }
@@ -219,7 +217,7 @@ struct Figure: View {
             Group {
                 if widest > 80 {
                     ViewThatFits(in: .horizontal) { sized(1); sized(0.93); sized(0.86); sized(0.79); sized(0.72) }
-                } else { figure(size) }
+                } else { said(size) }
             }
                 .opacity(pending ? 0 : 1)
                 // One height whatever the shrink, so labels in a row of figures share a line.
@@ -230,15 +228,13 @@ struct Figure: View {
                 .padding(.trailing, -labelSpill)
                 .opacity(pending ? 0.45 : 1)
         }
-        // (In a page still unseen: none, or it was half-way as the page was shown; run 281, tap-album 33.34.)
-        .animation(TurnState.shared.unseen ? nil : .linear(duration: 0.25), value: pending)
+        .animation(.linear(duration: 0.25), value: pending)
         // The value and its label enter together, once the page has landed and the value is known (Enters): never a faint
         // label standing alone, never a figure cut in (run 173 review, #34: the folded artist page's six labels stood bare).
-        // Only when the wait has gone on for a second does the label come first, faint, so the place is not a hole in the page.
-        .enters(entrance, ready: !pending || said)
+        .enters(entrance, ready: !pending)
         .accessibilityElement(children: .combine)
     }
-    private func figure(_ size: CGFloat) -> some View {
+    private func said(_ size: CGFloat) -> some View {
         HStack(spacing: 4) {
             if let arrow { Text(arrow).font(.zune(size: size * 0.67)).foregroundStyle(.white) }
             Text(arrow == nil ? value : String(value.dropFirst(2))).font(.zune(size: size, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
@@ -246,7 +242,7 @@ struct Figure: View {
         }
     }
     // As wide as the grid's longest would be at this size, so every figure of it chooses the same one.
-    private func sized(_ k: CGFloat) -> some View { figure(size * k).frame(minWidth: widest * k, alignment: .leading) }
+    private func sized(_ k: CGFloat) -> some View { said(size * k).frame(minWidth: widest * k, alignment: .leading) }
 }
 
 extension View {
@@ -310,19 +306,21 @@ struct Backdrop: View {
                 if ref == nil {
                     LinearGradient(colors: [.white.opacity(0.10), .white.opacity(0.03), .black], startPoint: .topTrailing, endPoint: .bottomLeading)
                 }
-                let side = max(g.height, g.width) * 1.08
-                GroundDissolve(pick: ref.map { GroundPick(ref: $0, treat: .muted) }) { p in
+                if let ref {
+                    let side = max(g.height, g.width) * 1.08
                     // Dim and desaturated, as WP7.5's artist pages set their photo behind the pivot.
                     // The desaturation baked into the picture (no filter on a screen-sized layer). A new picture is a new
                     // layer faded over the old (Ground's slow cross-fade), never swapped in one frame.
-                    TreatedArt(p.ref, .muted)
+                    TreatedArt(ref, .muted)
                         .frame(width: side, height: side)
                         .clipped()
                         // Never short of the left edge: open flat the screen is wider than tall (gate on build 78: a
                         // black strip down the left behind ROTATION).
                         .offset(x: min(0, g.width - side * 0.82), y: -side * 0.06)
-                }
-                if ref != nil {
+                        .id(ref.key)
+                        // The new picture fades in over the old, which stays whole until it has (both fading at once showed
+                        // the black under them: run 107, upright).
+                        .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.05).delay(Ground.fade))))
                     // One even wash, a little deeper at the top (the small capitals, the clock) and toward the foot (the lists).
                     // It was all but black across the top and at the foot to bury the cover's own title; the title is taken
                     // out of the picture itself now (ArtStore.calm).
@@ -341,51 +339,6 @@ struct Backdrop: View {
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)
-    }
-}
-
-// A ground's picture changing for another: the one there stands whole, untouched, until the new one is decoded and then until
-// the new one has faded in over it; only then is it let go. Nothing leaves by a transition: a view on its way out of a stack is
-// drawn behind what stays in it, here behind the stack's black, so the old picture was gone in one frame and the new one came up
-// out of black (run 271: record-tile 40.90, record-page 39.70 and 81.80, posture-inner 42.10; run 267 the same).
-// `treat` nil: a photo as it is.
-struct GroundPick: Equatable { let ref: ArtRef; let treat: ArtStore.Treat? }
-private struct GroundLayer: Identifiable { let id: Int; let pick: GroundPick; var on: Bool }
-struct GroundDissolve<C: View>: View {
-    let pick: GroundPick?
-    @ViewBuilder let picture: (GroundPick) -> C
-    @State private var layers: [GroundLayer]
-    @State private var serial = 1
-    @Environment(\.accessibilityReduceMotion) private var still
-    init(pick: GroundPick?, @ViewBuilder picture: @escaping (GroundPick) -> C) {
-        self.pick = pick; self.picture = picture
-        _layers = State(initialValue: pick.map { [GroundLayer(id: 0, pick: $0, on: true)] } ?? [])
-    }
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(layers) { l in picture(l.pick).opacity(l.on ? 1 : 0).zIndex(Double(l.id)) }
-        }
-        .task(id: pick) { await change() }
-    }
-    private func change() async {
-        guard let pick else { if !layers.isEmpty { layers = [] }; return }
-        guard layers.last?.pick != pick else { return }
-        // The first of all has nothing to fade in over.
-        if layers.isEmpty { layers = [GroundLayer(id: 0, pick: pick, on: true)]; return }
-        // Its picture first, so its very first frame is whole.
-        if let t = pick.treat { _ = await ArtStore.shared.treated(pick.ref, t) } else { _ = await ArtStore.shared.image(pick.ref, px: 1000) }
-        guard !Task.isCancelled else { return }
-        let n = serial
-        serial += 1
-        // Laid out and drawn once unseen, then faded in.
-        layers.append(GroundLayer(id: n, pick: pick, on: false))
-        try? await Task.sleep(nanoseconds: 34_000_000)
-        guard let i = layers.firstIndex(where: { $0.id == n }) else { return }
-        TileClock.shared.moves(Ground.fade)
-        withAnimation(still ? .linear(duration: W8.crossFade) : .easeInOut(duration: Ground.fade)) { layers[i].on = true } completion: {
-            // Whatever lies under one that is whole.
-            layers.removeAll { $0.id < n }
-        }
     }
 }
 
@@ -462,18 +415,19 @@ struct NowBackdrop: View {
                     let side = max(g.height, g.width) * 1.05
                     // WP7's now playing (study §2): the artist's photo, one per artist, held while his songs play and
                     // faded to the next artist's once it's ready (Ground.now), never a cover per song. Baked look, no filter.
-                    GroundDissolve(pick: Ground.now.pick.map { GroundPick(ref: $0.ref, treat: $0.treat) }) { pick in
+                    if let pick = Ground.now.pick {
                         // Drifting slowly (Windows Phone 8's and Windows 8's now playing: the artist's picture alive behind
                         // the song, never still, never quick): Core Animation's, so no frame of it is the main thread's.
-                        let treat = pick.treat ?? .muted
-                        Drifting(key: pick.ref.key + treat.tag) {
-                            TreatedArt(pick.ref, treat).frame(width: side, height: side)
+                        Drifting(key: pick.ref.key + pick.treat.tag) {
+                            TreatedArt(pick.ref, pick.treat).frame(width: side, height: side)
                         }
                             .frame(width: side, height: side)
                             .clipped()
                             // Never short of the left edge: open flat the screen is wider than tall and 0.85 of the side
                             // left a black strip down the left pane.
                             .offset(x: min(0, g.width - side * 0.85), y: g.height - side)
+                            .id(pick.ref.key + pick.treat.tag)
+                            .transition(.opacity)
                     }
                     // Darker down the lower half, under the figures and the body text.
                     LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0), .init(color: .black.opacity(0.25), location: 0.38),
@@ -577,13 +531,11 @@ private struct DriftHost: UIViewRepresentable {
 // capitals on Back's row (run 63 gate: a black bar holding Back, the page "artificially lowered").
 struct BarFade: ViewModifier {
     var on = true
-    @State private var rest = RestInsets()
     private static let far: CGFloat = 4000
     func body(content: Content) -> some View {
         GeometryReader { g in
-            let read = rest.read(g)
-            let minY = read.bottom - read.size.height
-            let top = max(read.insets.top, minY)
+            let minY = g.frame(in: .global).minY
+            let top = max(g.safeAreaInsets.top, minY)
             // The bar's foot in the page's own space; no bar across the top (folded: the clock is on the side strip), no cut.
             let cut: CGFloat = on && top > 30 ? (TopBar.across()?.maxY ?? top) - minY : -Self.far
             content
@@ -592,7 +544,6 @@ struct BarFade: ViewModifier {
                 .clipped()
                 .padding(EdgeInsets(top: cut, leading: -Self.far, bottom: -Self.far, trailing: -Self.far))
         }
-        .watched(rest)
     }
 }
 // Where a cover tapped opens its page from, so the page grows out of it and shrinks back into it.
@@ -773,8 +724,7 @@ private struct FilmAimProbe: UIViewRepresentable {
     private static var last: [String: CGPoint] = [:]
     static func note(_ name: String, _ r: CGRect) {
         let w = Win.bounds
-        // (Down to 10 pt wide: a switch's thumb is 14, and at 20 its two ends were never written down.)
-        guard w.width > 100, r.width > 10, r.height > 10 else { return }
+        guard w.width > 100, r.width > 20, r.height > 10 else { return }
         let c = CGPoint(x: r.midX, y: r.midY)
         // On screen and clear of the edges (a pivot builds its neighbours off to the side).
         guard c.x > 24, c.x < w.width - 24, c.y > 24, c.y < w.height - 24 else { return }
@@ -848,27 +798,8 @@ enum Diag {
         guard link != nil else { return }
         lines.append(String(format: "t %5.1f ", last - began) + s)
     }
-    // The app behind others: no frames are asked for, so none were late. Counted as one, the three seconds the dots-return film is
-    // away were its "2973 ms frame", and the close of the hold-tag film its 2900 (run 267, folded).
-    private var watches = false
-    private func watchAway() {
-        guard !watches else { return }
-        watches = true
-        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.away = true }
-        }
-    }
-    private var away = false
     @objc private func tick(_ l: CADisplayLink) {
         let now = l.timestamp
-        watchAway()
-        // (The first frame after it: whatever is slow in coming back is in the frames that follow.)
-        if away, last > 0, UIApplication.shared.applicationState != .background {
-            away = false
-            lines.append(String(format: "t %5.1f back after %.0f ms behind other apps", now - began, (now - last) * 1000))
-            last = now; mark = now; second = (0, 0, 0, 0)
-            return
-        }
         let interval = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
         StallSampler.beat = now
         guard last > 0 else { last = now; began = now; mark = now; StallSampler.origin = now; return }

@@ -473,7 +473,7 @@ struct StartGrid: View {
         // hold's own timer; the lift opens nothing. Let go sooner, the lift is the tap and the hold is dropped (run 185,
         // press-tile-open 62.0 s: no page and no edit state; TouchClock.liftIsHolds). A pan's lift opens nothing either
         // (run 140 blocker 2).
-        if !layout.editing, TouchClock.shared.pans || TouchClock.shared.liftIsHolds() { return }
+        if !layout.editing, TouchClock.shared.swiped || TouchClock.shared.liftIsHolds() { return }
         if layout.editing { layout.choose(t.id); return }
         if t.kind == .pin, let p = t.pin { open.go(Go(route: p.route, zoom: nil)); return }
         // The week's and month's tiles open their report (fable-audit-1209 §2 item 5).
@@ -673,9 +673,10 @@ struct TopArtistLiveTile: View {
         if let a = w.first {
             let cover = ArtRef(artist: a.name, album: a.album, url: a.image)
             // Without a photo, another record of theirs than the one on the now tile beside it.
-            let pic = BackPick.other("topArtist", BackPick.of(a.name, cover)) ?? cover
+            let pic = ArtistPhotos.shared.tile(a.name)
+                ?? store.recent.first { Names.now($0.artist) == a.name && !$0.album.isEmpty && $0.art.key != store.shown?.art.key && $0.art.key != cover.key }?.art ?? cover
             LiveTile(id: "topArtist", name: "top artist", motion: .peek, fill: tileColor(cover),
-                     w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true, backdrop: pic), whole: "top artist, \(a.name)") {
+                     w8Face: W8Face(icon: "star", header: a.name, body: "\(number(a.plays)) plays this week" + (w.count > 1 ? "\nthen \(w[1].name)" : ""), picture: true, backdrop: pic)) {
                 // Another record's picture on its way: their cover meanwhile, if it is in hand.
                 TileCover(ref: pic, px: 600, then: cover)
             } back: {
@@ -713,7 +714,7 @@ struct ReportLiveTile: View {
         // his history it would be a small wrong number). Until then the tile is its picture: the record he last played.
         let known = store.insights.knows(days: days)
         let last = store.recent.dropFirst(days == 7 ? 0 : 1).first?.art ?? store.recent.first?.art
-        let backdrop = lead.flatMap { BackPick.other("report\(days)", BackPick.of($0.name, ArtRef(artist: $0.name, album: $0.album, url: $0.image))) } ?? (known ? nil : last)
+        let backdrop = lead.map { ArtistPhotos.shared.tile($0.name) ?? ArtRef(artist: $0.name, album: $0.album, url: $0.image) } ?? (known ? nil : last)
         LiveTile(id: "report\(days)", name: name, fill: backdrop.map { tileColor($0) } ?? (days == 7 ? Z.magenta : Color(red: 0.36, green: 0.16, blue: 0.62)),
                  w8Face: W8Face(icon: days == 7 ? "chart.bar.xaxis" : "calendar",
                                 header: known ? number(s.now) + " plays" : nil,
@@ -732,10 +733,10 @@ struct ReportLiveTile: View {
             if !known {
                 if let backdrop { BackCover(ref: backdrop).overlay(Color.black.opacity(0.25)) } else { TileIcon(name: days == 7 ? "chart.bar.xaxis" : "calendar") }
             } else if days == 7, let a = store.insights.week.first {
-                TileWords(big: a.name, line: "led the week,\n\(number(a.plays)) plays")
+                TileWords(big: a.name, line: "led the week, \(number(a.plays)) plays", small: "week")
             } else {
                 TileWords(big: s.before > 0 ? change(s.now, s.before) : compact(s.now / max(days, 1)),
-                          line: s.before > 0 ? (change(s.now, s.before) == "level" ? "with the month before" : "vs the month before") : "plays a day")
+                          line: s.before > 0 ? (change(s.now, s.before) == "level" ? "with the month before" : "vs the month before") : "plays a day", small: "month")
             }
         }
     }
@@ -771,7 +772,7 @@ struct LovedLiveTile: View {
     var body: some View {
         let covers = Self.covers(loved)
         LiveTile(id: "loved", name: "loved", fill: tileColor(covers.first),
-                 w8Face: W8Face(icon: "heart", header: loved.isEmpty ? nil : number(loved.count), body: loved.first.map { "latest: \($0.title)" } ?? "loved songs", picture: !covers.isEmpty, backdrop: BackPick.other("loved", covers))) {
+                 w8Face: W8Face(icon: "heart", header: loved.isEmpty ? nil : number(loved.count), body: loved.first.map { "latest: \($0.title)" } ?? "loved songs", picture: !covers.isEmpty, backdrop: covers.first)) {
             if !covers.isEmpty {
                 FlipMosaic(tile: "loved", refs: covers, shape: .four, px: 160)
             } else { TileIcon(name: "heart") }

@@ -43,59 +43,8 @@ enum Arrival {
 struct WaitsFor: ViewModifier {
     let on: Bool
     func body(content: Content) -> some View {
-        // The fade alone: around the whole of it the animation took where it stands along, and an album's songs slid down from over the
-        // tide as both came (run 281, tap-album 33.34 to 33.52). In a page still unseen, none: it is there when the page is shown.
-        content.animation(TurnState.shared.unseen ? nil : .linear(duration: W8.fadeIn)) { $0.opacity(on ? 1 : 0) }.allowsHitTesting(on).accessibilityHidden(!on)
+        content.opacity(on ? 1 : 0).animation(.linear(duration: W8.fadeIn), value: on).allowsHitTesting(on).accessibilityHidden(!on)
     }
-}
-// A page that has stood a second with something of it still missing says what is coming: the labels of the figures it waits for,
-// faint, in the places the figures will take. From then on every place on it is kept for the visit, whatever comes for it, so
-// what is being read stays where it is (run 255, a song's page folded: its figures, its tide and its words each pushed the rest
-// about as they came).
-private struct PlacesSaidKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues {
-    var placesSaid: Bool { get { self[PlacesSaidKey.self] } set { self[PlacesSaidKey.self] = newValue } }
-}
-extension Arrival {
-    // No source: own.
-    static let named: UInt64 = 1_000_000_000
-    // Once the page has landed and stood that long.
-    @MainActor static func stood(_ wait: UInt64 = named) async -> Bool {
-        await TurnState.settled()
-        try? await Task.sleep(nanoseconds: wait)
-        return !Task.isCancelled
-    }
-}
-// The parts of a page in the order they are read, until the page has given up waiting (Arrival.patience) and shown what it has:
-// what comes after that comes under what is there, never over it.
-struct PartOrder<P: Hashable> {
-    private var stood: [P]?
-    mutating func close(_ there: [P]) { if stood == nil { stood = there } }
-    mutating func add(_ there: [P]) { if let s = stood { stood = s + there.filter { !s.contains($0) } } }
-    func order(_ all: [P]) -> [P] {
-        guard let s = stood else { return all }
-        return s.filter(all.contains) + all.filter { !s.contains($0) }
-    }
-}
-// What a figure of a grid is, as far as is known: its value; its place, named, while it is asked for; and, when there turns out to be
-// none, nothing at all, or a place left empty if the grid already stands (`held`).
-enum Slot {
-    static func of(_ value: String?, _ label: String, known: Bool, held: Bool) -> (String, String)? {
-        if let value { return (value, label) }
-        if !known { return ("–", label) }
-        return held ? (" ", " ") : nil
-    }
-    // "of your 5,254 songs", the widest label a story's grid has: with the count it had last time while the story is read.
-    @MainActor private static var counts: [String: Int] = [:]
-    @MainActor static func ofYour(_ noun: String, _ st: Story?) -> String {
-        if let st, st.of > 0 {
-            if counts[noun] != st.of { counts[noun] = st.of; UserDefaults.standard.set(st.of, forKey: "of.your." + noun) }
-            return "of your \(number(st.of)) \(noun)"
-        }
-        let n = counts[noun] ?? UserDefaults.standard.integer(forKey: "of.your." + noun)
-        return n > 0 ? "of your \(number(n)) \(noun)" : "of your \(noun)"
-    }
-    static func typical(_ noun: String) -> String { "of your 9,999 " + noun }
 }
 extension View {
     // Drawn (faded in where it stands) once `on`: everything above it on the page has settled.
@@ -162,7 +111,7 @@ struct PageLayout<Head: View, Rest: View>: View {
                     // hub (caption top 70 px on hubs, 93 px here; audit item 16).
                     // (The 8 pt no longer comes: a capsRow page's top marker lies over its content.)
                     // Opened by a tap, the head alone is the page's first frame; the rest is built as it comes in (WithTurn).
-                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); WarmPart(1) { AfterTitle { WithTurn { rest() } } } }.padding(.top, TopBar.across() != nil ? 0 : S.head - 8)
+                    LazyVStack(alignment: .leading, spacing: S.section) { head(wide); WarmPart(1) { WithTurn { rest() } } }.padding(.top, TopBar.across() != nil ? 0 : S.head - 8)
                 }
             }
         }
@@ -186,17 +135,6 @@ struct BigCover: View {
     var body: some View {
         ArtView(ref, px: 1000, corner: round ? 400 : 14)
             .modifier(SourceIf(id: zoom))
-            .background { CoverPlace() }
-    }
-}
-// Its place in the page's own views, for the cover that comes before the page is built (CoverAhead).
-private struct CoverPlace: View {
-    var body: some View {
-        #if canImport(UIKit)
-        CoverMark().allowsHitTesting(false).accessibilityHidden(true)
-        #else
-        EmptyView()
-        #endif
     }
 }
 struct SourceIf: ViewModifier {
@@ -212,25 +150,17 @@ struct StoryFigures: View {
     // The big "your plays" alone, the grid alone, or both (beside a cover upright the grid goes under it, full width).
     enum Part { case all, hero, grid }
     var part: Part = .all
-    @Environment(\.placesSaid) private var said
-    // The page named its places before the story was in: they are kept for the visit.
-    @State private var held = false
     var body: some View {
         let st = story
         VStack(alignment: .leading, spacing: S.inner) {
             if part != .grid { hero(st) }
             if part != .hero { grid(st) }
         }
-        .onChange(of: said && st == nil, initial: true) { _, w in if w, !held { held = true } }
     }
     @ViewBuilder private func hero(_ st: Story?) -> some View {
             VStack(alignment: .leading, spacing: S.pair) {
                 // Its place held until known, never a big dash (review 2026-11-14, item 4); none yet is a first listen.
-                if st?.plays == 0, held {
-                    // (In the place the page has been keeping for a figure.)
-                    Text("0").font(.zune(size: WP.pt(64), .thin)).lineLimit(1).hidden()
-                        .overlay(alignment: .bottomLeading) { Text("first listen").font(.zune(size: WP.flat() ? 42.667 : WP.pt(30), .light)).foregroundStyle(.white).lineLimit(1).fixedSize() }
-                } else if st?.plays == 0 {
+                if st?.plays == 0 {
                     // Words, not a figure, at the size of the figures beside it (Figure's 30 px: 24 pt), on up to two lines, never
                     // cut ("first list…", run 157 lfm-track folded). At 42.667 px it stood as large as a title (12-23).
                     Text("first listen").font(.zune(size: WP.flat() ? 42.667 : WP.pt(30), .light)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -245,36 +175,32 @@ struct StoryFigures: View {
                 }
                 // PhoneTextSubtleStyle (20 px Regular, the subtle colour), as every label under a figure is Regular: under the
                 // big ones it was Light, and read fainter than the small figures' labels beside it.
-                Text(st?.plays == 1 ? "your play" : "your plays").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle).opacity(st?.plays == 0 ? 0 : st == nil ? 0.45 : 1)
+                Text(st?.plays == 1 ? "your play" : "your plays").font(.zune(size: WP.pt(20))).foregroundStyle(Z.subtle).opacity(st?.plays == 0 ? 0 : 1)
             }
             // No fade of its own: the page sets it at once before its turn-in is pictured, and with WinJS's fadeIn when it
             // lands after (fidelity-audit-1214 F24: a 0.2 s fade here was mid-way when the turn-in's picture was taken 50 ms
             // after the story came, so the page turned in with a hole and the figure popped in at the swap).
             // His plays lead the page's entrance (Enters): hidden, its place kept, until the page has landed and the story is
             // in, then risen in first, the grid's figures after it (run 173 review, #34).
-            .enters(0, ready: st != nil || said)
+            .enters(0, ready: st != nil)
             .accessibilityElement(children: .combine)
     }
-    // One grid from the first frame, waiting or filled: the same places in the same columns ("–", drawn as nothing or as a
-    // faint label, until each is known), Last.fm's shown no sooner than the phone's own.
     @ViewBuilder private func grid(_ st: Story?) -> some View {
-        let items = figures(st)
-        if !items.isEmpty { FigureGrid(items: items, typical: st == nil || held ? Slot.typical(noun) : "") }
-    }
-    private func figures(_ st: Story?) -> [(String, String)] {
-        let of = Slot.ofYour(noun, st)
-        let world = st == nil && !said ? extra.map { ("–", $0.1) } : extra
-        if let st, st.plays == 0, !held { return world }
-        let none = st?.plays == 0
-        // (Never played: what everyone's figures say first, the places kept for the rest empty after them, no hole between.)
-        if none { return world + Array(repeating: (" ", " "), count: 4) }
-        return [
-            // "of 1,071 artists": "of your …" was the longest label and set one column folded (run 88's artist page).
-            Slot.of(st?.rank.map { "#\(number($0))" }, of, known: st != nil, held: held),
-            Slot.of(st?.first.map(dateShort), "first played", known: st != nil, held: held),
-            Slot.of(st?.last.map(ago), "last played", known: st != nil, held: held),
-            Slot.of(st?.secs.map(duration), "listening", known: st != nil, held: held),
-        ].compactMap { $0 } + world
+            if st == nil {
+                // His figures' places held from the first frame ("–"), the same slots the story fills (run 107 gate: the
+                // grid appeared in one frame ~0.3 s after every push).
+                FigureGrid(items: [("–", "of your \(noun)"), ("–", "first played"), ("–", "last played"), ("–", "listening")] + extra)
+            } else if let st, st.plays > 0 {
+                FigureGrid(items: [
+                    // "of 1,071 artists": "of your …" was the longest label and set one column folded (run 88's artist page).
+                    st.rank.map { ("#\(number($0))", "of your \(number(st.of)) \(noun)") },
+                    st.first.map { (dateShort($0), "first played") },
+                    st.last.map { (ago($0), "last played") },
+                    st.secs.map { (duration($0), "listening") },
+                ].compactMap { $0 } + extra)
+            } else if !extra.isEmpty {
+                FigureGrid(items: extra)
+            }
     }
 }
 
@@ -295,10 +221,6 @@ struct PageHead<Byline: View>: View {
     @Environment(\.pageWidth) private var width
     // Inside a W8.1 hub, whose header already names the page.
     @Environment(\.inW8Hub) private var inHub
-    // The cover's side, folded and upright: beside his figures, or for a song beside its names (CoverAhead asks before the page is).
-    static func coverSide(song: Bool, wide: Bool, width: CGFloat) -> CGFloat {
-        wide ? (song ? 280 : 248) : min(168, max(120, (width - S.margin * 2) * 0.4))
-    }
     var body: some View {
         VStack(alignment: .leading, spacing: S.head) {
             // WP7's application title over the page's name: what kind of page it is.
@@ -312,7 +234,7 @@ struct PageHead<Byline: View>: View {
                 HubTitle(text: title, size: WP.pt(72))
             }
             }
-            AfterTitle {
+            Group {
                 if !cover {
                     VStack(alignment: .leading, spacing: S.inner) {
                         byline()
@@ -324,7 +246,7 @@ struct PageHead<Byline: View>: View {
                     // its heart, artist, album and time there already, so its grid goes across the page under both.
                     if noun != "songs" {
                         HStack(alignment: .top, spacing: S.figures) {
-                            BigCover(ref: ref, zoom: nil).frame(width: Self.coverSide(song: false, wide: true, width: width), height: Self.coverSide(song: false, wide: true, width: width))
+                            BigCover(ref: ref, zoom: nil).frame(width: 248, height: 248)
                             VStack(alignment: .leading, spacing: S.inner) {
                                 byline()
                                 StoryFigures(story: story, noun: noun, extra: extra)
@@ -334,7 +256,7 @@ struct PageHead<Byline: View>: View {
                     } else {
                     VStack(alignment: .leading, spacing: S.section) {
                         HStack(alignment: .top, spacing: S.figures) {
-                            BigCover(ref: ref, zoom: nil).frame(width: Self.coverSide(song: true, wide: true, width: width)).enters(0)
+                            BigCover(ref: ref, zoom: nil).frame(width: 280).enters(0)
                             VStack(alignment: .leading, spacing: S.inner) {
                                 byline().enters(0)
                                 StoryFigures(story: story, noun: noun, extra: extra, part: .hero).clearOfStrip()
@@ -353,7 +275,7 @@ struct PageHead<Byline: View>: View {
                     // Folded and upright: WP7's album and song pages, the cover at the left (about a third of the width)
                     // with what it is and his plays beside it, the rest under both. A 300 pt cover put "your plays" under
                     // the fold (Richard's song page, 11-27): what he came for shows without a scroll.
-                    let coverW = Self.coverSide(song: noun == "songs", wide: false, width: width)
+                    let coverW = min(168, max(120, (width - S.margin * 2) * 0.4))
                     VStack(alignment: .leading, spacing: S.inner) {
                         HStack(alignment: .top, spacing: S.gap + 4) {
                             BigCover(ref: ref, zoom: nil).frame(width: coverW, height: coverW).enters(0)
@@ -397,7 +319,9 @@ struct YourTide: View {
     @State private var locked: Color?
     var body: some View {
         let few = story.plays < 50 || story.months.values.filter { $0 > 0 }.count < 6
-        if TideRule.shows(months: story.months.values.filter { $0 > 0 }.count) {
+        // A tide needs more than one month to be a shape: one dot in an empty card is bare (run 27). The figures above
+        // already say when he first heard it.
+        if story.months.values.filter({ $0 > 0 }).count >= 2 {
             VStack(alignment: .leading, spacing: S.head) {
                 SectionHead(text: "your tide")
                 ZStack {
@@ -418,39 +342,6 @@ struct YourTide: View {
     }
     @ViewBuilder private func shape(_ few: Bool, _ c: Color) -> some View {
         if few { SparseTide(months: story.months, tint: c) } else { Tide(months: story.months, tint: c) }
-    }
-}
-
-// The tide on a page that may still be waiting for it: its place kept, empty, once the page has named what it waits for.
-struct TidePlace: View {
-    let story: Story?
-    let tint: Color
-    var known = true
-    // Part of its page's entrance (Enters).
-    var entrance: Int? = nil
-    // Kept even when there turns out to be no tide (what stands under it is on the page already).
-    var firm = true
-    @Environment(\.placesSaid) private var said
-    // Two years of nothing much, to be as tall as any.
-    private static let stand: Story = {
-        let m = LocalDay.month(LocalDay.today)
-        return Story(plays: 600, of: 0, months: Dictionary(uniqueKeysWithValues: (0..<24).map { (m - $0, 25) }))
-    }()
-    // The page named its places before the story was in.
-    @State private var held = false
-    var body: some View {
-        let waits = held || (said && story == nil)
-        let there = story.map { $0.plays > 0 && TideRule.shows(months: $0.months.values.filter { $0 > 0 }.count) } ?? false
-        let keep = waits && (firm || there || story == nil)
-        if keep || there {
-            ZStack(alignment: .topLeading) {
-                if keep { YourTide(story: Self.stand, tint: .clear).hidden().accessibilityHidden(true) }
-                if there, let story {
-                    if let entrance { YourTide(story: story, tint: tint, known: known).enters(entrance) } else { YourTide(story: story, tint: tint, known: known) }
-                }
-            }
-            .onChange(of: waits, initial: true) { _, k in if k, !held { held = true } }
-        }
     }
 }
 
@@ -617,17 +508,10 @@ struct ArtistPage: View {
     // Last.fm figures were dashes for 0.6 s after the turn-in, and filled in one step).
     @MainActor static var earlyInfo: [String: Task<ArtistInfo, Never>] = [:]
     @MainActor static func prefetch(_ name: String) {
-        if earlyInfo[name] == nil { earlyInfo[name] = Task.detached(priority: .userInitiated) { await ArtistInfo.load(name) } }
+        if earlyInfo[name] == nil { earlyInfo[name] = Task(priority: .userInitiated) { await ArtistInfo.load(name) } }
         guard kept[name]?.story == nil, early[name] == nil else { return }
         let median = LengthFill.shared.median
-        let asked = CACurrentMediaTime()
-        early[name] = Task.detached(priority: .userInitiated) {
-            let began = CACurrentMediaTime(), s = await HistoryDB.pages.story(artist: name, median: median), done = CACurrentMediaTime()
-            #if canImport(UIKit)
-            await MainActor.run { HitchLog.shared.note(String(format: "story: begun %.0f ms after it was asked for, in after %.0f, told after %.0f", (began - asked) * 1000, (done - asked) * 1000, (CACurrentMediaTime() - asked) * 1000)) }
-            #endif
-            return s
-        }
+        early[name] = Task.detached(priority: .userInitiated) { await HistoryDB.pages.story(artist: name, median: median) }
     }
     @State private var similar: [Entry]
     @State private var theirs: [Entry]
@@ -671,7 +555,7 @@ struct ArtistPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .artist, artist: name, album: cover?.album ?? "", image: cover?.url))) { EmptyView() }
         } rest: {
-            TidePlace(story: story, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil, entrance: 8)
+            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil).enters(8) }
             // The songs come with the tide over them, never before it, and never over a place the tide has yet to take (run
             // 185, O2, open flat: the list stood under an empty 240 pt for 0.4 s before "your tide" came into it; the songs'
             // entrance was decided before there were any, so they were simply there, while the tide's began as it arrived).
@@ -776,14 +660,11 @@ struct ArtistPage: View {
         let pre = Self.early.removeValue(forKey: name)
         let preInfo = Self.earlyInfo.removeValue(forKey: name)
         async let st = pre?.value ?? HistoryDB.pages.story(artist: name, median: median)
-        let coverTask = Task.detached(priority: .userInitiated) { [name] in await ArtistArt.ref(name) }
-        let infoTask = preInfo ?? Task.detached(priority: .userInitiated) { [name] in await ArtistInfo.load(name) }
-        // Last.fm's page with its cover and his own plays of its top songs.
-        let theirTask = Task.detached(priority: .userInitiated) { [name] in
-            let i = await infoTask.value
-            return (i, await HistoryDB.reader.playsOf(artist: name, tracks: i.top.map(\.track)))
-        }
-        // His own story (the phone's history, quick) before the page turns in: it turns in whole (PushTurn waits for this).
+        async let c = ArtistArt.ref(name)
+        let infoTask = preInfo ?? Task(priority: .userInitiated) { [name] in await ArtistInfo.load(name) }
+        async let inf = infoTask.value
+        // His own story (the phone's history, quick) before the page turns in: it turns in whole (PushTurn waits for this,
+        // 0.35 s at most), and only Last.fm's figures arrive later, in places already held.
         let story0 = await st
         guard !Task.isCancelled else { return }
         // The album that leads the page, with his story and before the turn: his most played of theirs is a question to the
@@ -791,25 +672,36 @@ struct ArtistPage: View {
         // page had landed, and "their best known" into "the one you play most").
         let own = story0.plays > 0 ? await HistoryDB.pages.cover(of: name) : nil
         guard !Task.isCancelled else { return }
+        let landed = TurnState.shared.quiet
         // He is looking at the page from the moment it begins to come in, not only once it has landed (run 198, tap-twice-portrait
-        // 49.5: Glass Harbor came in with the row's "Paper Machines" and turned into "Electric Rivers" over 0.4 s): the cover is changed
-        // now, before the page is shown, or not at all; once he is looking at one it stays for the visit.
-        if let own, let u = own.url, cover == nil || (!TurnState.shared.quiet && !TurnState.shared.arriving && cover?.album != own.album) {
-            cover = ArtRef(artist: name, album: own.album, url: u)
-        }
+        // 49.5: Glass Harbor came in with the row's "Paper Machines" and turned into "Electric Rivers" over 0.4 s).
+        let seen = landed || TurnState.shared.arriving
         let set = {
             story = story0
-            if let own, own.url != nil, cover?.album == own.album { lead = "the one you play most" }
-        }
-        // What Last.fm said, in one step. `cv`: a cover only where the page has none yet: the one he is looking at stays (see above).
-        // Its top tracks each with his own plays of it, and covers from his history where he has them.
-        let told = { (i: ArtistInfo, mine: [String: Int], cv: ArtRef) in
-            let cover0 = cover ?? cv
-            var t = i.top
-            for k in t.indices {
-                if let hit = story0.top.first(where: { $0.track.lowercased() == t[k].track.lowercased() }) { t[k] = t[k].with(album: hit.album, image: hit.image) }
-                else { t[k] = t[k].with(album: cover0.album, image: cover0.url) }
+            if let own, let u = own.url {
+                // Changed before the page is shown; once he is looking at a cover it stays for the visit.
+                if cover == nil || (!seen && cover?.album != own.album) { cover = ArtRef(artist: name, album: own.album, url: u) }
+                if cover?.album == own.album { lead = "the one you play most" }
             }
+        }
+        // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
+        // set at once so the turn-in's picture already has them (run 110).
+        if landed { withAnimation(.linear(duration: W8.fadeIn)) { set() } } else { set() }
+        PushTurn.shared.pageReady()
+        let cv = await c, i = await inf
+        // Last.fm's top tracks, each with his own plays of it, and covers from his history where he has them.
+        let mine = await HistoryDB.reader.playsOf(artist: name, tracks: i.top.map(\.track))
+        // A cover only where the page has none yet: the one he is looking at stays (see above).
+        let cover0 = cover ?? cv
+        var t = i.top
+        for k in t.indices {
+            if let hit = story0.top.first(where: { $0.track.lowercased() == t[k].track.lowercased() }) { t[k] = t[k].with(album: hit.album, image: hit.image) }
+            else { t[k] = t[k].with(album: cover0.album, image: cover0.url) }
+        }
+        await afterPush(opened)
+        guard !Task.isCancelled else { return }
+        // Faded in (WinJS fadeIn, 250 ms linear), never cut in (run 102 gate: lists and figures popped in together).
+        withAnimation(.linear(duration: W8.fadeIn)) {
             if cover == nil { cover = cv }
             // Last.fm's first album, for an artist he hasn't played: said only of that album.
             if lead == nil, story0.plays == 0, cover?.album == cv.album, !cv.album.isEmpty { lead = "their best known" }
@@ -819,31 +711,12 @@ struct ArtistPage: View {
             if !t.isEmpty || theirs.isEmpty { theirs = t }
             infoIn = true
         }
-        // The whole page at once if Last.fm is as quick (PushTurn.soon); else his own part first, and Last.fm's faded in after the push.
-        let quick = infoIn ? nil : await PushTurn.shared.soon(theirTask)
-        let quickCover = quick == nil ? nil : story0.plays > 0 && cover != nil ? cover : await PushTurn.shared.soon(coverTask)
-        guard !Task.isCancelled else { return }
-        let all = {
-            set()
-            if let quick { told(quick.0, quick.1, quickCover ?? cover ?? ArtRef(artist: name, album: "", url: nil)) }
-        }
-        // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
-        // set at once so the turn-in's picture already has them (run 110).
-        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { all() } } else { all() }
-        PushTurn.shared.pageReady()
-        let cv = await coverTask.value, (i, mine) = await theirTask.value
-        if quick == nil || (cover == nil && cv.url != nil) {
-            await afterPush(opened)
-            guard !Task.isCancelled else { return }
-            // Faded in (WinJS fadeIn, 250 ms linear), never cut in (run 102 gate: lists and figures popped in together).
-            withAnimation(.linear(duration: W8.fadeIn)) { told(i, mine, cv) }
-        }
         // The next visit leads with his most played album, whatever this one showed.
         Self.kept[name] = (own.flatMap { o in o.url.map { ArtRef(artist: name, album: o.album, url: $0) } } ?? cover, story)
         if Self.keptMore.count > 120 { Self.keptMore.removeAll() }
         Self.keptMore[name] = More(info: info, theirs: theirs, mine: mineOnTheirs, similar: Self.keptMore[name]?.similar,
                                    lead: own?.url != nil ? "the one you play most" : lead)
-        // Similar artists, his plays of each and their covers, shown together (under the fold in every posture: the page never waits for them).
+        // Similar artists, his plays of each and their covers, shown together.
         let counts = await HistoryDB.reader.playsOf(artists: i.similar.map(\.name))
         var sim = i.similar.prefix(14).map { Entry(kind: .artists, artist: $0.name, album: "", track: "", plays: counts[$0.name.lowercased()] ?? 0) }
         for k in sim.indices {
@@ -898,11 +771,10 @@ struct AlbumPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .album, artist: artist, album: album, image: image))) { EmptyView() }
         } rest: {
-            TidePlace(story: story, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil, entrance: 8)
+            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(ref)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(ref) != nil).enters(8) }
             // The songs once, in the order they will keep: the album's own when Last.fm has said it (the list landed in his
             // order, Second Nature, Neon Rain, and turned into the album's, Seventeen, Rooftops; run 185, second review 4).
-            // (Unseen, they change to that order at once; the change faded, and both orders stood over each other: run 276, tap-bare 40.10.)
-            tracks(ref).animation(nil, value: infoIn).enters(9).waits(for: allIn)
+            tracks(ref).enters(9).waits(for: allIn)
             AfterTurn {
             Group {
             if let info, info.wiki != nil || !info.tags.isEmpty {
@@ -978,32 +850,23 @@ struct AlbumPage: View {
         // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
         if info == nil { let k = await AlbumInfo.load(artist: artist, album: album, keptOnly: true); if k.listeners != nil { info = k; infoIn = true } }
         async let st = HistoryDB.pages.story(artist: artist, album: album, median: LengthFill.shared.median)
-        let infoTask = Task.detached(priority: .userInitiated) { [artist, album] in await AlbumInfo.load(artist: artist, album: album) }
+        async let inf = AlbumInfo.load(artist: artist, album: album)
         if let u = await HistoryDB.pages.artURL(artist, album) { image = u }
         let story0 = await st
         guard !Task.isCancelled else { return }
         // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
         // set at once so the turn-in's picture already has them (run 110).
-        // Set in one step: each part of it fades in by itself (Enters, WaitsFor), and what decides where things stand never glides.
-        // In an animation the whole page slid to its new places under parts already fading in (run 263, a song never played, folded).
-        let told = { (i: AlbumInfo) in
+        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { story = story0 } } else { story = story0 }
+        Self.kept[artist.lowercased() + "|" + album.lowercased()] = story0
+        PushTurn.shared.pageReady()
+        let i = await inf
+        await afterPush(opened)
+        guard !Task.isCancelled else { return }
+        withAnimation(.linear(duration: W8.fadeIn)) {
             // An answer that didn't come never takes the place of one that was kept.
             if i.listeners != nil || info == nil { info = i }
             if image == nil { image = i.image }
             infoIn = true
-        }
-        // Last.fm's part with it if it is as quick (PushTurn.soon); else faded in after the push.
-        let quick = infoIn ? nil : await PushTurn.shared.soon(infoTask)
-        guard !Task.isCancelled else { return }
-        story = story0
-        if let quick { told(quick) }
-        Self.kept[artist.lowercased() + "|" + album.lowercased()] = story0
-        PushTurn.shared.pageReady()
-        let i = await infoTask.value
-        if quick == nil {
-            await afterPush(opened)
-            guard !Task.isCancelled else { return }
-            withAnimation(.linear(duration: W8.fadeIn)) { told(i) }
         }
         if i.listeners != nil {
             if Self.keptInfo.count > 200 { Self.keptInfo.removeAll() }
@@ -1025,22 +888,10 @@ struct TrackPage: View {
     @State private var infoIn: Bool
     @State private var similarIn: Bool
     @State private var late = false
-    @State private var said = false
-    // Under the tide, in the order they stand (PartOrder).
-    private enum Part: Hashable { case about, similar, ways }
-    @State private var order = PartOrder<Part>()
-    private var there: [Part] {
-        var p: [Part] = []
-        if let info, info.summary != nil || !info.tags.isEmpty { p.append(.about) }
-        if !similar.isEmpty { p.append(.similar) }
-        return p + [.ways]
-    }
-    // Last.fm's figures were still out when the phone's own came: their places stay, whatever it answers.
-    @State private var apart = false
     // What the last visit found: opened again, the page is whole in its first frame.
     struct Kept { var story: Story?; var info: TrackInfo?; var similar: [Entry]? }
     @MainActor static var kept: [String: Kept] = [:]
-    static func key(_ s: Scrobble) -> String { s.artist.lowercased() + "|" + s.title.lowercased() }
+    private static func key(_ s: Scrobble) -> String { s.artist.lowercased() + "|" + s.title.lowercased() }
     init(s: Scrobble) {
         self.s = s
         let k = Self.kept[Self.key(s)]
@@ -1053,8 +904,7 @@ struct TrackPage: View {
     var body: some View {
         // From the top down (Arrival): the words wait for his tide's place to be settled, the songs like it for the words,
         // the ways out for all of them, so the two buttons are drawn once, where they stay.
-        // (The tide has its place kept once the page has named its places: it holds nothing up any longer.)
-        let storyIn = story != nil || late || said
+        let storyIn = story != nil || late
         let aboutIn = storyIn && (infoIn || late)
         let allIn = aboutIn && (similarIn || late)
         // As the album page: the artist's photo, else the cover's own colours.
@@ -1063,14 +913,10 @@ struct TrackPage: View {
             // Press and hold the page's head: its menu, "pin to start" (12-08: pinned from the thing's own menu, never a button).
             .pinsToStart(.page(PinRef(kind: .track, artist: s.artist, album: s.album, title: s.title, image: StandInRule.pinImage(s.image, standIn: s.standIn)))) { EmptyView() }
         } rest: {
-            TidePlace(story: story, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil, entrance: 8)
-            // With the page, not after it: half a second later it was a third arrival.
-            WithTurn {
-            ForEach(order.order(there), id: \.self) { part in
-            switch part {
-            case .about:
+            if let st = story, st.plays > 0 { YourTide(story: st, tint: ArtStore.shared.palette(s.art)?.vivid.color ?? S.accent, known: ArtStore.shared.palette(s.art) != nil).enters(8) }
+            AfterTurn {
             Group {
-            if let info {
+            if let info, info.summary != nil || !info.tags.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "about")
                     if let w = info.summary { AboutText(text: w) }
@@ -1082,39 +928,31 @@ struct TrackPage: View {
             }
             }
             .waits(for: storyIn)
-            case .similar:
+            Group {
+            if !similar.isEmpty {
                 VStack(alignment: .leading, spacing: S.head) {
                     SectionHead(text: "like this")
                     VStack(spacing: 0) { ForEach(similar) { e in EntryRow(e: e, showRank: false, context: "like", trailing: e.plays > 0 ? nil : "new") } }
                 }
                 .padding(.horizontal, S.margin)
+            }
+            }
             .waits(for: aboutIn)
-            case .ways:
             WaysOut(what: .song, artist: s.artist, title: s.title, lastfm: (info?.url ?? s.url).flatMap(URL.init(string:))).padding(.horizontal, S.margin)
                 .waits(for: allIn)
             }
-            }
-            .onChange(of: there) { _, t in order.add(t) }
-            }
         }
-        .environment(\.placesSaid, said)
         .task(id: s.id) { await load() }
-        .task(id: s.id) {
-            guard await Arrival.stood() else { return }
-            // Named only once the phone's own answer is in: a song never played has three figures, not six, and no tide, and the
-            // six it had named moved into three (run 263). Never waited for longer than the page's patience.
-            while story == nil, !late { try? await Task.sleep(nanoseconds: 30_000_000); if Task.isCancelled { return } }
-            if story == nil || !infoIn { Arrival.fade { said = true } }
-        }
-        .task(id: s.id) { try? await Task.sleep(nanoseconds: Arrival.patience); if !late { Arrival.fade { order.close(there); late = true } } }
+        .task(id: s.id) { try? await Task.sleep(nanoseconds: Arrival.patience); if !late { Arrival.fade { late = true } } }
         .onReceive(NotificationCenter.default.publisher(for: PullRefresh.name)) { _ in Task { await load() } }
     }
     // Everyone's listeners and the song's length, from Last.fm. Never a dash that stays (they read "–" until the answer, and
     // for good when Last.fm had neither or didn't answer): while the answer is awaited their two places are kept, empty,
     // so nothing moves when the figures come; once it is in, a figure it doesn't have is not on the page.
     private var worldFigures: [(String, String)] {
+        let waiting = !infoIn
         let l = info?.listeners.map(compact), d = info?.duration.map { String(format: "%d:%02d", $0 / 60, $0 % 60) }
-        return [Slot.of(l, "listeners", known: infoIn, held: apart || said), Slot.of(d, "length", known: infoIn, held: apart || said)].compactMap { $0 }
+        return [l.map { ($0, "listeners") } ?? (waiting ? (" ", " ") : nil), d.map { ($0, "length") } ?? (waiting ? ("  ", "  ") : nil)].compactMap { $0 }
     }
     private var titles: some View {
         VStack(alignment: .leading, spacing: S.pair) {
@@ -1170,47 +1008,28 @@ struct TrackPage: View {
         // What Last.fm said last time, in the first frame (any age; the fresh answer replaces it in place, 12-09).
         if info == nil, let k = await TrackInfo.load(s, keptOnly: true) { info = k; infoIn = true }
         async let st = HistoryDB.pages.story(artist: s.artist, track: s.title, median: LengthFill.shared.median)
-        let infoTask = Task.detached(priority: .userInitiated) { [s] in await TrackInfo.load(s) }
-        // The songs like it, his plays of each and their covers.
-        let likeTask = Task.detached(priority: .userInitiated) { [s] in
-            var sim = await TrackInfo.similar(s)
-            for k in sim.indices {
-                let n = await HistoryDB.reader.playsOf(artist: sim[k].artist, tracks: [sim[k].track])[sim[k].track.lowercased()] ?? 0
-                var e = Entry(kind: .tracks, artist: sim[k].artist, album: "", track: sim[k].track, plays: n, image: sim[k].image)
-                if e.image == nil, let c = await HistoryDB.reader.cover(of: e.artist) { e = e.with(album: c.album, image: c.url) }
-                sim[k] = e
-            }
-            return Array(sim.prefix(8))
-        }
+        async let inf = TrackInfo.load(s)
         let story0 = await st
         guard !Task.isCancelled else { return }
         // Faded in (WinJS fadeIn) if it lands after the page has turned in (run 105: the figures popped at 25.35 s); before,
         // set at once so the turn-in's picture already has them (run 110).
-        // Set in one step: each part of it fades in by itself (Enters, WaitsFor), and what decides where things stand never glides.
-        // In an animation the whole page slid to its new places under parts already fading in (run 263, a song never played, folded).
-        // An answer that didn't come never takes the place of one that was kept.
-        let told = { (i: TrackInfo?) in if i != nil || info == nil { info = i }; infoIn = true }
-        // Last.fm's part with it if it is as quick (PushTurn.soon), the songs like it too; else faded in after the push.
-        let quick = infoIn ? nil : await PushTurn.shared.soon(infoTask)
-        let quickLike = similarIn || (quick == nil && !infoIn) ? nil : await PushTurn.shared.soon(likeTask)
-        guard !Task.isCancelled else { return }
-        story = story0
-        if let quick { told(quick) } else if !infoIn { apart = true }
-        if let quickLike { similar = quickLike; similarIn = true }
+        if TurnState.shared.quiet { withAnimation(.linear(duration: W8.fadeIn)) { story = story0 } } else { story = story0 }
         PushTurn.shared.pageReady()
-        let info0 = await infoTask.value
-        if quick == nil {
-            await afterPush(opened)
-            guard !Task.isCancelled else { return }
-            withAnimation(.linear(duration: W8.fadeIn)) { told(info0) }
-        }
-        if let d = info0?.duration { await HistoryDB.shared.keepLengths([(s.artist, s.title, d)]) }
-        let sim = await likeTask.value
+        let info0 = await inf
+        await afterPush(opened)
         guard !Task.isCancelled else { return }
-        if quickLike == nil {
-            await TurnState.settled()
-            withAnimation(.linear(duration: W8.fadeIn)) { similar = sim; similarIn = true }
+        // An answer that didn't come never takes the place of one that was kept.
+        withAnimation(.linear(duration: W8.fadeIn)) { if info0 != nil || info == nil { info = info0 }; infoIn = true }
+        if let d = info0?.duration { await HistoryDB.shared.keepLengths([(s.artist, s.title, d)]) }
+        var sim = await TrackInfo.similar(s)
+        for k in sim.indices {
+            let n = await HistoryDB.reader.playsOf(artist: sim[k].artist, tracks: [sim[k].track])[sim[k].track.lowercased()] ?? 0
+            var e = Entry(kind: .tracks, artist: sim[k].artist, album: "", track: sim[k].track, plays: n, image: sim[k].image)
+            if e.image == nil, let c = await HistoryDB.reader.cover(of: e.artist) { e = e.with(album: c.album, image: c.url) }
+            sim[k] = e
         }
+        guard !Task.isCancelled else { return }
+        withAnimation(.linear(duration: W8.fadeIn)) { similar = Array(sim.prefix(8)); similarIn = true }
         if Self.kept.count > 200 { Self.kept.removeAll() }
         Self.kept[Self.key(s)] = Kept(story: story, info: info, similar: similar)
     }

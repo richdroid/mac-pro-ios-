@@ -392,6 +392,8 @@ film_once() {
       # Two swipes, the second begun a fifth of a second after the first has been let go: it must never be thrown back.
       side2) $D "$DEVICE" drag 0.8 ${Y:-0.75} 0.2 ${Y:-0.75} 0.2 || echo "drag failed"; sleep 0.2; $D "$DEVICE" drag 0.8 ${Y:-0.75} 0.2 ${Y:-0.75} 0.2 || echo "drag failed";;
       sideback2) $D "$DEVICE" drag 0.2 ${Y:-0.75} 0.8 ${Y:-0.75} 0.2 || echo "drag failed"; sleep 0.2; $D "$DEVICE" drag 0.2 ${Y:-0.75} 0.8 ${Y:-0.75} 0.2 || echo "drag failed";;
+      # Several touches by one quick finger: quick=X,Y+GAP,X,Y+GAP,X1,Y1,X2,Y2 (lfm-dh-arm.py, DH_THEN).
+      quick) xy=${arg%%+*}; DH_THEN=${arg#*+} $D "$DEVICE" touch ${xy%,*} ${xy#*,} 0.05 || echo "quick failed";;
       # Back by a slow drag from the edge, held most of the way across before it's let go.
       edgeslow) $D "$DEVICE" drag ${EX:-0.01} 0.5 0.85 0.5 2.5 || echo "drag failed";;
       # Closed and opened again, as he does: the second opening is the one that must be whole in its first frame.

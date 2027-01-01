@@ -166,6 +166,13 @@ struct ChartHit: Sendable {
     }
     // The chart he is on.
     var entries: [Entry] { kept(period, kind).hit?.entries ?? [] }
+    // Counted, and nothing was played.
+    func known(empty p: Period, _ k: Kind) -> Bool { kept(p, k).hit.map { $0.entries.isEmpty } ?? false }
+    // The chart, waited for while it is being counted (5 s; the share key's own patience).
+    func counted(_ p: Period, _ k: Kind) async -> ChartHit? {
+        for _ in 0..<100 where kept(p, k).hit == nil { try? await Task.sleep(nanoseconds: 50_000_000) }
+        return kept(p, k).hit
+    }
     private func fresh(_ ck: String) -> Bool { charts[ck].map { $0.hit != nil && $0.made == generation } ?? false }
     private var any: Bool { charts.values.contains { $0.hit != nil } }
 
@@ -462,10 +469,7 @@ struct ChartsTab: View {
                                 }
                                 .zIndex(2)
                                 // (The kinds take what the two keys leave and step down a size where that is short; Segments.)
-                                HStack(spacing: 0) {
-                                    KindPicker()
-                                    HStack(spacing: S.gap) { ReportKey(height: 34); ChartShareKey(height: 34) }.layoutPriority(1)
-                                }
+                                FlatKeys()
                             }
                             .zIndex(2)
                             .padding(.horizontal, S.margin)
@@ -534,23 +538,35 @@ private struct ChartsKeys: View {
     let world: Bool
     @Binding var stacked: Bool
     var body: some View {
+        // (Both read here and handed down: a view inside a ViewThatFits can miss the word of a change; ChartShareKey.)
+        let m = ChartsModel.shared, kind = m.kind, some = !m.known(empty: m.period, kind)
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: S.gap) { KindPicker(); keys(24) }
-            VStack(alignment: .leading, spacing: S.pair * 2) { KindPicker(); ViewThatFits(in: .horizontal) { keys(24); keys(16) } }
+            HStack(spacing: S.gap) { KindPicker(kind: kind); keys(24, some) }
+            VStack(alignment: .leading, spacing: S.pair * 2) { KindPicker(kind: kind); ViewThatFits(in: .horizontal) { keys(24, some); keys(16, some) } }
         }
         // Which form it took, by its height (two rows stand ~92 pt, one 44): the pivot sizes its accessory from it.
         .onGeometryChange(for: Bool.self) { $0.size.height > 64 } action: { if stacked != $0 { stacked = $0 } }
         .clearOfBox()
         .padding(.horizontal, S.margin)
     }
-    private func keys(_ side: CGFloat) -> some View {
-        HStack(spacing: S.gap) { AnyTimeKey(side: side); ReportKey(world: world, side: side); ChartShareKey(world: world, side: side) }
+    private func keys(_ side: CGFloat, _ some: Bool) -> some View {
+        HStack(spacing: S.gap) { AnyTimeKey(side: side); ReportKey(world: world, side: side); ChartShareKey(world: world, some: some, side: side) }
+    }
+}
+// Open flat, under the stretch's drop-down.
+private struct FlatKeys: View {
+    var body: some View {
+        let m = ChartsModel.shared, kind = m.kind
+        HStack(spacing: 0) {
+            KindPicker(kind: kind)
+            HStack(spacing: S.gap) { ReportKey(height: 34); ChartShareKey(some: !m.known(empty: m.period, kind), height: 34) }.layoutPriority(1)
+        }
     }
 }
 private struct KindPicker: View {
-    private var m: ChartsModel { ChartsModel.shared }
+    let kind: Kind
     var body: some View {
-        Segments(items: Kind.allCases, selection: Binding(get: { m.kind }, set: { m.kind = $0 }), fill: true) { $0.name }
+        Segments(items: Kind.allCases, selection: Binding(get: { kind }, set: { ChartsModel.shared.kind = $0 }), fill: true) { $0.name }
     }
 }
 // Words only, lowercase, regular (fidelity-audit-1214 F10/F18: the narrow form was an SF calendar glyph).

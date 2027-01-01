@@ -50,7 +50,6 @@ final class ArtStore: @unchecked Sendable {
     private var palettes: [String: Palette] = [:]
     private var tones: [String: [UInt8]] = [:]
     private var tonesDue = false
-    private var gone: Set<String> = []
     private var itunes: [String: String] = [:]   // key → artwork URL, or "" when the store has none
     private var links: [String: String] = [:]    // key → the album on Apple Music
     private var itunesNext = Date.distantPast
@@ -82,15 +81,6 @@ final class ArtStore: @unchecked Sendable {
     // How much of it to keep decoded (MemoryBudget): lowered, what is over goes at once.
     func keep(megabytes: Int) { images.totalCostLimit = megabytes * 1024 * 1024 }
 
-    // Whether it is known that no picture will come for it: no address of its own, and the store asked before and without one.
-    func none(_ ref: ArtRef) -> Bool {
-        ref.isPhoto || LastFM.shared.mock || lock.withLock { itunes[ref.key]?.isEmpty ?? false }
-    }
-    // The covers asked for since the app opened that did not come. A page opened from a row whose cover is lost starts on the
-    // same colour as the row: each view found out for itself, so the cover flew in grey and then turned (run 277, tap-bare
-    // 34.88 to 35.12). It is still asked for again, and forgotten here when it comes.
-    func lost(_ ref: ArtRef) -> Bool { lock.withLock { gone.contains(ref.key) } }
-    func lost(_ ref: ArtRef, _ is_: Bool) { lock.withLock { if is_ { _ = gone.insert(ref.key) } else { gone.remove(ref.key) } } }
     // Only what's in memory: for a view's first frame, so a cover seen before is there at once, never faded in again.
     func cached(_ ref: ArtRef, px: Int) -> CGImage? { images.object(forKey: "\(ref.key)@\(px)" as NSString)?.image }
     // The largest other size of it already decoded (the sizes the app draws covers at), for a first frame.
@@ -351,10 +341,10 @@ final class ArtStore: @unchecked Sendable {
         case tinted(Palette.RGB)         // now playing over the artist's photo: the photo in the cover's colour
         var tag: String {
             switch self {
-            // (3: a cover's shapes softened away too; the looks kept on disk before are not used. duo 4: its light places held down for the quiet words.)
-            case .muted: return "muted3"
-            case .duotone: return "duo4"
-            case .tinted(let c): return String(format: "duo4-%02x%02x%02x", Int(c.r * 255), Int(c.g * 255), Int(c.b * 255))
+            // (2: the lettering taken out and bright pictures held down, 12-23; the looks kept on disk before are not used.)
+            case .muted: return "muted2"
+            case .duotone: return "duo2"
+            case .tinted(let c): return String(format: "duo2-%02x%02x%02x", Int(c.r * 255), Int(c.g * 255), Int(c.b * 255))
             }
         }
     }
@@ -384,14 +374,13 @@ final class ArtStore: @unchecked Sendable {
                     "inputRVector": CIVector(x: c.r, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: c.g, z: 0, w: 0),
                     "inputBVector": CIVector(x: 0, y: 0, z: c.b, w: 0)])
             // Now playing's words lie straight on it: a yellow or white cover's colour is held down as well.
-            ci = Self.quieted(Self.capped(ci, context: context, luma: Self.groundLuma * 0.85), context: context)
+            ci = Self.capped(ci, context: context, luma: Self.groundLuma * 0.85)
         }
         guard let out = context.createCGImage(ci, from: ci.extent).map(Self.ready) else { return nil }
         images.setObject(CGImageBox(out), forKey: "\(ref.key)@\(t.tag)" as NSString, cost: out.bytesPerRow * out.height)
         let m = NSMutableData()
         if let dest = CGImageDestinationCreateWithData(m, "public.jpeg" as CFString, 1, nil) {
-            // (A soft field shows the squares of a JPEG that a photo hides.)
-            CGImageDestinationAddImage(dest, out, [kCGImageDestinationLossyCompressionQuality: ref.isPhoto ? 0.85 : 0.96] as CFDictionary)
+            CGImageDestinationAddImage(dest, out, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
             if CGImageDestinationFinalize(dest) { try? (m as Data).write(to: disk, options: .atomic) }
         }
         return out
@@ -399,10 +388,8 @@ final class ArtStore: @unchecked Sendable {
     // A cover for a ground, its title gone (12-23, thing 2: "Tender Horizons" stood readable behind Home's title, "rizons"
     // behind Back on every hub). No blur, which he turned down on 11-25: every stroke thinner than about 4 % of the cover is
     // closed over with what's round it (openings and closings in growing steps, so a letter goes before its neighbours can
-    // run together). Then the shapes' own edges: a cover with a hard square in it stood behind Home's title as a purple block
-    // with a straight side (run 256, upright), so what is left is softened over a ninth of its side, colour fields with no
-    // line anywhere, as an artist's page has them (Calm). Half size (it only ever lies under a wash), once per cover, off the
-    // main thread, shared by both looks.
+    // run together), and the shapes and colours of the picture stay where they were, with their edges. Tried on the mock's 80
+    // covers. Half size (it only ever lies under a wash), once per cover, off the main thread, shared by both looks.
     private func calm(_ ref: ArtRef, _ img: CGImage) -> CGImage {
         let key = "\(ref.key)@calm" as NSString
         if let c = images.object(forKey: key)?.image { return c }
@@ -417,8 +404,7 @@ final class ArtStore: @unchecked Sendable {
                 .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: r * 2])
                 .applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: r])
         }
-        // (Its own sides held out past themselves, or the softening would darken them.)
-        ci = ci.cropped(to: e).clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 56 * unit]).cropped(to: e)
+        ci = ci.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 2.5 * unit]).cropped(to: e)
         let context = lock.withLock { self.context }
         guard let out = context.createCGImage(ci, from: e) else { return img }
         images.setObject(CGImageBox(out), forKey: key, cost: out.bytesPerRow * out.height)
@@ -439,26 +425,6 @@ final class ArtStore: @unchecked Sendable {
             "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
             "inputBVector": CIVector(x: 0, y: 0, z: k, w: 0)])
     }
-    // Its light places held down as well, not only its mean: over a light cover the figures' captions and the names of the pages
-    // beside were 2 or 3 to 1 (QuietGroundRule).
-    private static func quieted(_ img: CIImage, context: CIContext) -> CIImage {
-        let n = 24, e = img.extent
-        guard e.width > 1, e.height > 1 else { return img }
-        let small = img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: CGFloat(n) / e.height, kCIInputAspectRatioKey: e.height / e.width])
-        var px = [UInt8](repeating: 0, count: 4 * n * n)
-        context.render(small, toBitmap: &px, rowBytes: 4 * n, bounds: CGRect(x: 0, y: 0, width: n, height: n), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-        let values = (0..<n * n).map { i -> Double in
-            // As light as a grey of this value.
-            let l = NowTileRule.light((Double(px[i * 4]) / 255, Double(px[i * 4 + 1]) / 255, Double(px[i * 4 + 2]) / 255))
-            return l <= 0.0031308 ? l * 12.92 : 1.055 * pow(l, 1 / 2.4) - 0.055
-        }
-        let k = CGFloat(QuietGroundRule.keeps(values))
-        guard k < 1 else { return img }
-        return img.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: k, w: 0)])
-    }
     func cachedBackdrop(_ ref: ArtRef) -> CGImage? { images.object(forKey: "\(ref.key)@backdrop2" as NSString)?.image }
 }
 
@@ -472,25 +438,16 @@ struct TreatedArt: View {
         self.ref = ref; self.treat = treat
         _img = State(initialValue: ArtStore.shared.treatedCached(ref, treat))
     }
-    // What the look is laid over for the moment before the baked one is in: a photo in its smallest size; a cover as its
-    // fields of colour alone (Calm), or those its name stands for, never its shapes (its 96 px copy had their edges).
-    @ViewBuilder private var stand: some View {
-        if ref.isPhoto { ArtView(ref, px: 96, corner: 0) }
-        else if let c = Calm.ready(ref) { Image(decorative: c.image, scale: 1).resizable().interpolation(.high) }
-        else {
-            let p = ArtStore.shared.palette(ref) ?? Palette.from(name: ref.artist + ref.album)
-            LinearGradient(colors: [p.vivid.color, p.deep.color], startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
-    }
     @ViewBuilder private var fallback: some View {
         switch treat {
-        case .muted: stand.saturation(0.6)
+        // Its smallest size, too soft for a title to be read, for the moment before the baked one is in.
+        case .muted: ArtView(ref, px: 96, corner: 0).saturation(0.6)
         case .duotone, .tinted:
             let v: Color = {
                 if case .tinted(let c) = treat { return c.color }
                 return (ArtStore.shared.palette(ref) ?? Palette.from(name: ref.artist + ref.album)).vivid.color
             }()
-            stand.grayscale(1).colorMultiply(v.mix(with: .white, by: 0.15))
+            ArtView(ref, px: 96, corner: 0).grayscale(1).colorMultiply(v.mix(with: .white, by: 0.15))
         }
     }
     var body: some View {
@@ -562,8 +519,6 @@ struct ArtView: View {
     // (run 39: the grey disc showed through as the hero's cover changed).
     @State private var under: CGImage?
     @State private var turn = 0
-    // The one that was asked for and never came.
-    @State private var lost: ArtRef?
     // On a tile's face no stand-in is drawn: the tile's own colour and sign stand under it until the picture is here
     // (TileCover, TileStandRule), which is told when it comes and when it goes.
     var stand = true
@@ -573,13 +528,11 @@ struct ArtView: View {
         // Its first frame from any size of this picture already decoded (a row's small cover), never the stand-in: an
         // artist page opened on a pink disc that the real cover replaced a moment later (gate on build 83). The full size
         // fades in over it once it's here.
-        let known = ArtStore.shared.cached(ref, px: px) ?? ArtStore.shared.cachedNear(ref, px: px)
-        _image = State(initialValue: known)
-        _lost = State(initialValue: known == nil && ArtStore.shared.lost(ref) ? ref : nil)
+        _image = State(initialValue: ArtStore.shared.cached(ref, px: px) ?? ArtStore.shared.cachedNear(ref, px: px))
     }
     var body: some View {
         ZStack {
-            if under == nil, stand { Stand(ref: ref, none: CoverStandRule.named(address: ref.url != nil, none: ref.url == nil && ArtStore.shared.none(ref), failed: lost == ref)) }
+            if under == nil, stand { Stand(ref: ref) }
             if let under { Image(decorative: under, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill) }
             if let image {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
@@ -609,12 +562,8 @@ struct ArtView: View {
             ArtWait.end(wait)
             // (The wait outlived the view, or its picture is another by now: that one's own task sets it.)
             if Task.isCancelled { return }
-            ArtStore.shared.lost(ref, got == nil)
-            if let i = got { if lost != nil { lost = nil }; swap(to: i, from: had) }
-            else {
-                if had != nil { shown?(false) }
-                if had != nil || lost != ref { withAnimation(.linear(duration: W8.fadeOut)) { image = nil; lost = ref } }
-            }
+            if let i = got { swap(to: i, from: had) }
+            else if had != nil { shown?(false); withAnimation(.linear(duration: W8.fadeOut)) { image = nil } }
         }
     }
     // A first picture fades in over the stand-in (a late value: 250 ms, linear; animation-sources A38, B17); a later one
@@ -632,16 +581,9 @@ struct ArtView: View {
     }
     struct Stand: View {
         let ref: ArtRef
-        // Whether none will come. Until that is known its place is the plain ground (Windows Phone's chrome): the colour made
-        // from a name is not the cover's, and a list whose covers were a moment behind it stood in blues and greens that then
-        // turned into other pictures (run 267, tap-artist-portrait 14.80 to 15.20).
-        let none: Bool
         var body: some View {
-            if none { named } else { Rectangle().fill(S.chrome) }
-        }
-        private var named: some View {
             let p = Palette.from(name: ref.artist + ref.album)
-            return ZStack {
+            ZStack {
                 LinearGradient(colors: [p.vivid.color.opacity(0.85), p.deep.color], startPoint: .topLeading, endPoint: .bottomTrailing)
                 // No picture: the name on its own colour, as Windows Phone's music and people tiles stood without one (12-23,
                 // thing 7: "never a disc"). Only once it's known there is none to come (no address), so a list whose covers

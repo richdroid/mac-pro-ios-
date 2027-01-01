@@ -62,7 +62,7 @@ struct Opens<C: View>: View {
             if PinMenu.shared.swallowsTap() { return }
             // A pan's lift opens nothing (run 140 whole-app review, blocker 2: on a slow host a pan pushed an album), nor a
             // hold's whose menu is on its way; a lift before the menu was due is the tap (TouchClock.liftIsHolds).
-            if TouchClock.shared.pans || TouchClock.shared.liftIsHolds() { return }
+            if TouchClock.shared.swiped || TouchClock.shared.liftIsHolds() { return }
             if case .artist(let a) = route, let seed { Seed.art[a] = seed }
             if case .album(let a, let l) = route, let seed, seed.url != nil { Seed.art[a + "|" + l] = seed }
             // The row itself lifts out as the page grows in (continuum, LFMTransit.swift).
@@ -547,17 +547,12 @@ struct WaysOut: View {
 struct FigureGrid: View {
     let items: [(String, String)]
     var size: CGFloat = WP.pt(30)
-    // The widest label it will have once everything in it is known: the columns are chosen for that one from the start, so a
-    // grid still waiting for its figures stands three across and two deep exactly where the filled one will (run 255, a song's
-    // page folded: three across as it waited, two once filled, and all under it moved).
-    var typical = ""
     @Environment(\.entranceIndex) private var entrance
     var body: some View {
         // A column is as wide as the longest figure needs, allowing it to shrink to 72 % (Figure's own limit is 70 %),
         // so no figure is ever cut short ("Mar 14, 20…" open flat, run 12).
-        // (A date is the longest a story's grid has: counted from the start, too.)
-        let longest: Int = max(typical.isEmpty ? 0 : 12, items.map { $0.0.count }.max() ?? 3)
-        let label: Int = max(typical.count, items.map { $0.1.count }.max() ?? 5)
+        let longest: Int = items.map { $0.0.count }.max() ?? 3
+        let label: Int = items.map { $0.1.count }.max() ?? 5
         // Room for the longest label too ("of your 1,077 artists" was cut open flat, run 16).
         let need: CGFloat = max(84, (CGFloat(longest) * size * 0.46 + 4) * 0.72, CGFloat(label) * 7.4 + 4)
         // The columns chosen from the width offered, in the same layout pass: the grid measured its own width and laid
@@ -676,7 +671,6 @@ struct Page<C: View>: View {
     @ViewBuilder let content: () -> C
     @Environment(\.paneLayout) private var paned
     @State private var restBox = RestInsets()
-    @State private var restWhole = RestInsets("page")
     // A plain page of its own (search, a report, tags, the date picker, a biography) cuts what scrolls under Back's row
     // itself; a page that says `scrolled` is cut by whoever holds it (PageLayout, the any-time page), over both its panes.
     @State private var beneath = false
@@ -684,14 +678,12 @@ struct Page<C: View>: View {
     var body: some View {
         if capsRow && scrolled == nil { page.modifier(BarFade(on: beneath)) } else { page }
     }
-    // A page alone in the window, or one pane of two (whose sides are its own).
-    private var box: RestInsets { paned ? restBox : restWhole }
     private var page: some View {
         GeometryReader { g in
             // As a pivot's page does: the scroll runs on under the side bars (the rail open flat, the side tabs folded),
             // the content padded clear of them, and the bleed said, so a strip reaches the screen's edge. Inside the safe
             // area the scroll clipped it at an invisible line short of the rail (run 49 gate: comebacks on Discover).
-            let read = box.read(g), rest = read.insets, foot = read.foot
+            let rest = restBox.read(g.safeAreaInsets)
             let side = (leading: rest.leading, trailing: rest.trailing)
             // Folded and upright (WP7) the page runs under the side strip; open flat and sideways (W8, the strip a narrow
             // column beside two panes) it stays clear of it: there Back sat over the right pane's figures (run 129, open flat).
@@ -702,8 +694,8 @@ struct Page<C: View>: View {
             // WP7's top: the page starts at the top margin, or right under Back's row when the bar runs across the top;
             // never a bar's height lower (Richard, 2026-11-25). The page's own small capitals sit S.head into it.
             let first: CGFloat = capsRow && TopBar.across() != nil
-                ? TopBar.caps(top: rest.top, height: PageCaps.height, pushed: true).y
-                : TopBar.across().map { $0.maxY - 4 } ?? (TopBar.caps(top: rest.top, height: 0, pushed: true).y - 4)
+                ? TopBar.caps(top: g.safeAreaInsets.top, height: PageCaps.height, pushed: true).y
+                : TopBar.across().map { $0.maxY - 4 } ?? (TopBar.caps(top: g.safeAreaInsets.top, height: 0, pushed: true).y - 4)
             ScrollViewReader { proxy in
                 WPScroll(keep: keep) {
                     // A capsRow page's top marker lies over its content, not above it: as a row of its own the stack's
@@ -720,12 +712,12 @@ struct Page<C: View>: View {
                         .overlay(alignment: .top) { if capsRow { Color.clear.frame(height: 0).id("top") } }
                 }
                 .contentMargins(.top, max(0, first), for: .scrollContent)
-                .contentMargins(.bottom, foot, for: .scrollContent)
+                .contentMargins(.bottom, Win.foot(g), for: .scrollContent)
                 .ignoresSafeArea(.container, edges: [.horizontal, .top])
                 // No mask: scrolled up beside the clock and Back a page passes under them whole, as iOS has it. Cut out of the
                 // strip's box, a cover lost its corner (run 251) and a graph a square (run 246), and the mask was an offscreen
                 // pass in every frame. What rests there stays clear of the box by itself (RestTop).
-                .padding(.bottom, -foot)
+                .padding(.bottom, -Win.foot(g))
                 // Only at a real edge of the screen: open flat a page is a pane and its edge the seam (Richard, 11-26).
                 .scrollIndicators(paned || side.trailing > 0 ? .hidden : .automatic)
                 .onScrollPhaseChange { _, new in Store.shared.scrolling = new != .idle }
@@ -752,7 +744,6 @@ struct Page<C: View>: View {
             .environment(\.stripInset, under)
             .environment(\.capsTravel, capsRow && TopBar.across() != nil ? caps : nil)
         }
-        .watched(box)
     }
 }
 

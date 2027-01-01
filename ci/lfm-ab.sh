@@ -134,9 +134,22 @@ ab_charts() {
     Y=0.6 STEPS="side:9 side:2 side:2 side:2 sideback:2 sideback:2" film charts-pivot-$b$i$s $d 22 -tab 1
     STEPS="aim=row1:9 tap=$back:4 aim=row2:4 tap=$back:4 shot:3" film charts-album-$b$i$s $d 28 -tab 1
     STEPS="aim=chart-report:9 tap=$back:4 aim=any-time:4 tap=$back:3 shot:4" film charts-report-$b$i$s $d 28 -tab 1
+    STEPS="aim=any-time:9 slow:3 aim=range-from,0.4,0.67:2 tap=$back:4 tap=$back:4 shot:3" film charts-date-$b$i$s $d 30 -tab 1
+    STEPS="fling:9 aim=tile-charts,0.25,0.7:2 tap=$back:5 aim=tile-charts,0.25,0.7:4 shot:4" film charts-home-$b$i$s $d 30 -hub home
     done
     python3 ci/lfm-ab-charts.py dist > ab-results.txt; ab_charts_publish
   done
+  # The sheet open flat, where the build before had its one share key: a still, to see where its actions stand.
+  [ $p = folded ] || return 0
+  flat
+  for b in A B; do ab_app $b; hitches clear
+    xcrun simctl launch "$DEVICE" $APP -launchLog YES -tab 1 > /dev/null; sleep 14
+    xcrun simctl io "$DEVICE" screenshot --display=3 dist/lfm-ab-ready-flat-$b.png
+    if [ $b = A ]; then $D "$DEVICE" touch 0.389 0.624 0.05; else $D "$DEVICE" touch $(aim_at flat share-chart) 0.05; fi; sleep 8
+    xcrun simctl io "$DEVICE" screenshot --display=3 dist/lfm-ab-ready-flat-sheet-$b.png
+    xcrun simctl terminate "$DEVICE" $APP
+  done
+  ab_charts_publish
 }
 ab_charts_publish() {
   { echo "$GITHUB_SHA ab run $GITHUB_RUN_NUMBER $AB charts $CHARTS"; cat ab-results.txt; } > ab.txt

@@ -34,10 +34,10 @@ films_charts_choose() {
 # before it has rested, and four choices faster than that rest; again with every cover four seconds late, so covers come to
 # rows that have moved on. $1: the posture's end of the name, $2 the display, $3 the kinds' line, $4 to $6 where each kind is.
 films_charts_rows() {
-  local a="tap=$4,$3" b="tap=$5,$3" c="tap=$6,$3" m f
+  local a=$4,$3 b=$5,$3 c=$6,$3 on=0.8,0.6,0.2,0.6 back=0.2,0.6,0.8,0.6 m f
   for m in rows late; do
     f=; [ $m = late ] && f="-mockSlowArt YES"
-    Y=0.6 STEPS="$a:9 $b:0 $a:0 $b:0 shot:2 $c:1 side:0 shot:2 $a:1 $b:0 $c:0 $a:0 side:0 side:0 shot:2 $b:1 sideback2:0 shot:6" film charts-$m$1 $2 40 -tab 1 $f
+    STEPS="quick=$a+0.25,$b+0.25,$a+0.25,$b:9 shot:3 quick=$c+0.3,$on:2 shot:3 quick=$a+0.2,$b+0.2,$c+0.2,$a+0.3,$on+0.3,$on:2 shot:3 quick=$b+0.3,$back+0.3,$c+0.3,$back:2 shot:6" film charts-$m$1 $2 40 -tab 1 $f
   done
 }
 # The recorder's own check: the phone at rest between touches, nothing else drawing, eight presses and drags. stamp_ms below 0 says the
@@ -63,7 +63,7 @@ films_recorder() {
 films_share() {
   STEPS="aim=share-chart:8 shot:3 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-ranked$1 $2 28 -tab 1
   if [ "$1" = -open ]; then STEPS="aim=share-collage:8 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 18 -tab 1
-  else STEPS="fling:7 fling:1 shot:2 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 24 -tab 1; fi
+  else STEPS="fling:7 move=0.5,0.78,0.5,0.48:2 shot:2 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 24 -tab 1; fi
   STEPS="aim=share-chart:8 aim=share-chart:0 shot:3 tap=$3:1 shot:2" film share-not-ready$1 $2 22 -tab 1 -shareSlow 1.5
   STEPS="aim=share-chart:8 shot:1 shot:7 aim=share-chart:1 shot:2" film share-fails$1 $2 28 -tab 1 -shareFail YES
 }
@@ -88,6 +88,22 @@ films_share_files() {
   share_file albums -tab 1 -kind 1; share_file artists -tab 1 -kind 0; share_file songs -tab 1 -kind 2 -period 2
   share_file three -tab 1 -kind 1 -shareRows 3; share_file one -tab 1 -kind 2 -shareRows 1; share_file long -tab 1 -kind 1 -shareLong YES
   share_file bare -tab 1 -kind 1 -mockNoArt YES; share_file days -tab 1 -kind 1 -pose range
+  share_save asked 0.329,0.824 reset; share_save saved 0.329,0.824 grant
+}
+# "Save Image" pressed in the sheet: never asked before (the system asks, with the app's own words), then allowed (the picture is in the
+# phone's photos). The app must still be running after both. $1 name, $2 where the action stands in the sheet, $3 reset or grant.
+share_save() {
+  local c m n p
+  m=$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Media/DCIM
+  xcrun simctl privacy "$DEVICE" $3 photos-add $APP; hitches clear
+  n=$(find "$m" -type f 2>/dev/null | wc -l)
+  p=$(xcrun simctl launch "$DEVICE" $APP -launchLog YES -tab 1); p=${p##* }; sleep 9
+  $D "$DEVICE" touch $(aim_at share-$1 share-chart) 0.05 || echo "tap failed"; sleep 7
+  $D "$DEVICE" touch ${2%,*} ${2#*,} 0.05 || echo "tap failed"; sleep 5
+  xcrun simctl io "$DEVICE" screenshot --display=${SAVE_DISPLAY:-1} dist/lfm-share-$1.png
+  kill -0 $p 2>/dev/null && c="still running" || c="CLOSED"
+  echo "SHARE SAVE $1: app $c, photos before $((n)) after $(($(find "$m" -type f 2>/dev/null | wc -l)))" >> dist/lands.txt
+  xcrun simctl terminate "$DEVICE" $APP || true
 }
 
 # A tile tapped 1, 2 and 5 s after Start is drawn at a launch, the first thing touched, the touch made ready before the app is opened

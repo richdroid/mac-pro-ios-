@@ -47,23 +47,15 @@ extension EdgeInsets {
             MainActor.assumeIsolated { self?.ended() }
         }
     }
-    // A page is under the finger, or was a moment ago.
-    var holding: Bool {
+    func holds(_ r: RestInsets) -> Bool {
         let now = CACurrentMediaTime(), finger = swiping
         if finger { seen = true; until = now + RestHoldRule.unsaid }
-        return RestHoldRule.holds(finger: finger, seen: seen, now: now, until: until)
-    }
-    func add(_ r: RestInsets) { readers.add(r) }
-    // The window has come to a size and nothing is moving: what stands in it is at rest.
-    func rest() {
-        #if canImport(UIKit)
-        guard UIApplication.shared.applicationState == .active, PostureHold.shared.window == nil, !NavTransit.shared.inFlight, !PushTurn.shared.busy, !holding else { return }
-        settle()
-        #endif
+        guard RestHoldRule.holds(finger: finger, seen: seen, now: now, until: until) else { return false }
+        readers.add(r)
+        return true
     }
     private func ended() {
-        // (A move with no finger in it held nothing: each page's reading is put right, and learnt, as it ends.)
-        guard seen else { settle(); return }
+        guard seen else { return }
         until = CACurrentMediaTime() + RestHoldRule.grace
         DispatchQueue.main.asyncAfter(deadline: .now() + RestHoldRule.grace + 0.02) { [weak self] in MainActor.assumeIsolated { self?.letGo() } }
     }
@@ -71,116 +63,42 @@ extension EdgeInsets {
         // Another swipe begun meanwhile lets go at its own end.
         guard !swiping, CACurrentMediaTime() >= until else { return }
         seen = false
-        #if canImport(UIKit)
-        HeldInsets.letGo()
-        #endif
-        settle()
-    }
-    private func settle() {
-        for r in readers.allObjects { r.settle() }
-        #if canImport(UIKit)
-        HeldInsets.record()
-        #endif
+        let all = readers.allObjects
+        readers.removeAllObjects()
+        for r in all { r.settle() }
     }
 }
 // How many times a page's readers were asked for its layout (RestInsets.read), for the hitch log's line a second ("laid"):
 // at rest and in a move nothing is asked; a number near the frames drawn is a page laid out again in every frame.
 enum LaidCount { nonisolated(unsafe) static var n = 0 }
-// What a page is laid out from, asked of its reader once and kept: the insets, and how far down the window its foot is. Read off
-// the reader itself in every layout, they tied the whole page to its place in the window as well (SwiftUI works the insets out
-// from it), so a page dragged by a finger was built again in every frame of the drag, and the one under it too: about sixteen
-// times a second upright, 39 frames a second and one of 300 ms (run 256, edge-back-portrait). Now a layout asks only for the
-// reader's size. The rest is told by a watcher beside it (`watched`), which lays nothing out, and the page is laid out again
-// only for a reading that is truly another.
-struct PageReading: Equatable, Sendable {
-    var size: CGSize, insets: EdgeInsets, bottom: CGFloat
-    init(_ g: GeometryProxy) { size = g.size; insets = g.safeAreaInsets; bottom = g.frame(in: .global).maxY }
-    init(size: CGSize, insets: EdgeInsets, bottom: CGFloat) { self.size = size; self.insets = insets; self.bottom = bottom }
-    @MainActor var foot: CGFloat {
-        let w = Win.bounds
-        return w.height > 0 ? max(insets.bottom, w.maxY - bottom) : insets.bottom
-    }
-    func like(_ o: PageReading) -> Bool {
-        same(size, o.size) && zip([insets.top, insets.leading, insets.bottom, insets.trailing, bottom], [o.insets.top, o.insets.leading, o.insets.bottom, o.insets.trailing, o.bottom]).allSatisfy { abs($0 - $1) <= 0.5 }
-    }
-    func same(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5 }
-}
 @MainActor @Observable final class RestInsets {
-    @ObservationIgnored private let kind: String?
-    @ObservationIgnored private var kept: PageReading?
-    // The watcher's last word.
-    @ObservationIgnored private var given: PageReading?
-    // Kept from a page at rest, not from the first frame of a move.
-    @ObservationIgnored private var sure = false
-    // Covered by another page: what the system says of it there is no rest of its own.
-    @ObservationIgnored private var covered = false
+    @ObservationIgnored private var kept: EdgeInsets?
+    // The insets the system last gave while the page was held.
+    @ObservationIgnored private var given: EdgeInsets?
     private var tick = 0
-    // What readers of a kind read at rest at a size: a new page of that kind is laid out by it from its first frame. A kind
-    // found with two readings at one size is not told either.
-    private static var known: [String: PageReading?] = [:]
-    // `kind`: a name shared by pages that stand alike in the window; nil, one that may be a pane among others.
-    init(_ kind: String? = nil) { self.kind = kind }
-    private func key(_ s: CGSize) -> String? { kind.map { "\($0) \(Int(s.width.rounded()))x\(Int(s.height.rounded()))" } }
-    // The reading to lay out from: the one kept, for a reader of this size.
-    func read(_ g: GeometryProxy) -> PageReading {
+    // The insets to lay out from: the live ones at rest (kept), the kept ones while held.
+    func read(_ live: EdgeInsets) -> EdgeInsets {
         LaidCount.n += 1
         _ = tick
-        RestHold.shared.add(self)
         // Through a fold or a turn too, while the page is still laid out in the old shape (PostureHold).
         if PostureHold.shared.window != nil, let kept { return kept }
-        let size = g.size
-        if RestHold.shared.holding {
-            if let kept { return kept }
-            // First seen under the finger: the sides are the window's.
-            if let k = key(size), let r = Self.known[k], let r { return r }
-            var r = PageReading(g)
-            r.insets = r.insets.sides(Win.insets)
-            return r
-        }
-        if let kept, kept.same(kept.size, size) { return kept }
-        if let k = key(size), let r = Self.known[k], let r { kept = r; sure = true; return r }
-        let r = PageReading(g)
-        kept = r; sure = false
-        return r
+        guard RestHold.shared.holds(self) else { kept = live; given = nil; return live }
+        given = live
+        return kept ?? live.sides(Win.insets)
     }
-    // The watcher saw another reading.
-    func watch(_ r: PageReading) {
-        given = r
-        guard !covered, PostureHold.shared.window == nil, !RestHold.shared.holding else { return }
-        // On its way in or back: what is known of it at rest stands until the move is over (RestHold.ended).
-        if sure, NavTransit.shared.inFlight { return }
-        take(r)
-    }
-    func cover(_ on: Bool) { covered = on }
-    private func take(_ r: PageReading) {
-        guard r.size.width > 1, r.size.height > 1 else { return }
-        if let kept, kept.like(r) { return }
-        kept = r
-        tick += 1
-    }
-    // A move is over: laid out again only if the page came to rest on other insets than it is drawn with.
+    // The hold is over: laid out again only if the page came to rest on other insets than it is drawn with.
     func settle() {
-        guard !covered, PostureHold.shared.window == nil, let r = given else { return }
-        take(r)
-        sure = true
-        guard let k = key(r.size), r.size.width > 1 else { return }
-        if let was = Self.known[k] { if let was, !was.like(r) { Self.known[k] = .some(nil) } } else { Self.known[k] = .some(r) }
+        if RestHoldRule.again(kept: kept.map(Self.four), given: given.map(Self.four)) { tick += 1 }
+        given = nil
     }
-}
-extension View {
-    // The watcher of the reader this is put on.
-    func watched(_ rest: RestInsets) -> some View {
-        onGeometryChange(for: PageReading.self) { PageReading($0) } action: { rest.watch($0) }
-            .onAppear { rest.cover(false) }
-            .onDisappear { rest.cover(true) }
-    }
+    private static func four(_ e: EdgeInsets) -> [Double] { [e.top, e.leading, e.bottom, e.trailing].map { Double($0) } }
 }
 
 extension Win {
     // The window's safe area: it never moves with a page.
     @MainActor static var insets: EdgeInsets {
         #if canImport(UIKit)
-        guard let w = Win.key else { return EdgeInsets() }
+        guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return EdgeInsets() }
         let i = w.safeAreaInsets
         return EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
         #else
@@ -261,7 +179,6 @@ extension Win {
             for wait in [0.35, 0.55, 0.6, 0.8, 1.0, 1.5] {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
                 if Task.isCancelled { return }
-                RestHold.shared.rest()
                 if refresh() { good += 1 }
                 if good == 2 { return }
             }
@@ -439,11 +356,6 @@ struct W8TiltBody<L: View>: View {
     // Set by PushTurn at the tap, before the page is built; over at the next turn.
     @ObservationIgnored private(set) var whole = false
     func comesWhole() { whole = true }
-    // Its parts are simply there, no fade of their own: the page they are in is unseen and fades in with all of them (PushTurn.second).
-    @ObservationIgnored private(set) var atOnce = false
-    func comesAtOnce() { atOnce = true }
-    // The page being opened is not on the screen yet: what changes in it simply changes.
-    var unseen: Bool { atOnce && !quietNow }
     // The page being opened will grow from half its size over its own ground, laid full size under it at the tap: until it
     // has landed the page does not draw that ground itself (PageGround), or a half-size copy of the picture would grow
     // inside the picture. Observed by the grounds alone.
@@ -453,7 +365,7 @@ struct W8TiltBody<L: View>: View {
     // Quiet for a while (0.45 s): what a page holds back below its fold (AfterTurn) is built only now, after its figures'
     // entrance has played, so that build never lands on the entrance's frames.
     private(set) var calm = true
-    func busy() { serial += 1; quietNow = false; whole = false; atOnce = false; if grows { grows = false }; if quiet { quiet = false }; if arriving { arriving = false }; if calm { calm = false } }
+    func busy() { serial += 1; quietNow = false; whole = false; if grows { grows = false }; if quiet { quiet = false }; if arriving { arriving = false }; if calm { calm = false } }
     func arrive(at t: CFTimeInterval) { arrivingAt = t; if !arriving { arriving = true } }
     // Quiet again once this long has passed (the turn's own remaining time), unless another turn began meanwhile.
     // Which turn is under way: a landing asked for later speaks only for the turn it belongs to (TurnQuiet).
@@ -471,34 +383,12 @@ struct W8TiltBody<L: View>: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                 MainActor.assumeIsolated {
                     if let self, self.serial == id, self.quiet, !self.calm { self.calm = true }
-                    #if canImport(UIKit)
-                    UnderPage.settle()
-                    if let self, self.serial == id { PushTurn.shared.prepareStanding() }
-                    #endif
                 }
             }
         }
     }
-    // Whoever listens for a turn is asked once, at rest, with nothing changed: the first turn after a launch found them all
-    // unasked, and drew the page being left again under the first tap (run 258, tap-twice-portrait: the ground under it 266 ms
-    // after the first motion, 53 at the second tap).
-    func rehearse() {
-        guard quiet, quietNow, calm else { return }
-        #if canImport(UIKit)
-        PushTurn.shared.standIfNone()
-        #endif
-        quiet = false; quiet = true
-        calm = false; calm = true
-    }
     // Waits until no page is turning (polled: callers are a page's tasks, never a frame).
     static func settled() async { while !(await MainActor.run { TurnState.shared.quiet }) { try? await Task.sleep(nanoseconds: 50_000_000) } }
-}
-// An answer, once it is in (PushTurn.soon). Set off the main thread: that thread is making the page meanwhile, and an answer that had
-// to wait for it was not in when it was looked for (run 281: "not in 1203 ms after the lift", the page built at 1085).
-private final class Said<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var said: T?
-    var v: T? { get { lock.withLock { said } } set { lock.withLock { said = newValue } } }
 }
 // What a page doesn't need for its turn-in, drawn once the turn has landed (and kept from then on).
 struct AfterTurn<C: View>: View {
@@ -518,12 +408,10 @@ struct AfterTurn<C: View>: View {
 // late part does (Enters); what has no entrance of its own fades in (WinJS's 167 ms).
 @MainActor final class TurnLatch {
     private var seen: Bool
-    // Whether what it lets in fades in by itself: not in a page that is still unseen.
-    private(set) var fades = true
     init() { seen = TurnState.shared.quietNow }
     // Read while the page is made: once open it stays open, and no later turn is listened to.
     func open() -> Bool {
-        if !seen, TurnState.shared.arriving || TurnState.shared.quiet { seen = true; fades = !TurnState.shared.atOnce }
+        if !seen, TurnState.shared.arriving || TurnState.shared.quiet { seen = true }
         return seen
     }
 }
@@ -531,7 +419,7 @@ struct WithTurn<C: View>: View {
     @ViewBuilder let content: () -> C
     @State private var latch = TurnLatch()
     var body: some View {
-        if latch.open() { content().transition(latch.fades ? .opacity.animation(.linear(duration: W8.fadeIn)) : .identity) }
+        if latch.open() { content().transition(.opacity.animation(.linear(duration: W8.fadeIn))) }
     }
 }
 
@@ -545,8 +433,6 @@ struct FeatherIn: ViewModifier {
     // In a page that comes as one (TurnState.whole): no turn of its own; it fades in where it stands (167 ms, a straight
     // line: WinJS's fade; no source has parts coming into a continuum page, whose content WinJS has from the start).
     var plain = false
-    // No fade either (TurnState.atOnce).
-    var instant = false
     @Environment(\.accessibilityReduceMotion) private var still
     static let step = Z.featherIn
     func body(content: Content) -> some View {
@@ -555,7 +441,7 @@ struct FeatherIn: ViewModifier {
             .animation(on && !still && !plain ? Z.easeOut(0.35).delay(delay) : nil) {
                 $0.rotation3DEffect(.degrees(flat ? 0 : -80), axis: (x: 0, y: 1, z: 0), anchor: UnitPoint(x: -0.2, y: 0.5), perspective: flat ? 0 : 0.55)
             }
-            .animation(on && !instant ? .linear(duration: still ? W8.crossFade : plain ? W8.fadeIn : 0.01).delay(still ? 0 : delay) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
+            .animation(on ? .linear(duration: still ? W8.crossFade : plain ? W8.fadeIn : 0.01).delay(still ? 0 : delay) : nil) { $0.opacity(on ? 1 : Enters.hiddenAlpha) }
     }
 }
 
@@ -607,7 +493,6 @@ struct Enters: ViewModifier {
     @State private var delay: Double = 0
     // Part of a page that comes as one (continuum): never turned in by itself, faded in as the page grows.
     @State private var plain: Bool
-    @State private var instant = false
     @State private var w8 = W8.on
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.offscreen) private var offscreen
@@ -648,7 +533,7 @@ struct Enters: ViewModifier {
             if w8 {
                 content.entranceLayer().animation(on ? W8.decelerate(W8.enterPageFade).delay(delay) : nil) { $0.opacity(on ? 1 : Self.hiddenAlpha) }
             } else {
-                content.entranceLayer().modifier(FeatherIn(on: on, delay: delay, plain: plain, instant: instant))
+                content.entranceLayer().modifier(FeatherIn(on: on, delay: delay, plain: plain))
             }
         }
             .onAppear { decide(open) }
@@ -668,7 +553,6 @@ struct Enters: ViewModifier {
         // the same way (250 ms, a straight line).
         if !w8 {
             plain = true
-            if t.atOnce, !t.quietNow { instant = true }
             delay = t.quietNow ? 0 : max(0, t.arrivingAt - now) + 0.02
             shown = true
             return
@@ -771,14 +655,6 @@ extension EnvironmentValues {
     // found no place known and its name stood in its row until the page was built ("name waits for its title", run 217,
     // tap-artist 15.4, back-swipe-slow 13.9: 519 and 704 ms with nothing moving).
     static var titleGuess: [String: CGRect] = keptTitles() { didSet { if titleGuess != oldValue { keepTitles() } } }
-    // Until a page has been opened at this size: with the bar across the top the title starts right under Back's row, whatever the
-    // page. (Read from a page drawn off screen it was 50 points low: the first title of all came to rest there, stood a third of a
-    // second and jumped up; run 260, tap-artist-portrait 31.51 to 31.54.)
-    static func titleUnderBar(in win: UIWindow) -> CGRect? {
-        guard !W8.on, TopBar.across() != nil else { return nil }
-        let y = TopBar.caps(top: win.safeAreaInsets.top, height: PageCaps.height, pushed: true).y + PageCaps.height
-        return CGRect(x: win.safeAreaInsets.left, y: y, width: win.bounds.width, height: 0)
-    }
     private static let titlesKey = "titlePlace." + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0")
     private static func keptTitles() -> [String: CGRect] {
         (UserDefaults.standard.dictionary(forKey: titlesKey) as? [String: String] ?? [:]).mapValues { NSCoder.cgRect(for: $0) }.filter { $0.value.width > 1 && $0.value.height > 1 }
@@ -799,168 +675,12 @@ extension EnvironmentValues {
     // `ground`: the ground of the page that opens, when it is known at the tap (a detail page's: PageGround from the row's own
     // cover). It lies under the leaving page from the tap on, so what the turn-out uncovers is the new page's ground and never
     // black (run 185 review, finding 2: the name alone on black for 0.30-0.40 s; his 12-02 ruling allows 0.15 s).
-    // `front`: the cover in front on that page, and whether the page is a song's (CoverAhead).
-    func forward(_ what: String, waitsForPage: Bool = false, ground: (() -> AnyView)? = nil, front: (ref: ArtRef, song: Bool)? = nil, _ move: @escaping () -> Void) {
-        self.front = front
-        run(what, out: 50, in: -80, waits: waitsForPage, ground: ground, move)
-    }
-    private var front: (ref: ArtRef, song: Bool)?
-    // The cover that came with the title, while it is on the glass.
-    private var ahead: UIView?
-    // What the page in front stands on, ready in the window and unseen (prepareStanding): the new page's ground fades in over it at
-    // a tap. Uncovered at once it was one colour cut to another as the page he tapped went (run 271, tap-twice 42.05 to 42.08).
-    var groundHere: (() -> (() -> AnyView)?)?
-    private var standing: UIViewController?
-    // The new ground's fade over it. No source (Windows Phone's pages all stand on one ground): own.
-    nonisolated static let groundTime = 0.28
-    private var groundAt: CFTimeInterval = 0
-    func prepareStanding() {
-        guard Self.on, !W8.on, !busy, cover == nil, UIApplication.shared.applicationState == .active,
-              let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
-        standing?.view.removeFromSuperview(); standing = nil
-        guard let ground = groundHere?() else { return }
-        let h = UIHostingController(rootView: ground())
-        h.safeAreaRegions = []
-        h.view.frame = win.bounds
-        h.view.backgroundColor = .black
-        h.view.isUserInteractionEnabled = false
-        h.view.accessibilityElementsHidden = true
-        h.view.isHidden = true
-        win.insertSubview(h.view, at: 0)
-        standing = h
-    }
-    // At rest with none ready (the first page after a launch, or after the app was away): the first tap's ground cut in at once (run 272,
-    // tap-artist 31.78 to 31.80).
-    func standIfNone() { if standing == nil { prepareStanding() } }
-    private func fadeGround() {
-        guard let l = groundHost?.view.layer, groundAt > 0, CACurrentMediaTime() < groundAt + Self.groundTime else { return }
-        let o = CABasicAnimation(keyPath: "opacity")
-        o.fromValue = 0; o.toValue = 1
-        o.beginTime = groundAt; o.duration = Self.groundTime; o.fillMode = .backwards
-        // As one: its black, its picture and its wash each faded by themselves let the picture through the wash, and the ground came up
-        // a third too light and dropped back (run 272, tap-twice 77.75 to 77.95).
-        // (Asked of the layer alone it was not kept: SwiftUI's own layout after it put it back; run 276, 23.64 and 76.36. As one picture.)
-        l.allowsGroupOpacity = true
-        l.rasterizationScale = groundHost?.view.window?.screen.scale ?? 3
-        l.shouldRasterize = true
-        l.add(o, forKey: "groundIn")
-        DispatchQueue.main.asyncAfter(deadline: .now() + groundAt + Self.groundTime + 0.05 - CACurrentMediaTime()) { l.shouldRasterize = false }
-    }
-    // The pages he left by a tap, as they stood, the deepest last: Back shows that picture at once and puts the page itself in its
-    // place when it is drawn (the system lays out and draws a page again whole when it comes back into the window: 0.6 to 1.1 s of
-    // bare ground, run 271, tap-twice 58.20 to 59.30). The render server's own pictures, nothing of them in the app's memory; the
-    // last two, and none once the app has been away or the window has another size.
-    private struct Left { let depth: Int; let size: CGSize; let picture: UIView; let frame: CGRect }
-    private var lefts: [Left] = []
-    private var shown: (picture: UIView, rests: CFTimeInterval, named: Bool)?
-    private var hears = false
-    private func keep(_ picture: UIView, depth: Int, frame: CGRect, in win: UIWindow) {
-        if !hears {
-            hears = true
-            NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { PushTurn.shared.lefts = []; PushTurn.shared.keysDown(); PushTurn.shared.standing?.view.removeFromSuperview(); PushTurn.shared.standing = nil }
-            }
-            NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { MainActor.assumeIsolated { PushTurn.shared.standIfNone() } }
-            }
-        }
-        lefts.append(Left(depth: depth, size: win.bounds.size, picture: picture, frame: frame))
-        if lefts.count > 2 { lefts.removeFirst(lefts.count - 2) }
-    }
-    // The rest of a page whose name and cover came before it, as one piece: made whole while it is unseen, then faded in together
-    // (the caption, the figures, the tide, the songs and the small label came one after another over 0.9 s: run 271, tap-twice
-    // 42.38 to 42.95). Asked at every frame until two have come on time after the page's parts were told to be there.
-    private var second: (go: (_ faded: Bool) -> Void, link: CADisplayLink, tells: Bool)?
-    // No source: own.
-    nonisolated static let figuresWait = 0.6
-    private var secondAt: (first: CFTimeInterval, last: CFTimeInterval) = (0, 0), secondTicks = 0, secondOnTime = 0, secondTick: CFTimeInterval = 0
-    nonisolated static let secondTime = 0.18
-    private func whenDrawn(from first: CFTimeInterval, by last: CFTimeInterval, tells: Bool, _ go: @escaping (_ faded: Bool) -> Void) {
-        secondAt = (first, last); secondTicks = 0; secondOnTime = 0; secondTick = CACurrentMediaTime()
-        let l = CADisplayLink(target: self, selector: #selector(secondLook(_:)))
-        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        l.add(to: .main, forMode: .common)
-        second = (go, l, tells)
-    }
-    @objc private func secondLook(_ l: CADisplayLink) {
-        let now = CACurrentMediaTime(), period = max(l.targetTimestamp - l.timestamp, 1.0 / 120)
-        secondOnTime = now - secondTick < period * 1.6 ? secondOnTime + 1 : 0
-        secondTick = now; secondTicks += 1
-        // Its figures not read yet: the rest waits for them a moment longer, or it came in two pieces, the caption and then the figures
-        // (run 272, type-search 285.90 and 287.10).
-        if readyAt == nil, second?.tells == true, now < secondAt.last + Self.figuresWait { return }
-        if now >= secondAt.last + (second?.tells == true ? Self.figuresWait : 0) || (now >= secondAt.first && secondTicks >= 3 && secondOnTime >= 2) { secondNow(faded: true) }
-    }
-    private func secondNow(faded: Bool) {
-        guard let s = second else { return }
-        second = nil
-        s.link.invalidate()
-        uncoverKeys()
-        s.go(faded)
-    }
+    func forward(_ what: String, waitsForPage: Bool = false, ground: (() -> AnyView)? = nil, _ move: @escaping () -> Void) { run(what, out: 50, in: -80, waits: waitsForPage, ground: ground, move) }
     // `ground` on Back: the ground of the page he goes back to. Upright, what the leaving page uncovered was pure black for 0.3 to 0.4 s
     // while that page was laid out (run 207, tap-twice-portrait 59.8-60.1).
     func back(ground: (() -> AnyView)? = nil, _ move: @escaping () -> Void) { run("back", out: -80, in: 50, waits: false, ground: ground, move) }
-    // What Last.fm says of a page being opened comes with the page if it is in within this long of the lift; the rest of the page waits for
-    // it that long and no longer (figuresWait). Set after the page had come, each answer was a change of its own: the figures, then the
-    // listeners, then the songs (run 277, tap-artist and tap-album). Nil: not in by then, or nothing is being opened. No source: own.
-    nonisolated static let together = 0.5
-    func soon<T: Sendable>(_ t: Task<T, Never>) async -> T? {
-        guard busy || second != nil else { return nil }
-        let b = Said<T>(), until = liftedAt + Self.together
-        Task.detached(priority: .userInitiated) { b.v = await t.value }
-        // (Looked at once more after the time is up: the page's own making may have taken all of it.)
-        repeat { try? await Task.sleep(nanoseconds: 6_000_000) } while b.v == nil && CACurrentMediaTime() < until && !Task.isCancelled
-        HitchLog.shared.note(String(format: "page's Last.fm %@ %.0f ms after the lift", b.v == nil ? "not in" : "in", (CACurrentMediaTime() - liftedAt) * 1000))
-        return b.v
-    }
     // A detail page has its own figures laid out: it may turn in.
-    func pageReady() {
-        guard busy || second != nil, readyAt == nil else { return }
-        readyAt = CACurrentMediaTime()
-        // Its figures are drawn before it is shown.
-        secondTicks = 0; secondOnTime = 0
-    }
-
-    // The keyboard stands over every window and leaves by its own slide, begun only when the system has let it go: a third of a second after
-    // the tap it still stood over the page he had opened (run 277, type-search). The new page's ground, in the keyboard's own
-    // place and above it, fades in with the rest of that ground; it is taken away when the keyboard is down, or as the rest of the page
-    // comes. Never touched and never the window that is typed in. No source: own.
-    private var overKeys: UIWindow?, overHost: UIViewController?
-    private func coverKeys(_ ground: () -> AnyView, _ keys: CGRect, in win: UIWindow) {
-        keysDown()
-        guard let scene = win.windowScene else { return }
-        let f = win.convert(keys, from: win.screen.coordinateSpace).intersection(win.bounds)
-        guard f.width > 40, f.height > 40, f.minY > 40 else { return }
-        let w = UIWindow(windowScene: scene)
-        w.frame = f
-        w.windowLevel = UIWindow.Level(rawValue: 10_000_001)
-        w.isUserInteractionEnabled = false
-        w.accessibilityElementsHidden = true
-        w.clipsToBounds = true
-        w.backgroundColor = .black
-        let host = UIHostingController(rootView: ground())
-        host.safeAreaRegions = []
-        host.view.backgroundColor = .black
-        host.view.frame = CGRect(x: -f.minX, y: -f.minY, width: win.bounds.width, height: win.bounds.height)
-        w.addSubview(host.view)
-        w.isHidden = false
-        host.view.layoutIfNeeded()
-        let o = CABasicAnimation(keyPath: "opacity"), at = CACurrentMediaTime(), ends = groundAt > 0 ? groundAt + Self.groundTime : at + Continuum.nameOut
-        o.fromValue = 0; o.toValue = 1; o.beginTime = at; o.duration = max(0.08, ends - at); o.fillMode = .backwards
-        w.layer.allowsGroupOpacity = true
-        w.layer.add(o, forKey: "overKeys")
-        overKeys = w; overHost = host
-        CATransaction.flush()
-        HitchLog.shared.note(String(format: "keyboard under the new ground from %.0f ms after the lift", (CACurrentMediaTime() - liftedAt) * 1000))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak w] in if let w, self?.overKeys === w { self?.uncoverKeys() } }
-    }
-    func keysDown() { overKeys?.isHidden = true; overKeys = nil; overHost = nil }
-    private func uncoverKeys() {
-        guard let w = overKeys, let host = overHost else { return }
-        overKeys = nil; overHost = nil
-        UIView.animate(withDuration: Self.secondTime, delay: 0, options: .curveLinear, animations: { w.alpha = 0 }) { _ in w.isHidden = true; _ = host }
-    }
+    func pageReady() { if busy, readyAt == nil { readyAt = CACurrentMediaTime() } }
 
     // The new page's ground under the leaving one (see forward), and when the finger left the glass (the touch's own stamp).
     private var groundHost: UIViewController?
@@ -969,8 +689,6 @@ extension EnvironmentValues {
     private func run(_ what: String, out: CGFloat, in angle: CGFloat, waits: Bool, ground given: (() -> AnyView)?, _ move: @escaping () -> Void) {
         // Open flat a hub comes over black, as Windows 8's own did (run 179 review #38); its ground is for the phone's turn.
         let ground = what == "hub" && W8.on ? nil : given
-        let front = self.front
-        self.front = nil; ahead = nil
         let enteredAt = CACurrentMediaTime(), enteredAtCPU = ThreadCPU.ms()
         // The lift that made this tap, if it is the one just seen (else the tap came from code: measured from here).
         liftedAt = TouchClock.shared.liftedAt.flatMap { enteredAt - $0 < 0.5 && enteredAt >= $0 ? $0 : nil } ?? enteredAt
@@ -988,10 +706,7 @@ extension EnvironmentValues {
         // circle drawn twice while the folded page turned out, tap-artist 30.70-30.75).
         let barUp = nav.view.window === win && !nav.navigationBar.isHidden
         let pageView = barUp ? nav.topViewController?.view : nil
-        // (Whatever of the last turn still waits to be shown is there now, so the picture taken here has it.)
-        secondNow(faded: false)
         guard let snapshot = (pageView ?? win).snapshotView(afterScreenUpdates: false) else { move(); return }
-        let sliver = what == "page" && !W8.on ? name.flatMap { NameFlight.sliver($0, in: win) } : nil
         busy = true
         label = what
         // The still hangs from its left edge inside a box that carries the perspective, so its turn is one number (the
@@ -1019,11 +734,6 @@ extension EnvironmentValues {
             box.addSubview(still)
         }
         let still = box.subviews.first ?? snapshot
-        // The picture of the page he goes back to, or this one kept for the way back.
-        shown = nil
-        let left = what == "back" && !W8.on ? lefts.last { $0.depth == depth - 1 && $0.size == win.bounds.size } : nil
-        lefts.removeAll { $0.depth >= (what == "back" ? depth - 1 : depth) }
-        if what != "back", !W8.on { keep(snapshot, depth: depth, frame: pageView.map { $0.convert($0.bounds, to: win) } ?? win.bounds, in: win) }
         let sh = UIView(frame: win.bounds)
         sh.backgroundColor = .black
         sh.isUserInteractionEnabled = true
@@ -1036,11 +746,6 @@ extension EnvironmentValues {
             win.addSubview(sh); win.addSubview(box)
         }
         shade = sh; cover = box
-        if let h = standing {
-            standing = nil
-            // Under the picture of the page that stood on it, so nothing changes on the glass by it.
-            if !W8.on, h.view.bounds.size == win.bounds.size { h.view.frame = sh.bounds; h.view.isHidden = false; sh.addSubview(h.view) } else { h.view.removeFromSuperview() }
-        }
         CATransaction.flush()
         before = nav.topViewController
         started = CACurrentMediaTime()
@@ -1057,9 +762,9 @@ extension EnvironmentValues {
         flight = nil
         var lettered: CFTimeInterval = 0
         if what == "page", !w8, let name {
-            let f = NameFlight(name, in: win, under: barUp ? nav : nil)
+            let f = NameFlight(name, in: win)
             lettered = CACurrentMediaTime()
-            f.lift(from: still, in: win, ground: sliver)
+            f.lift(from: still, in: win)
             flight = f
             TitleHold.shared.hold(name.text)
         } else { TitleHold.shared.release() }
@@ -1115,19 +820,12 @@ extension EnvironmentValues {
                 //   as built   the page grows from half its size in 350 ms: with the title if it is built by T+0.152, by
                 //              itself when it is later (Continuum.plan; WinJS's page is never late, ours is being built).
                 // Windows waits for nothing here and neither does this: the page is built during all of it, behind it.
-                if let mark = Self.titleGuess[Self.sizeKey(win.bounds.size)] ?? Self.titleUnderBar(in: win) {
+                if let mark = Self.titleGuess[Self.sizeKey(win.bounds.size)] {
                     let at = CACurrentMediaTime() + 0.01
                     outAt = at
                     continuumOut(box, at: at)
                     f.leave(at: at)
-                    let p = NameFlight.letters(mark)
-                    f.rise(to: p, at: at + Continuum.nameOut)
-                    // And the cover with it (CoverAhead), where the ground it stands on is laid too.
-                    if let front, ground != nil, let c = CoverAhead.view(front.ref, at: CoverAhead.place(song: front.song, width: win.bounds.width, left: win.safeAreaInsets.left, foot: p.y + f.line), in: win.bounds.size) {
-                        sh.addSubview(c)
-                        CoverAhead.grow(c, at: at + Continuum.nameOut)
-                        ahead = c
-                    }
+                    f.rise(to: NameFlight.letters(mark), at: at + Continuum.nameOut)
                     firstMotion = 0.01
                 } else {
                     // Where this window's titles stand is not known yet (the first page ever opened at this size, before the
@@ -1149,7 +847,6 @@ extension EnvironmentValues {
                 outAt = at
                 continuumOut(box, at: at, back: true)
                 if let spot = row.spot { NameReturn.shared.hold(spot) }
-                if let left { show(left, in: sh, at: at + Continuum.backOut, row: row) }
                 firstMotion = 0.01
                 HitchLog.shared.note("turn \(what) out at tap, continuum back" + (ground != nil ? ", ground under it" : ""))
             } else {
@@ -1166,7 +863,6 @@ extension EnvironmentValues {
                 let at = CACurrentMediaTime() + 0.01 + lead
                 outAt = at
                 turnOut(box, at: at)
-                if let left { show(left, in: sh, at: at + Self.outTime + Double(max(0, box.subviews.count - 1)) * Z.feather + Self.dark, row: nil) }
                 firstMotion = at - CACurrentMediaTime()
                 HitchLog.shared.note("turn \(what) out at tap" + (ground != nil ? ", ground under it" : String(format: ", begins in %.0f ms (page expected at %.0f)", lead * 1000, Self.expects(what) * 1000)))
             }
@@ -1193,12 +889,9 @@ extension EnvironmentValues {
             host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             host.view.backgroundColor = .black
             host.view.isUserInteractionEnabled = false
-            // Over the ground of the page he leaves, under all else.
-            sh.insertSubview(host.view, at: sh.subviews.first.map { $0 === box || $0 === ahead || $0 === shown?.picture ? 0 : 1 } ?? 0)
-            groundHost = host
-            if !w8, sh.subviews.first !== host.view { groundAt = max(CACurrentMediaTime(), (outAt ?? 0) + 0.04) } else { groundAt = 0 }
+            sh.addSubview(host.view)
             host.view.layoutIfNeeded()
-            fadeGround()
+            groundHost = host
             // Continuum's page grows over this ground and draws none of its own until it has landed (PageGround).
             if flight != nil { TurnState.shared.groundLaid() }
             CATransaction.flush()
@@ -1206,26 +899,8 @@ extension EnvironmentValues {
         }
 
         // The first frame that changes after the tap, for the films' tap-to-motion (the "moves at" line below is when the
-        // new page itself starts to come in). By when it was handed over, not by when this line is reached.
-        if let m = firstMotion { HitchLog.shared.note(String(format: "turn %@ answers at %.0f ms", what, (committed - started + m) * 1000)) }
-        // A row with no picture in hand comes with the plain place its page will draw there, never a name alone.
-        if let f = flight, let p = f.goal, let out = outAt, ahead == nil, let front, ground != nil {
-            let c = CoverAhead.stand(front.ref, at: CoverAhead.place(song: front.song, width: win.bounds.width, left: win.safeAreaInsets.left, foot: p.y + f.line), in: win.bounds.size)
-            sh.addSubview(c)
-            CoverAhead.grow(c, at: out + Continuum.nameOut)
-            ahead = c
-            CATransaction.flush()
-        }
-        // The keyboard goes once the page he chose from is on its way and the new one's ground is laid, before that page is built.
-        // Letting it go takes the system up to half a second of the main thread the first time: before the ground, the page left black
-        // behind it (run 271, type-search 64.15 to 64.47); after the build, it stood over the new page and was cut away (run 267).
-        // It is out of sight meanwhile: the new page's ground comes over the keys as it comes under the page (coverKeys).
-        if let keys = KeyboardPlace.shared.frame {
-            if let ground { coverKeys(ground, keys, in: win) }
-            win.endEditing(true)
-            CATransaction.flush()
-            HitchLog.shared.note(String(format: "turn %@ keyboard let go %.0f ms after the lift", what, (CACurrentMediaTime() - liftedAt) * 1000))
-        }
+        // new page itself starts to come in).
+        if let m = firstMotion { HitchLog.shared.note(String(format: "turn %@ answers at %.0f ms", what, (CACurrentMediaTime() - started + m) * 1000)) }
         firstMotion = nil
         HitchLog.shared.note("turn \(what) tap")
         MotionProbe.shared.note("turn \(what) tap")
@@ -1245,8 +920,7 @@ extension EnvironmentValues {
         let now = CACurrentMediaTime()
         guard let nav = TopBar.navigation() else { turn(nil, now); return }
         // Never stuck: whatever is in front turns, a second after the push at most.
-        // (Behind its own picture it may take longer: nothing is missing meanwhile.)
-        if now - moved > (shown == nil ? 1.0 : 2.5) { turn(nav.topViewController, now); return }
+        if now - moved > 1.0 { turn(nav.topViewController, now); return }
         guard let top = nav.topViewController, top !== before, top.view.window != nil, nav.transitionCoordinator == nil else { return }
         // The page in the stack, then two frames on time (0.15 s at most): its first frame drawn and the main thread free, so
         // the turn-out's swing isn't spent on frames that never show (run 109 gate: home → hub showed one turning frame).
@@ -1397,17 +1071,12 @@ extension EnvironmentValues {
             if outAt == nil { continuumOut(box, at: t0); f.leave(at: t0) }
             let outStart = outAt ?? t0
             outAt = nil
-            // With its cover there already, grown from the moment the title came (CoverAhead), the page is that same page: it grows with
-            // the cover from wherever the cover has got to, and when it is built after that has come to rest it fades in over it.
-            let cover = ahead
-            ahead = nil
-            let plan = Continuum.plan(pageReady: cover == nil ? t0 - outStart : 0)
+            let plan = Continuum.plan(pageReady: t0 - outStart)
             let begin = outStart + plan.pageAt
             // The title where the page really has it, found in the page's own views.
             if let mark = TitleMarkView.find(in: v) {
                 let r = mark.convert(mark.bounds, to: nil)
                 Self.titleGuess[Self.sizeKey(win(of: v).bounds.size)] = r
-                if let g = f.goal { let p = NameFlight.letters(r); HitchLog.shared.note(String(format: "turn title sent %.1f, %.1f from its place", g.x - p.x, g.y - p.y)) }
                 if f.goal == nil { f.rise(to: NameFlight.letters(r), at: outStart + plan.titleAt) }
                 f.aim(r, now: CACurrentMediaTime())
             }
@@ -1419,38 +1088,17 @@ extension EnvironmentValues {
             // own colour is clear, so no half-size copy of the ground stands inside the ground. Both are back the moment it
             // has landed, the laid ground still under them for a tenth of a second more.
             var clear: UIColor??
-            var under: (UIView, UIViewController?)?
             if let sh, let sup = v.superview {
                 sh.removeFromSuperview()
                 sh.frame = v.frame
                 sup.insertSubview(sh, belowSubview: v)
-                fadeGround()
                 let host = groundHost
                 groundHost = nil
                 if TurnState.shared.grows { clear = .some(v.backgroundColor); v.backgroundColor = .clear }
-                // (Taken off one view and put on another, its motion may have been left behind.)
-                if let cover {
-                    CoverAhead.grow(cover, at: begin)
-                    // Where the page really has it.
-                    if let pic = cover.subviews.first, let mark = CoverMarkView.find(in: v) {
-                        let r = mark.convert(mark.bounds, to: v), was = pic.frame
-                        HitchLog.shared.note(String(format: "turn cover sent %.1f, %.1f from its place, %.1f wider", was.minX - r.minX, was.minY - r.minY, was.width - r.width))
-                        if r.width > 20 { pic.frame = r }
-                    }
-                }
-                let stays = begin + Continuum.inTime
-                if cover == nil { DispatchQueue.main.asyncAfter(deadline: .now() + max(0, stays - CACurrentMediaTime()) + 0.1) { sh.removeFromSuperview(); _ = host } } else { under = (sh, host) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + Continuum.inTime + 0.1) { sh.removeFromSuperview(); _ = host }
             } else { sh?.removeFromSuperview(); groundHost = nil; TurnState.shared.grown() }
             let from = CACurrentMediaTime()
-            // With its name and cover there, the rest of it waits unseen until it is whole, and comes as one piece.
-            let two = cover != nil
-            if two {
-                let o = CABasicAnimation(keyPath: "opacity")
-                o.fromValue = 0; o.toValue = 0
-                o.beginTime = from; o.duration = 5; o.fillMode = .backwards
-                v.layer.add(o, forKey: "cIn")
-                TurnState.shared.comesAtOnce()
-            } else if begin > from {
+            if begin > from {
                 let o = CABasicAnimation(keyPath: "opacity")
                 o.fromValue = 0; o.toValue = 0
                 o.beginTime = from; o.duration = begin - from; o.fillMode = .backwards
@@ -1468,84 +1116,25 @@ extension EnvironmentValues {
             TurnState.shared.arrive(at: begin)
             CATransaction.commit()
             CATransaction.flush()
+            // The page's own title takes over once the title that came and the page are both at rest.
+            if f.goal == nil { f.drop() } else { f.land(at: outStart + plan.landsAt + 0.02, page: v) }
+            let land = (begin - CACurrentMediaTime()) + Continuum.inTime
             let cleared = clear
             // (The landing speaks for this turn alone: asked for at its own time, it called the turn after it landed,
             // quiet, and what that one held back was built into its moving frames.)
             let turn = TurnState.shared.turn
-            // The page's own title takes over once the title that came and the page are both at rest.
-            let lands: (CFTimeInterval) -> Void = { [weak v] rests in
-                if f.goal == nil { f.drop() } else { f.land(at: max(outStart + plan.landsAt, rests) + 0.02, page: v) }
-                let land = max(0, rests - CACurrentMediaTime())
-                DispatchQueue.main.asyncAfter(deadline: .now() + land) { [weak v] in
-                    if let was = cleared { v?.backgroundColor = was }
-                    if TurnQuiet.speaks(for: turn, now: TurnState.shared.turn) { TurnState.shared.grown() }
-                    BarClock.shared.refresh()
-                }
-                if TurnQuiet.speaks(for: turn, now: TurnState.shared.turn) { TurnState.shared.quiet(after: land) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, land)) { [weak v] in
+                if let was = cleared { v?.backgroundColor = was }
+                if TurnQuiet.speaks(for: turn, now: TurnState.shared.turn) { TurnState.shared.grown() }
+                BarClock.shared.refresh()
             }
-            if two {
-                let what = label, tapped = started, laid = under
-                whenDrawn(from: begin + Continuum.inTime - Self.secondTime, by: from + 0.6, tells: true) { [weak v] faded in
-                    TitleHold.shared.releaseCaps()
-                    let now = CACurrentMediaTime()
-                    if let l = v?.layer, !faded { l.removeAnimation(forKey: "cIn") }
-                    if let l = v?.layer, faded {
-                        // Faded as one picture: a hosting view's layers each take a fade on their own, and the plain place under the
-                        // page's cover showed through both covers half-way (run 271, tap-twice 42.50 to 42.62).
-                        let group = l.allowsGroupOpacity
-                        l.allowsGroupOpacity = true
-                        l.rasterizationScale = v?.window?.screen.scale ?? 3
-                        l.shouldRasterize = true
-                        let o = CABasicAnimation(keyPath: "opacity")
-                        o.fromValue = 0; o.toValue = 1
-                        o.beginTime = now; o.duration = Self.secondTime; o.fillMode = .backwards
-                        l.add(o, forKey: "cIn")
-                        DispatchQueue.main.asyncAfter(deadline: .now() + Self.secondTime + 0.03) { l.shouldRasterize = false; l.allowsGroupOpacity = group }
-                    }
-                    CATransaction.flush()
-                    let rests = max(begin + Continuum.inTime, now + Self.secondTime + 0.03)
-                    lands(rests)
-                    if let laid { DispatchQueue.main.asyncAfter(deadline: .now() + max(0, rests - now) + 0.1) { laid.0.removeFromSuperview(); _ = laid.1 } }
-                    HitchLog.shared.note(String(format: "turn %@ the rest of the page as one at %.0f ms, whole at %.0f ms", what, (now - tapped) * 1000, (now + Self.secondTime - tapped) * 1000))
-                }
-            } else { lands(begin + Continuum.inTime) }
+            TurnState.shared.quiet(after: max(0, land))
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, outStart + Continuum.pageOut - CACurrentMediaTime()) + 0.05) { box.removeFromSuperview() }
-            TurnState.shared.quiet(after: max(0, begin + Continuum.inTime - CACurrentMediaTime()) + 1.2)
+            TurnState.shared.quiet(after: max(0, land) + 0.6)
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ continuum moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
-            if cover != nil { HitchLog.shared.note(String(format: "turn %@ cover in at %.0f ms, with its title; the page built at %.0f ms", label, (begin - started) * 1000, (from - started) * 1000)) }
-            else { HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms, %@", label, (begin - started) * 1000, plan.together ? "with its title" : String(format: "%.0f ms after its title began", (plan.pageAt - plan.titleAt) * 1000))) }
-            // What the main thread was at from the tap to here, written out while it is still known (films only).
-            let tapped = started
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { StallSampler.shared.flush(since: tapped - 0.4) }
+            HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms, %@", label, (begin - started) * 1000, plan.together ? "with its title" : String(format: "%.0f ms after its title began", (plan.pageAt - plan.titleAt) * 1000)))
             MotionProbe.shared.note(String(format: "turn %@ continuum moves %.0f", label, ms))
-            busy = false
-            return
-        }
-        if let s = shown, let box = still, let sh {
-            // Its picture is there already, or on its way: the page itself is under it, drawn, and takes its place once both are at rest.
-            shown = nil; backRow = nil; outAt = nil
-            flight?.drop(); flight = nil
-            let host = groundHost
-            groundHost = nil
-            CATransaction.commit()
-            TurnState.shared.arrive(at: CACurrentMediaTime())
-            let now2 = CACurrentMediaTime(), swap = max(now2 + 0.04, s.rests + 0.02)
-            DispatchQueue.main.asyncAfter(deadline: .now() + swap - now2) {
-                MainActor.assumeIsolated { NameReturn.shared.release() }
-                // The row's own name is drawn before the picture goes, however busy the page is.
-                DispatchQueue.main.async { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    box.removeFromSuperview()
-                    UIView.animate(withDuration: Self.swapTime, delay: 0, options: [.curveLinear, .allowUserInteraction]) { sh.alpha = 0 } completion: { _ in sh.removeFromSuperview(); _ = host }
-                    BarClock.shared.refresh()
-                } }
-            }
-            TurnState.shared.quiet(after: swap - now2 + 0.05 + Self.swapTime)
-            HitchLog.shared.note(String(format: "turn %@ picture back, moves at %.0f ms, at rest at %.0f ms; the page itself drawn at %.0f ms %@", label, (s.rests - (s.named ? Continuum.backNameIn : Self.inTime) - started) * 1000,
-                                        (s.rests - started) * 1000, (now - started) * 1000, costs()))
-            let tapped = started
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { StallSampler.shared.flush(since: tapped - 0.4) }
-            MotionProbe.shared.note(String(format: "turn %@ continuum back moves %.0f", label, (s.rests - (s.named ? Continuum.backNameIn : Self.inTime) - started) * 1000))
             busy = false
             return
         }
@@ -1564,7 +1153,6 @@ extension EnvironmentValues {
             if let under, let sh, let sup = v.superview {
                 sh.frame = sup.convert(sh.frame, from: sh.superview)
                 sup.insertSubview(sh, belowSubview: v)
-                groundHost = under; fadeGround(); groundHost = nil
                 DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + Continuum.backIn + 0.05) { sh.removeFromSuperview(); _ = under }
             } else if let sh {
                 // No ground known for it: the black stays over the bars and the page until the picture has gone.
@@ -1600,9 +1188,6 @@ extension EnvironmentValues {
             let ms = (now - started) * 1000
             HitchLog.shared.note(String(format: "turn %@ continuum back moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
             HitchLog.shared.note(String(format: "turn %@ page in at %.0f ms, %@", label, (begin - started) * 1000, named ? "its row's name coming back" : "no row to come back to"))
-            // What the main thread was at from the tap to here, written out while it is still known (films only).
-            let tapped = started
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { StallSampler.shared.flush(since: tapped - 0.4) }
             MotionProbe.shared.note(String(format: "turn %@ continuum back moves %.0f", label, ms))
             busy = false
             return
@@ -1620,7 +1205,6 @@ extension EnvironmentValues {
         if let under, let sh, let v = vc?.view, let sup = v.superview {
             sh.frame = sup.convert(sh.frame, from: sh.superview)
             sup.insertSubview(sh, belowSubview: v)
-            groundHost = under; fadeGround(); groundHost = nil
             let gone = max(t0, outStart + outSpan + Self.dark) + Self.inTime + 0.05
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0, gone - CACurrentMediaTime())) { sh.removeFromSuperview(); _ = under }
         } else { under?.view.removeFromSuperview(); sh?.removeFromSuperview() }
@@ -1659,48 +1243,6 @@ extension EnvironmentValues {
         HitchLog.shared.note(String(format: "turn %@ moves at %.0f ms (ready %@) %@", label, ms, readyAt.map { String(format: "%.0f ms", ($0 - started) * 1000) } ?? "-", costs()))
         MotionProbe.shared.note(String(format: "turn %@ moves %.0f", label, ms))
         busy = false
-    }
-
-    // The picture of the page he goes back to, coming as that page would (Continuum's way back, or the turn about its edge) from `t` on.
-    nonisolated static let swapTime = 0.12
-    private func show(_ l: Left, in sh: UIView, at t: CFTimeInterval, row: NameFlight.Source?) {
-        let p = l.picture
-        p.removeFromSuperview()
-        p.layer.removeAllAnimations()
-        p.layer.transform = CATransform3DIdentity
-        p.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        sh.addSubview(p)
-        p.frame = sh.convert(l.frame, from: nil)
-        let now = CACurrentMediaTime(), time: Double
-        if let row {
-            time = max(Continuum.backIn, Continuum.backNameIn)
-            let g = CABasicAnimation(keyPath: "transform.scale")
-            g.fromValue = Continuum.backFrom; g.toValue = 1
-            g.beginTime = t; g.duration = Continuum.backIn
-            g.timingFunction = CAMediaTimingFunction(controlPoints: Float(Continuum.pageCurve.x1), Float(Continuum.pageCurve.y1), Float(Continuum.pageCurve.x2), Float(Continuum.pageCurve.y2))
-            g.fillMode = .backwards
-            g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            p.layer.add(g, forKey: "cGrow")
-            NameBack.show(row, on: p, at: t)
-        } else {
-            time = Self.inTime
-            let w = l.frame.width, steps = 20
-            let k = CAKeyframeAnimation(keyPath: "transform")
-            k.values = (0...steps).map { i in NSValue(caTransform3D: Self.turn(inFrom * CGFloat(steps - i) / CGFloat(steps), width: w)) }
-            k.calculationMode = .linear
-            k.timingFunction = CAMediaTimingFunction(controlPoints: 0.17, 1, 0.42, 1)
-            k.beginTime = t; k.duration = Self.inTime
-            k.fillMode = .backwards
-            k.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            p.layer.add(k, forKey: "inTurn")
-        }
-        if t > now {
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.fromValue = 0; o.toValue = 0
-            o.beginTime = now; o.duration = t - now; o.fillMode = .backwards
-            p.layer.add(o, forKey: "wait")
-        }
-        shown = (p, t + time, row != nil)
     }
 
     // How long after a tap a page of this kind ("hub", "back", "page") has been ready to turn in, on this phone: the mean of the
@@ -1866,10 +1408,9 @@ extension EnvironmentValues {
         return CATransform3DConcat(r, p)
     }
     #else
-    func forward(_ what: String, waitsForPage: Bool = false, ground: (() -> AnyView)? = nil, front: (ref: ArtRef, song: Bool)? = nil, _ move: @escaping () -> Void) { move() }
+    func forward(_ what: String, waitsForPage: Bool = false, ground: (() -> AnyView)? = nil, _ move: @escaping () -> Void) { move() }
     func back(_ move: @escaping () -> Void) { move() }
     func pageReady() {}
-    func soon<T: Sendable>(_ t: Task<T, Never>) async -> T? { nil }
     #endif
 }
 
@@ -2268,38 +1809,6 @@ struct W8PairPicker: View {
 }
 
 #if canImport(UIKit)
-// A trial, for the films alone (-keepUnder YES; off everywhere else): the first frame of a swipe back is long because the system
-// takes the page underneath out of the window while another is open, and puts it back, laid out and drawn again whole, in the frame
-// the swipe begins (_UINavigationParallaxTransition _animateOrCreatePropertyAnimatorForTransition: in
-// nearly every reading of the stall, edge-back-portrait: the app's own stall log (LFMStalls), taken by the app itself in the
-// simulator on the build machine). Here that page waits hidden in the window instead, so the swipe only moves it.
-@MainActor enum UnderPage {
-    static let on = UserDefaults.standard.bool(forKey: "keepUnder")
-    private static var box: UIView?
-    private static var listens = false
-    static func settle() {
-        guard on else { return }
-        if !listens {
-            listens = true
-            NotificationCenter.default.addObserver(forName: NavTransit.ended, object: nil, queue: .main) { _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { settle() } }
-            }
-        }
-        guard let nav = TopBar.navigation(), nav.transitionCoordinator == nil, !PushTurn.shared.busy, !PostureStill.shared.isUp else { return }
-        let all = nav.viewControllers
-        let under = all.count > 1 ? all[all.count - 2].viewIfLoaded : nil
-        if let b = box, b.subviews.first !== under { b.subviews.forEach { $0.removeFromSuperview() }; b.removeFromSuperview(); box = nil }
-        guard box == nil, let under, under.window == nil, under.superview == nil else { return }
-        let b = UIView(frame: nav.view.bounds)
-        b.isHidden = true
-        b.isUserInteractionEnabled = false
-        b.accessibilityElementsHidden = true
-        nav.view.insertSubview(b, at: 0)
-        b.addSubview(under)
-        box = b
-        HitchLog.shared.note("page underneath kept in the window")
-    }
-}
 // A page title's place, marked in the page's own views (continuum's flight, F25): found by walking the page pushed, so no
 // other page's title can stand in for it.
 final class TitleMarkView: UIView {
@@ -2317,24 +1826,6 @@ final class TitleMarkView: UIView {
         }
         return best?.0
     }
-}
-// Where a page's cover in front lies, marked the same way (CoverAhead).
-final class CoverMarkView: UIView {
-    static func find(in root: UIView) -> UIView? {
-        var stack: [UIView] = [root]
-        while let v = stack.popLast() {
-            if v is CoverMarkView { return v.bounds.width > 20 ? v : nil }
-            stack.append(contentsOf: v.subviews)
-        }
-        return nil
-    }
-}
-struct CoverMark: UIViewRepresentable {
-    func makeUIView(context: Context) -> CoverMarkView {
-        let v = CoverMarkView(); v.isUserInteractionEnabled = false; v.backgroundColor = .clear
-        return v
-    }
-    func updateUIView(_ v: CoverMarkView, context: Context) {}
 }
 struct TitleMark: UIViewRepresentable {
     func makeUIView(context: Context) -> TitleMarkView {
@@ -2371,7 +1862,7 @@ struct TitleMark: View { var body: some View { Color.clear } }
     // of the same width there and is not laid out again for having lost it (set-up, below).
     @ObservationIgnored private(set) var side: Alignment = .center
     nonisolated static let ended = Notification.Name("posture.hold.ended")
-    func hold(_ old: CGSize) { if frozen == nil, let n = natural { UnderTurn.shared.begins(); side = strip; frozen = n; window = old } }
+    func hold(_ old: CGSize) { if frozen == nil, let n = natural { side = strip; frozen = n; window = old } }
     // The strip's side at rest, read as the natural size is.
     @ObservationIgnored var strip: Alignment = .center
     func letGo() { frozen = nil; window = nil }
@@ -2401,8 +1892,6 @@ struct PostureFreeze: ViewModifier {
     // The still fades into the new layout over 0.2 s, linear (run 176 review, #40: on the ease-out most of the fade fell
     // inside its first 0.1 s and the film showed one mixed frame, a cut; the review's ask, a true 0.2 s cross-fade).
     nonisolated static let fade = 0.2
-    // The new page's title and ground, over the old ground after a turn. No source: own.
-    nonisolated static let titleIn = 0.1
     // When the turn's own animation was handed to the system, and when the app was let go to its new size (12-23, below).
     private var turnAt: CFTimeInterval = 0
     private var freed: CFTimeInterval = 0
@@ -2424,6 +1913,8 @@ struct PostureFreeze: ViewModifier {
     private var target: CGSize = .zero
     // The page is out of the still for this turn (12-23, below).
     private var bare = false
+    // It has come back: the turn is over and the new page is not yet drawn. When it did.
+    private var backAt: CFTimeInterval = 0
 
     // Run 173 review (#40): the still stood 1.0-3.7 s. The app was held at its old size until the system's turn reported
     // done (600-2600 ms on CI: "posture release after 1943 ms"), and only then laid out; and the still kept its own size,
@@ -2472,13 +1963,15 @@ struct PostureFreeze: ViewModifier {
     // window changes in one step with the display, keeps the page in its still as before, on that same ground.
     nonisolated static let leave = 0.06
     func begin(to size: CGSize, _ coordinator: UIViewControllerTransitionCoordinator) {
-        PushTurn.shared.keysDown()
         guard let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
         let old = win.bounds.size
         // A small change (a keyboard, a bar) is no turn.
         guard abs(old.width - size.width) > 40 || abs(old.height - size.height) > 40 else { return }
         target = size
         turnAt = 0; freed = 0; endedAt = 0; firstFrame = 0; madeAt = 0
+        // (Another turn before the last one's page was drawn: the old page goes round as ground again.)
+        if backAt > 0, let snap = still { UIView.performWithoutAnimation { snap.layer.removeAllAnimations(); snap.transform = .identity; snap.alpha = 0 } }
+        backAt = 0
         serial += 1
         let id = serial
         lasts = min(1, max(0, coordinator.transitionDuration))
@@ -2529,26 +2022,10 @@ struct PostureFreeze: ViewModifier {
         coordinator.animate(alongsideTransition: { [weak self] _ in
             // The turn's own pass: the window has its new bounds now.
             guard let self, let w = self.cover?.window else { return }
-            let quarter = TurnRule.quarter(old, w.bounds.size)
-            if quarter { self.pageLeaves() }
+            if TurnRule.quarter(old, w.bounds.size) { self.pageLeaves() }
             self.fit(w.bounds.size, animated: true)
             self.turnAt = CACurrentMediaTime()
-            // The new page's ground and title alone are made while the turn plays, beneath the still, so they are there as it ends; what
-            // the page holds is made after they are seen (UnderTurn.titles). The whole page made here held the turn itself up (run
-            // 271), and made after it left bare ground (run 277). In the next turn of the main thread: the system's own set-up first.
-            if quarter {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, id == self.serial, self.cover != nil, self.freed == 0 else { return }
-                    UnderTurn.shared.titlesFirst(true)
-                    self.free("its ground and title first")
-                }
-            }
-        }, completion: { [weak self] c in
-            // Called off half-way, the window is back in the shape it had: that is the one to lay the app out for.
-            if c.isCancelled, let self, id == self.serial, let w = self.cover?.window { self.target = w.bounds.size }
-            self?.turned(id)
-        })
-        listen()
+        }, completion: { [weak self] _ in self?.turned(id) })
         watch()
     }
     // Its own animation, begun with the window's: neither its length nor its curve is the turn's.
@@ -2561,15 +2038,35 @@ struct PostureFreeze: ViewModifier {
         snap.layer.add(a, forKey: "pageLeaves")
         HitchLog.shared.note(String(format: "posture page out of the turn at %.0f ms, its ground turns", (CACurrentMediaTime() - began) * 1000))
     }
+    // And back, once the turn has played and before the app is laid out anew: at its own size, from the top left corner, faded in
+    // over its own ground in a tenth of a second (TurnRule.stands; no scale: until 12-24 it came back shrunk). What he then looks at while the new page is made is the page he had. (Run 217: he
+    // looked at the ground alone, 0.8 to 2.8 s of it, most of it the making of the new page, not the turn.) Nothing squeezes it
+    // here: the window has its last shape. Sent to the screen at once: the layout that follows holds the main thread.
+    private func pageReturns() {
+        guard bare, backAt == 0, let snap = still, let w = cover?.window?.bounds.size, snap.bounds.width > 1, snap.bounds.height > 1 else { return }
+        backAt = CACurrentMediaTime()
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 0; a.toValue = 1; a.duration = 0.1; a.timingFunction = CAMediaTimingFunction(name: .linear)
+        UIView.performWithoutAnimation {
+            snap.layer.removeAllAnimations()
+            snap.transform = .identity
+            snap.center = spot(w)
+            soften(w)
+            snap.alpha = 1
+        }
+        snap.layer.add(a, forKey: "pageReturns")
+        CATransaction.flush()
+        HitchLog.shared.note(String(format: "posture page back at %.0f ms, at its own size, until the new one is drawn", (backAt - began) * 1000))
+    }
     // Where the still's middle belongs in a window of this size: in the middle while the page is out of it and its ground turns;
     // else from the top left corner, where the page it fades into has its own title.
     private func spot(_ w: CGSize) -> CGPoint {
-        guard let snap = still, !bare else { return CGPoint(x: w.width / 2, y: w.height / 2) }
+        guard let snap = still, !bare || backAt > 0 else { return CGPoint(x: w.width / 2, y: w.height / 2) }
         return TurnRule.stands(snap.bounds.size)
     }
     // Where the old page ends inside a larger window it runs out into its ground over its last stretch, never at a hard edge.
     private func soften(_ w: CGSize) {
-        guard let snap = still, !bare else { return }
+        guard let snap = still, !bare || backAt > 0 else { return }
         let b = snap.bounds.size, wide = w.width > b.width + 2, tall = w.height > b.height + 2
         guard wide != tall else {
             // Larger both ways (an unfolding) or not at all: one mask can only run one way; the taller gap is the one seen.
@@ -2607,6 +2104,7 @@ struct PostureFreeze: ViewModifier {
     // The app laid out at the window's own size, under the still.
     private func free(_ why: String) {
         guard cover != nil, freed == 0 else { return }
+        pageReturns()
         freed = CACurrentMediaTime(); onTime = 0
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) { PostureHold.shared.letGo() }
@@ -2631,7 +2129,7 @@ struct PostureFreeze: ViewModifier {
         if animated { place(); return }
         UIView.performWithoutAnimation {
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            c.layer.removeAllAnimations(); if !self.bare { snap.layer.removeAllAnimations() }
+            c.layer.removeAllAnimations(); if !self.bare || self.backAt > 0 { snap.layer.removeAllAnimations() }
             place()
             self.soften(size)
             CATransaction.commit()
@@ -2643,27 +2141,6 @@ struct PostureFreeze: ViewModifier {
         HitchLog.shared.note(String(format: "posture turn done after %.0f ms", (CACurrentMediaTime() - began) * 1000))
         // In the next turn of the main thread, so the turn's own end is on screen before the layout takes the thread.
         DispatchQueue.main.async { [weak self] in if self?.serial == id { self?.free("turn done") } }
-    }
-    // The app sent away in the middle of a turn hears no more of it, and no frame comes to end it by: the app is let go and what
-    // stands over it is taken off at once, so what is there when it comes back is the page itself.
-    private var listens = false
-    private func listen() {
-        guard !listens else { return }
-        listens = true
-        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { PostureStill.shared.end("the app was sent away") }
-        }
-    }
-    private func end(_ why: String) {
-        guard let c = cover else { return }
-        free(why)
-        serial += 1
-        link?.invalidate(); link = nil
-        cover = nil
-        downAt = CACurrentMediaTime()
-        c.removeFromSuperview()
-        UnderTurn.shared.titlesFirst(false)
-        HitchLog.shared.note(String(format: "posture ended after %.0f ms: %@", (CACurrentMediaTime() - began) * 1000, why))
     }
     private func watch() {
         guard cover != nil else { return }
@@ -2687,7 +2164,6 @@ struct PostureFreeze: ViewModifier {
             let said = String(format: "%.0fx%.0f", r.width, r.height)
             if said != lastDrawn { lastDrawn = said; HitchLog.shared.note(String(format: "posture still drawn %@ at %.0f ms", said, (now - began) * 1000)) }
         }
-        if TurnRule.givesUp(since: now - began) { end("the turn never ended"); return }
         // At its place in the window as it now is (the cover follows the window's size; the scale never changes here).
         if let c = cover, let w = win, let snap = still,
            abs(c.bounds.width - w.bounds.width) > 0.5 || abs(c.bounds.height - w.bounds.height) > 0.5
@@ -2705,15 +2181,15 @@ struct PostureFreeze: ViewModifier {
         // The fade as soon as the new layout is on screen (the first frame made, the hub's late second pass, and one more) and the
         // turn is over: TurnRule.comesIn. A late word from the system holds nothing up.
         if firstFrame == 0 { firstFrame = now }
-        guard TurnRule.comesIn(freed: now - freed, frames: now - firstFrame, onTime: onTime, ended: endedAt > 0, sized: sized, ran: ran, lasts: lasts, quarter: bare) else { return }
+        guard TurnRule.comesIn(freed: now - freed, frames: now - firstFrame, onTime: onTime, ended: endedAt > 0, sized: sized, ran: ran, lasts: lasts) else { return }
         l.invalidate(); link = nil
         guard let c = cover else { return }
         cover = nil
         downAt = now + Self.fade
         if bare {
             let made = max(madeAt, firstFrame)
-            HitchLog.shared.note(String(format: "posture empty ground %.0f ms, %.0f of it after the turn's word: the title and ground made in %.0f", (now - bareAt - Self.leave) * 1000,
-                                        endedAt > 0 ? (now - endedAt) * 1000 : 0, (made - freed) * 1000) + (endedAt == 0 ? "; the turn's word still not in" : ""))
+            HitchLog.shared.note(String(format: "posture empty ground %.0f ms (the turn), then the old page %.0f ms: the new page made %.0f (our work), then %.0f to its fade", ((backAt > 0 ? backAt : now) - bareAt - Self.leave) * 1000,
+                                        (now - (backAt > 0 ? backAt : now)) * 1000, (made - freed) * 1000, (now - made) * 1000) + (endedAt == 0 ? "; the turn's word still not in" : ""))
         }
         // And on his own phone, where no film is: how long from the notice to the new page's fade, and what it was made of.
         if MotionProbe.shared.on {
@@ -2723,21 +2199,7 @@ struct PostureFreeze: ViewModifier {
                                     "ms": ((now - began) * 1000).rounded(), "turn_ms": ((freed - began) * 1000).rounded(), "made_ms": ((max(madeAt, firstFrame) - freed) * 1000).rounded()])
         }
         HitchLog.shared.note(String(format: "posture fade after %.0f ms (%.0f ms from the app let go) cpu %.0f ms", (now - began) * 1000, (now - freed) * 1000, ThreadCPU.ms() - beganCPU))
-        UIView.animate(withDuration: bare ? Self.titleIn : Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
-        // On its way to the screen, then what the page holds.
-        CATransaction.flush()
-        if UnderTurn.shared.titles {
-            let shown = CACurrentMediaTime()
-            DispatchQueue.main.async {
-                UnderTurn.shared.titlesFirst(false)
-                // Twice round: what it holds is laid out by then.
-                DispatchQueue.main.async { DispatchQueue.main.async { HitchLog.shared.note(String(format: "posture what the page holds made in %.0f ms, under its title", (CACurrentMediaTime() - shown) * 1000)) } }
-            }
-        }
-        // What the main thread was at through the turn, written out while it is still known (films only): unasked for, the new page's
-        // making was in no log (run 271).
-        let turned = began
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { StallSampler.shared.flush(since: turned) }
+        UIView.animate(withDuration: Self.fade, delay: 0, options: [.curveLinear, .allowUserInteraction]) { c.alpha = 0 } completion: { _ in c.removeFromSuperview() }
         // The posture he is in now gets its picture of Home for the next opening, if it has none (LFMLaunch.swift).
         LaunchPicture.shared.settle()
         // And its bar read, once all is still.

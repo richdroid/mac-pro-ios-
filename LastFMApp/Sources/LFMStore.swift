@@ -426,22 +426,7 @@ struct Profile: Sendable, Equatable {
         let h = hero
         guard h != shown else { return }
         // Same cover (the song scrobbled, a flag changed), or nothing to wait for: at once.
-        guard let h, let s = shown, h.art.key != s.art.key else {
-            // Another song of the same record: its figures come with its name, waited for a second at most, as with a new cover
-            // (a third was too short: gone for 0.5 s, then back in two steps; run 281, record-page 45.05 to 46.30).
-            if let h, let s = shown, !h.id.hasPrefix("local|"), h.title != s.title || h.artist != s.artist {
-                guard preparing != h.id else { return }
-                preparing = h.id
-                Task {
-                    await NowStats.shared.ready(h, within: 1)
-                    guard preparing == h.id, let cur = hero else { return }
-                    preparing = nil
-                    shown = cur
-                }
-                return
-            }
-            shown = h; preparing = nil; return
-        }
+        guard let h, let s = shown, h.art.key != s.art.key else { shown = h; preparing = nil; return }
         // The phone's own song with no cover address yet: on screen at once (its cover follows with Last.fm's answer).
         if h.id.hasPrefix("local|"), h.image == nil || ArtStore.shared.cached(h.art, px: 156) != nil { shown = h; preparing = nil; return }
         preparing = h.id
@@ -457,14 +442,11 @@ struct Profile: Sendable, Equatable {
         Task {
             async let big = ArtStore.shared.image(ref, px: 1000)
             async let small = ArtStore.shared.image(ref, px: 156)
-            // Its figures alongside (where now playing shows them), so they change with the rest.
-            async let figures: Void = NowStats.shared.ready(h, within: 1)
             _ = await (big, small)
             // The backdrops' baked looks too, so ground and cover change together.
             async let muted = ArtStore.shared.treated(ref, .muted)
             async let duo = ArtStore.shared.treated(ref, .duotone)
             _ = await (muted, duo)
-            await figures
             // The artist's photo in the same looks, on its own: the song never waits for it.
             Task { await ArtistPhotos.shared.prepare(ref.artist, looks: [.muted, .tinted(Self.tint(ref))]) }
             guard preparing == h.id, let cur = hero, cur.art.key == ref.key else { return }

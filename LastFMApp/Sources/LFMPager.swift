@@ -267,7 +267,7 @@ struct Pager: View {
     @Environment(\.hubName) private var hubName
     // The pushed page this pivot is on, if it is one: its sections keep their places under its name.
     @Environment(\.pageKeep) private var pageKeep
-    @State private var rest = RestInsets("pivot")
+    @State private var rest = RestInsets()
     // Under a hero (his name, big, on Profile) no small capitals as well: one head, then the pivot (Richard 11-28: "profile
     // should be like big text on top"; run 157 early review: "PROFILE", "sam", then the pivot, three heads).
     private var caps: String? { hero != nil ? nil : (title ?? hubName) }
@@ -317,10 +317,10 @@ struct Pager: View {
         // The bars are read out here, where the safe area still stands: the reader inside is laid out past it.
         GeometryReader { out in
         // The sides as at rest while a swipe moves the page (LFMTransit.swift, audit item 2).
-        let read = rest.read(out), insets = read.insets
+        let insets = rest.read(out.safeAreaInsets)
         // The window's foot below this page, covered explicitly: ignoring the safe area left pushed hubs ~17 pt short of
         // the bottom edge with their last row cut under a black band (run 61 gate).
-        let foot = read.foot
+        let foot = Win.foot(out)
         GeometryReader { g in
             let side = (leading: insets.leading, trailing: insets.trailing)
             let W = max(g.size.width, 1)
@@ -334,7 +334,7 @@ struct Pager: View {
         let under: CGFloat = W8.on ? 0 : side.trailing
             let pw = max(W - side.leading - side.trailing + under, 1)
             let namesW = max(W - side.leading - side.trailing, 1)
-            let bars = (top: insets.top, bottom: max(insets.bottom, foot))
+            let bars = (top: max(insets.top, g.safeAreaInsets.top), bottom: max(insets.bottom, g.safeAreaInsets.bottom, foot))
             let nameSize = PivotHeaders.size(panels.count, k, width: namesW)
             // WP7's top: the small capitals at the top margin (or on Back's row when the bar runs across the top), the
             // names right under them, nothing a bar's height lower (Richard, 2026-11-25: "artificially lowered").
@@ -423,7 +423,7 @@ struct Pager: View {
                     for s in missing where !Task.isCancelled {
                         // Never round again once the hub has gone: a cancelled sleep throws at once.
                         // (Nor under a page he is scrolling: a page made then was the late frame in the middle of the scroll.)
-                        while (phase != .idle || motion.lander.active || !TurnState.shared.quiet || UnderTurn.shared.settling || Store.shared.scrolling), !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
+                        while (phase != .idle || motion.lander.active || !TurnState.shared.quiet || Store.shared.scrolling), !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
                         guard !Task.isCancelled, order.indices.contains(s) else { return }
                         ready.insert(order[s].key)
                         try? await Task.sleep(nanoseconds: 80_000_000)
@@ -496,7 +496,6 @@ struct Pager: View {
         .ignoresSafeArea(.container, edges: [.top, .horizontal])
         .padding(.bottom, -foot)
         }
-        .watched(rest)
         .background { PagerTick(motion: motion) }
         // The hub asked again: back to the first section.
         .onChange(of: top) { _, _ in
@@ -631,7 +630,7 @@ private struct PagerPage: View, Equatable {
         return ScrollViewReader { proxy in
             WPScroll(keep: keep) {
                 Color.clear.frame(height: 0).id("top")
-                AfterTitle { p.content }
+                p.content
                     // WP's PivotItem stands 28 px under the names (WP.pivotTop, 22 pt): at 12 pt a list began almost against
                     // their descenders (Richard, 12-23: "not enough space … too SQUISHED").
                     .padding(.top, max(0, (WP.flat() ? S.head : WP.pivotTop) - gap))
@@ -717,7 +716,7 @@ private struct PivotHeaders: View {
         let shows: (Int) -> CGFloat = { j in
             var x = lead + S.margin - 3 - shift
             for s in slots where s.j < j { x += widths[s.i] + Self.gap }
-            return PivotRule.shown(edge - (beside ? TitleEdge.fade / 2 : 0) - x)
+            return PivotRule.shown(edge - x)
         }
         HStack(alignment: .firstTextBaseline, spacing: Self.gap) {
             ForEach(slots, id: \.key) { slot in
@@ -742,16 +741,13 @@ private struct PivotHeaders: View {
         // From the screen's left edge to the page's right edge: names leave off the left edge and run off the right.
         .frame(width: pw + lead, alignment: .leading)
         .clipped()
-        // Beside the strip the row ends ClearOfStrip's 16 pt short of it, in the middle of the screen: a hard cut there left a
-        // letter sliced through against bare ground, which Windows Phone, whose row ran off the glass itself, never showed. It
-        // goes out over its last 20 pt as a hub's title does (TitleEdge), still clear of Back's and Wi-Fi's rings.
+        // Beside the strip the row is cut hard ClearOfStrip's 16 pt short of it, as WP cut its header row at the screen's
+        // edge mid-letter (fidelity-audit-1214 F21: no fade), clear of Back's and Wi-Fi's rings (run 142's folded Discover
+        // ran "r" into the clock).
         .mask {
             HStack(spacing: 0) {
                 Rectangle()
-                if beside {
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: TitleEdge.fade)
-                    Color.clear.frame(width: ClearOfStrip.backOverhang)
-                }
+                if beside { Color.clear.frame(width: ClearOfStrip.backOverhang) }
             }
         }
         .padding(.leading, -lead)

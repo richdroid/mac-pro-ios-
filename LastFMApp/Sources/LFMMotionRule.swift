@@ -37,8 +37,7 @@ struct Bezier: Equatable, Sendable {
 // Out: the page he tapped grows to 1.1 in 120 ms and is gone; the tapped name alone, about its left foot, tips back to 80
 // degrees, grows to 1.5 and drops, in 152 ms; both on cubic-bezier(0.3825, 0.0025, 0.8775, -0.1075), both seen until their
 // last moment (snap-out). In, 350 ms each and together: the page from half its size on cubic-bezier(0.33, 0.18, 0.11, 1);
-// the title's place from 225 px below on cubic-bezier(0.24, 1.15, 0.11, 1.1575), which carries it a little past and back
-// (upright it goes under Back there: NameFlight.clip);
+// the title's place from 225 px below on cubic-bezier(0.24, 1.15, 0.11, 1.1575), which carries it a little past and back;
 // the title's letters, about their left middle, from 80 degrees and 1.5 to flat on cubic-bezier(0, 0.62, 0.8225, 0.9625);
 // all seen from their first moment (snap-in).
 //
@@ -77,10 +76,6 @@ enum Continuum {
         let p = lettersCurve.at(t / inTime), place = placeCurve.at(t / inTime)
         let s = grown + (1 - grown) * p
         return Pose(sx: s, sy: s * cosd(tip * (1 - p)), dy: rise * width / screen * (1 - place))
-    }
-    // How far the tops of the title's letters go over where they come to rest; `reach`: from the title's middle to those tops.
-    static func past(width: Double, reach: Double) -> Double {
-        stride(from: 0.0, through: inTime, by: 1.0 / 240).map { let p = coming($0, width: width); return (p.sy - 1) * reach - p.dy }.max() ?? 0
     }
     // The page he tapped, and the page that comes: their size against rest.
     static func pageLeaving(_ t: Double) -> Double { 1 + (pageGrows - 1) * outCurve.at(t / pageOut) }

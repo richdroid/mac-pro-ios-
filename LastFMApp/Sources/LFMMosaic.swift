@@ -325,9 +325,10 @@ struct CycleTile: View {
     @State private var said = 0
     var body: some View {
         if cards.isEmpty {
-            LiveTile(id: id, name: name, fill: bare ?? Z.magenta, w8Face: W8Face(icon: icon)) { TileIcon(name: icon, tile: id) } back: { TileIcon(name: icon) }
+            LiveTile(id: id, name: name, fill: bare ?? Z.magenta, w8Face: W8Face(icon: icon)) { TileIcon(name: icon) } back: { TileIcon(name: icon) }
         } else {
-            // The picture and the tile's name; turned over, who and what, on the same picture darkened (LiveTile).
+            // The picture and the tile's name; turned over, who and what, on a flat ground of the picture's own dark colour. (Up to
+            // four lines and a face lay on the picture itself until 12-24.)
             let front = cards[a % cards.count], words = cards[said % cards.count]
             LiveTile(id: id, name: name, fill: tileColor(front.ref),
                      w8Face: W8Face(icon: icon, header: words.title, body: words.line + (words.more.isEmpty ? "" : "\n" + words.more) + (words.note.isEmpty ? "" : "\n" + words.note), picture: true, backdrop: words.ref),
@@ -349,18 +350,17 @@ struct CycleTile: View {
         Task { _ = await ArtStore.shared.image(to, px: 400); _ = await ArtStore.shared.palette(loading: to) }
     }
 }
-// The back of such a tile on the phone: words from its top, its name at its foot, the first line larger, all full white; a friend's own picture at the foot.
+// The back of such a tile on the phone: words top left, the first line larger, all full white; a friend's own picture at the foot.
 struct CardWords: View {
     let card: TileCard
     var body: some View {
         GeometryReader { g in
             let h = min(g.size.height, g.size.width), a = max(18, min(26, h * 0.133)), b = max(15, min(20, h * 0.095))
-            // (A title that is whole on one line leaves two for what is under it; one that takes two, one.)
-            let one = TileNames.width(card.title, a) + 20 <= g.size.width
             ViewThatFits(in: .vertical) {
-                // Three lines at most, from the tile's top (Windows Phone's flip tile: BackContent, 3 lines, jj662925).
-                said(a, b, one ? 1 : 2, under: one ? 2 : 1)
-                said(a, b, 1, under: 1)
+                said(a, b, 2, 2, more: true)
+                said(a, b, 2, 1, more: true)
+                said(a, b, 1, 1, more: true)
+                said(a, b, 1, 1, more: false)
             }
             .padding(.horizontal, 10).padding(.top, h * 0.045)
             .frame(width: g.size.width, height: max(1, g.size.height - 27), alignment: .topLeading)
@@ -371,12 +371,13 @@ struct CardWords: View {
             }
         }
     }
-    private func said(_ a: CGFloat, _ b: CGFloat, _ title: Int, under n: Int) -> some View {
-        let under = [card.line, card.more, card.note].filter { !$0.isEmpty }.prefix(n)
-        return VStack(alignment: .leading, spacing: 1) {
+    private func said(_ a: CGFloat, _ b: CGFloat, _ title: Int, _ line: Int, more: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
             Text(card.title).font(.zune(size: a)).lineHeight(.exact(points: a * 1.18)).lineLimit(title).fixedSize(horizontal: false, vertical: true)
+            Text(card.line).lineLimit(line).fixedSize(horizontal: false, vertical: true)
+            if more, !card.more.isEmpty { Text(card.more).lineLimit(1) }
             // Whole on its line, a shade smaller where it must be ("47 days in a r…" on the folded profile tile, run 237).
-            ForEach(Array(under), id: \.self) { Text($0).lineLimit(1).minimumScaleFactor(0.8) }
+            if !card.note.isEmpty { Text(card.note).lineLimit(1).minimumScaleFactor(0.8) }
         }
         .font(.zune(size: b)).lineHeight(.exact(points: b * 1.2))
         .foregroundStyle(.white).multilineTextAlignment(.leading)
@@ -389,48 +390,8 @@ struct BackCover: View {
     var body: some View { GeometryReader { g in TileCover(ref: ref, px: 300).environment(\.tileFoot, nil).scaleEffect(1.6).frame(width: g.size.width, height: g.size.height).clipped() } }
 }
 
-// Which picture each tile's words stand on: of the ones that go with those words, the first that no other tile has under its own and
-// that is not the cover on the now playing tile (five tiles stood on one record's picture at once). A tile keeps the one it has while
-// it may; with none free, its first.
-@MainActor enum BackPick {
-    private static var has: [String: String] = [:]
-    static func other(_ id: String, _ refs: [ArtRef]) -> ArtRef? {
-        func key(_ r: ArtRef) -> String { r.url ?? r.key }
-        let on = Store.shared.shown.map { key($0.art) }
-        if let h = has[id], h != on, let r = refs.first(where: { key($0) == h }) { return r }
-        let taken = Set(has.filter { $0.key != id }.values)
-        let r = refs.first { key($0) != on && !taken.contains(key($0)) } ?? refs.first
-        has[id] = r.map(key)
-        return r
-    }
-    // An artist's pictures: their photo, a record of theirs, others he has played lately.
-    static func of(_ artist: String, _ record: ArtRef) -> [ArtRef] {
-        [ArtistPhotos.shared.tile(artist), record].compactMap { $0 }
-            + Store.shared.recent.prefix(150).filter { Names.now($0.artist) == artist && !$0.album.isEmpty }.map(\.art).firstOfEach(6, by: \.key)
-    }
-}
-
-// That cover with even black over it, as much as it needs for its words and no more (TileShadeRule), never a ramp.
-struct BackGround: View {
-    let ref: ArtRef
-    @State private var known = 0
-    var body: some View {
-        GeometryReader { g in
-            ZStack {
-                BackCover(ref: ref)
-                Color.black.opacity(known >= 0 ? TileShadeRule.dark(ArtStore.shared.tone(ref), wide: g.size.height > 1 ? Double(g.size.width / g.size.height) : 1) : 0)
-            }
-        }
-        .task(id: ref.key) {
-            guard ArtStore.shared.tone(ref) == nil else { return }
-            _ = await ArtStore.shared.tone(loading: ref)
-            withAnimation(.linear(duration: W8.fadeIn)) { known += 1 }
-        }
-    }
-}
-
 // The words a dropped picture uncovers (HubTile's Semiexpanded state shows the lower 94 of the tile's 173): low in the tile,
-// so they are whole part way down as well as all the way; the tile's name at the foot under them, where every tile has it.
+// so they are whole part way down as well as all the way.
 struct DropWords: View {
     let title: String
     let line: String
@@ -439,10 +400,9 @@ struct DropWords: View {
     var short: [String] = []
     var body: some View {
         GeometryReader { g in
-            let room = max(0, g.size.height * 94 / 173 - 27)
-            ViewThatFits {
-                // Whole on one line, else the first shorter one that is.
-                words { Text(line).lineLimit(1).fixedSize() }
+            let room = max(0, g.size.height * 94 / 173 - 12)
+            ViewThatFits(in: .vertical) {
+                words { Text(line).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
                 words {
                     ViewThatFits(in: .horizontal) {
                         ForEach(short, id: \.self) { Text($0).lineLimit(1) }
@@ -453,14 +413,13 @@ struct DropWords: View {
             .padding(.horizontal, 10)
             .frame(width: g.size.width, height: room, alignment: .topLeading)
             .clipped()
-            .padding(.bottom, 27)
             .frame(maxHeight: .infinity, alignment: .bottom)
         }
     }
     private func words(@ViewBuilder _ under: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.zune(size: WP.pt(21))).foregroundStyle(.white).lineLimit(1)
-            under().font(.zune(size: 15)).foregroundStyle(.white)
+            under().font(.zune(size: 15)).foregroundStyle(.white.opacity(0.85))
         }
     }
 }

@@ -259,7 +259,7 @@ struct LoveHeart: View {
                 .overlay { if ringed { Circle().strokeBorder(.white, lineWidth: 2) } }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(FirmPress())
+        .buttonStyle(Tilt())
         .modifier(FilmAim(name: ringed ? "heart" : ""))
         .accessibilityLabel(on ? "Unlove" : "Love")
         .accessibilityValue(sent ? "Sending" : "")
@@ -356,7 +356,7 @@ struct NowTransport: View {
                 .overlay { Circle().strokeBorder(.white, lineWidth: 2) }
                 .contentShape(Circle())
         }
-        .buttonStyle(FirmPress())
+        .buttonStyle(Tilt())
         .accessibilityLabel(label)
     }
 }

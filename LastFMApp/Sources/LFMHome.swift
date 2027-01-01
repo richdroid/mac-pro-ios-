@@ -9,99 +9,10 @@ import CoreText
 // screen holds the left pane and the rest the right, nothing across the fold.
 // Opening anything: everything on the screen turnstiles away about its left edge, 20 ms apart, the tapped one last, and
 // the hub turns in. Back is the system's.
-// Start lies under every other page. A turn of the phone that gives it another form (the panorama, Windows 8's hub) had it made anew
-// inside the turn, unseen, before the page in front: a second of the three the old page was held up (run 272, posture-inner 45.18,
-// posture-song-inner 9.95). Under another page it now leaves its old form at the turn and is made in the new one afterwards, at
-// rest and in parts, or at once when he goes back to it.
-@MainActor @Observable final class UnderTurn {
-    static let shared = UnderTurn()
-    private(set) var waits = false
-    private(set) var stage: WarmStage?
-    // Whether another page stands over it, and the form it has.
-    @ObservationIgnored private var away = true
-    @ObservationIgnored var wide: Bool?
-    @ObservationIgnored private var left = false
-    @ObservationIgnored private var job: Task<Void, Never>?
-    // After a turn the new page is made in two steps: its ground and its title, which are on the screen as the turn ends, and then,
-    // under them, what it holds (AfterTitle). Made whole, it left bare ground for as long as that took: 0.5 to 3.4 s (run 277).
-    private(set) var titles = false
-    func titlesFirst(_ on: Bool) {
-        guard titles != on else { return }
-        titles = on
-        if !on { shownAt = CACurrentMediaTime() }
-    }
-    // What is out of sight waits until what is in sight has been drawn and has faded in (a second: on a slow phone the drawing is the long
-    // part; run 281, posture-inner 117.45 to 119.00, the title alone while the pages beside it were made). No source: own.
-    @ObservationIgnored private var shownAt: CFTimeInterval = 0
-    var settling: Bool { Self.turning || titles || CACurrentMediaTime() - shownAt < 1 }
-    static var turning: Bool {
-        #if canImport(UIKit)
-        PostureStill.shared.isUp
-        #else
-        false
-        #endif
-    }
-    // Asked as Start is laid out: nothing of it now, its form being another than the one it had.
-    func leaves(_ w: Bool) -> Bool {
-        guard waits, let wide, wide != w else { wide = w; return false }
-        left = true
-        return true
-    }
-    func begins() {
-        guard away else { return }
-        job?.cancel()
-        waits = true; left = false
-        job = Task { [weak self] in
-            repeat { try? await Task.sleep(nanoseconds: 100_000_000) } while !Task.isCancelled && (self?.settling ?? false)
-            guard let self, !Task.isCancelled else { return }
-            guard self.left else { self.waits = false; return }
-            #if canImport(UIKit)
-            @MainActor func rest() async { var n = 0; while !Task.isCancelled, n < 4 { n = HubWarm.quiet(pushed: true) ? n + 1 : 0; try? await Task.sleep(nanoseconds: 50_000_000) } }
-            await rest()
-            guard !Task.isCancelled else { return }
-            let s = WarmStage()
-            self.stage = s; self.waits = false
-            for part in 1...6 {
-                await rest()
-                guard !Task.isCancelled else { return }
-                s.shown = part
-            }
-            s.shown = 99
-            HitchLog.shared.note("Start made in its new form, under the page in front")
-            #else
-            self.waits = false
-            #endif
-        }
-    }
-    // In front again: whole, whatever was still to come.
-    func front() {
-        away = false
-        job?.cancel()
-        if waits { waits = false }
-        if let s = stage, s.shown < 99 { s.shown = 99 }
-    }
-    func behind() { away = true }
-}
-
-// What a page holds, for one made in a turn of the phone: there once its title and ground are on the screen (UnderTurn.titles), faded in
-// (WinJS's fadeIn). Made at any other time it is simply there and listens to nothing.
-struct AfterTitle<C: View>: View {
-    @ViewBuilder let content: () -> C
-    @State private var late = UnderTurn.shared.titles
-    // Shown once, it stays through every later turn: only a page made anew comes in two steps.
-    @State private var shown = false
-    var body: some View {
-        if !late || shown || !UnderTurn.shared.titles {
-            content().transition(late ? .opacity.animation(.linear(duration: W8.fadeIn)) : .identity).onAppear { if late, !shown { shown = true } }
-        }
-    }
-}
-
 struct HomeView: View {
     @Environment(\.paneLayout) private var pane
     @Environment(\.openRoute) private var open
     @Environment(\.offscreen) private var offscreen
-    @Environment(\.warmStage) private var stage
     // Sideways and short (folded and turned, under 500 pt tall): WP7's panorama is portrait only (study line 103), and
     // there it drew a giant "ast.fm" cut at the top and left with no tiles (posture-home 24-62 s). Windows 8's hub is
     // the landscape form (audit item 3).
@@ -112,9 +23,7 @@ struct HomeView: View {
         // Which home is chosen in the same layout pass as the size it is for (run 172, prof-posture-home: chosen a pass later
         // through `short`, a turn laid the panorama out sideways at the new size first, then threw it away for the hub).
         GeometryReader { g in
-            let wide = pane || lies.see(g).short
-            if !offscreen, UnderTurn.shared.leaves(wide) { Color.clear }
-            else if wide {
+            if pane || lies.see(g).short {
                 // Open flat, the wide screen: a Windows 8 hub, not the phone's panorama (Richard, 11-26 on build 81: "look at
                 // a windows 8 metro app").
                 MetroHub(go: go)
@@ -122,7 +31,6 @@ struct HomeView: View {
                 HomePanorama(go: go)
             }
         }
-        .environment(\.warmStage, offscreen ? stage : UnderTurn.shared.stage)
         .opacity(HomeLeave.shared.cleared ? 0 : 1)
         .background {
             Color.clear.ignoresSafeArea()
@@ -146,7 +54,6 @@ struct HomeView: View {
 
         .animation(W8.decelerate(StartGrid.reposition), value: StartLayout.shared.editing)
         .onAppear {
-            if !offscreen { UnderTurn.shared.front() }
             TileClock.shared.start(); HomeSwipe.moving = false; TouchTravel.swiped = false; StartReveal.shared.homeUp()
             #if canImport(UIKit)
             // Home in front again: a posture with no picture of it yet gets one once it rests (LFMLaunch.swift).
@@ -155,7 +62,6 @@ struct HomeView: View {
         }
         // Back on home finds it as it was: everything flat again (reset once the hub has covered it).
         .onDisappear {
-            if !offscreen { UnderTurn.shared.behind() }
             TileClock.shared.stop()
             if StartLayout.shared.editing { StartLayout.shared.end() }
             var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { HomeLeave.shared.chosen = nil; HomeLeave.shared.cleared = false }
@@ -163,8 +69,6 @@ struct HomeView: View {
         .task(id: store.shown?.id) { if let s = store.shown { NowStats.shared.load(s, full: false) } }
         // What the rediscover tile shows, worked out off the main thread once the screen has settled.
         .task { try? await Task.sleep(nanoseconds: 2_500_000_000); RediscoverModel.shared.appear() }
-        // Nothing found for the discover tile yet (its hub never opened): asked for once Home has rested, so it has covers to stand on.
-        .task { try? await Task.sleep(nanoseconds: 6_000_000_000); if !Task.isCancelled, DiscoverModel.shared.recs.isEmpty { DiscoverModel.shared.appear() } }
         // The hubs prewarmed once home is at rest: the backdrops a hub and now playing open on, baked for the song shown,
         // so a push's first frame never waits on them (gate on build 71: bare frames after a tile tap).
         .task(id: store.shown?.id) {
@@ -194,7 +98,7 @@ struct HomeView: View {
         guard !PushTurn.shared.busy else { return }
         // A swipe begun on a tile or word, or one let go while the panorama still moves, is never a tap (WP7; gate on
         // build 71: a quick flick across the menu open flat opened History).
-        if (TouchTravel.swiped && TouchClock.shared.pans) || HomeSwipe.moving { TouchTravel.swiped = false; return }
+        if TouchTravel.swiped || HomeSwipe.moving { TouchTravel.swiped = false; return }
         open.hub(hub, panel)
     }
 }
@@ -209,7 +113,7 @@ struct HomeView: View {
 // scaled to the screen's height.
 private struct MetroHub: View {
     let go: (String, Hub, Int?) -> Void
-    @State private var rest = RestInsets("home wide")
+    @State private var rest = RestInsets()
     // Where the hub is panned: put back at its start on a fold, an unfold or a turn (see below).
     @State private var pan = ScrollPosition(edge: .leading)
     @State private var zoomedOut = false
@@ -243,7 +147,7 @@ private struct MetroHub: View {
     }
     var body: some View {
         GeometryReader { out in
-            let insets = rest.read(out).insets
+            let insets = rest.read(out.safeAreaInsets)
             GeometryReader { g in
                 let H = max(g.size.height, 1)
                 let u = min(1.15, max(0.8, H / 768))
@@ -283,14 +187,13 @@ private struct MetroHub: View {
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 80 * u) {
                             tile("now", .nowPlaying, nil, w: heroW, h: H) {
-                                AfterTitle { MetroHero(u: u, edge: heroEdge, rowTop: contentTop + sub, tile: tRest, gap: gapRest, bar: heroBar) }
+                                MetroHero(u: u, edge: heroEdge, rowTop: contentTop + sub, tile: tRest, gap: gapRest, bar: heroBar)
                             }
                                 .modifier(EnterPage(index: 0, u: u))
                                 .id("z-hero")
                             VStack(alignment: .leading, spacing: 0) {
                                 Color.clear.frame(height: contentTop)
-                                // (The groups' names with their items: without them they stood side by side, run 281, posture-home-inner 98.76.)
-                                AfterTitle { HStack(alignment: .top, spacing: 80 * u) {
+                                HStack(alignment: .top, spacing: 80 * u) {
                                     group("start", 1, sub, u, tilesEnter: true) { startTiles(t, gap).modifier(ZoomSize(id: "z-start", spots: spots)) }.id("z-start").modifier(ZoomSpot(id: "z-start", spots: spots))
                                     group("menu", 2, sub, u) {
                                         menuFace(t, gap, u).modifier(ZoomSize(id: "z-menu", spots: spots))
@@ -304,7 +207,7 @@ private struct MetroHub: View {
                                         group("on repeat", 3, sub, u, key: "h-repeat", opens: (.charts, nil)) { artists(t, gap).modifier(ZoomSize(id: "z-repeat", spots: spots)) }
                                             .id("z-repeat").modifier(ZoomSpot(id: "z-repeat", spots: spots))
                                     }
-                                } }
+                                }
                             }
                         }
                         .padding(.trailing, 120 * u)
@@ -411,7 +314,6 @@ private struct MetroHub: View {
             }
             .ignoresSafeArea()
         }
-        .watched(rest)
     }
 
     // A group: its header (Windows 8's subheader, 20 pt Light), then its items.
@@ -582,9 +484,7 @@ private struct PanIndicator: View {
     // Run 166's open-flat push still spent 1,963 ms making the now-playing hub (walk-hub-open t 55.63: a quarter of it in
     // swift_conformsToProtocol, SF Symbols read from the catalog) because this drew every hub as a pivot at 390x844 only.
     private static var done: Set<String> = []
-    // `tiles` false: a tile's turn is left out of it, for one that waits a turn out rather than ending at it.
-    static func quiet(pushed: Bool = false, tiles: Bool = true) -> Bool {
-        if tiles, TileClock.moving { return false }
+    static func quiet(pushed: Bool = false) -> Bool {
         guard !Store.shared.scrolling, !HomeSwipe.moving, HomeLeave.shared.chosen == nil, !NavTransit.shared.inFlight,
               PostureHold.shared.frozen == nil, !PushTurn.shared.busy,
               TouchClock.shared.fingers == 0, Date().timeIntervalSince(TouchClock.shared.lastTouch) > 1 else { return false }
@@ -610,39 +510,22 @@ private struct PanIndicator: View {
         }
         return false
     }
-    // Start has come in and stands still, its frames on time (late ones count as moving, for the first ten seconds at most): nothing
-    // is made beside its coming in. From then on it takes turns with the tiles (TileClock.moving), whose first turn is 2.5 s off.
-    // (It stood 2.5 s here too, so the first part and the first tile's turn began together.)
-    private static let calmFor = 0.6
-    private static func still() async -> Bool {
-        let began = Date()
-        var calm = began
-        while !Task.isCancelled {
-            let t = Date()
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            let now = Date()
-            if !quiet() || LaunchHandover.up { calm = now }
-            else if now.timeIntervalSince(t) > 0.2, now.timeIntervalSince(began) < 10 { calm = now }
-            if now.timeIntervalSince(calm) >= calmFor { return !Task.isCancelled }
-        }
-        return false
-    }
-    // Now playing, his most opened (and open flat Start's hero), then the other hubs a tile opens, then his pages, then the home a
-    // fold to landscape will show: built for real, off screen, a part at a time (OffscreenWarm). What a tap on Start opens
-    // comes before the pages a row in it opens: the first hub made at its tap moved at 798 ms forty seconds in, 326 to 517 ms
-    // after (run 267, walk-start-portrait 40.9). (An ImageRenderer makes nothing of a page that lives in a scroll view.)
+    // Now playing, his most opened (and open flat Start's hero), then his pages, then the home a fold to landscape will show:
+    // built for real, off screen, a part at a time (OffscreenWarm). The other hubs are not drawn any more: an ImageRenderer
+    // makes nothing of a page that lives in a scroll view, so all it did was resolve their types, on the main thread (run 179:
+    // 241 samples of the stalls). (A walk of the types on a thread of its own, LFMTypeWarm, ran in no launch of run 185 and
+    // was taken out on the warden's ruling: a hub's types are resolved at its first opening.)
     static func run(pane: Bool) async {
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
         #if canImport(UIKit)
-        guard await still(), HomeLeave.shared.chosen == nil else { return }
-        HitchLog.shared.note("warm begins, Start at rest")
+        guard await rest(), HomeLeave.shared.chosen == nil else { return }
         // No library preload and no effects warm any more (run 176: neither shortened what it was for — the first fold kept
         // its stall, start-edit kept its Metal pipeline compile, 357 of 396 samples — and both ran in the first seconds of
         // every film, where the early taps land: range-custom-portrait's first tap came at 1.0 s, beside "warm libraries
         // 467 ms", and moved at 1135 ms).
         OffscreenWarm.snapshots()
         let key = "\(Hub.nowPlaying.rawValue)|\(pane)"
-        // (-noHubWarm YES: without it, for the build's comparison of the first tap with and without.)
-        if !done.contains(key), !UserDefaults.standard.bool(forKey: "noHubWarm"), await rest(), HomeLeave.shared.chosen == nil {
+        if !done.contains(key), await rest(), HomeLeave.shared.chosen == nil {
             let hub = HubView(hub: .nowPlaying, panel: nil).environment(\.paneLayout, pane)
             if await OffscreenWarm.host("hub nowPlaying\(pane ? " w8" : "")", hub, parts: 4) { done.insert(key) }
         }
@@ -669,32 +552,6 @@ private struct PanIndicator: View {
     }
 }
 
-extension HubWarm {
-    // The hubs that can be made unseen: all they do as they appear is read the phone's own history.
-    static let made: [Hub] = [.nowPlaying, .charts, .history, .library]
-    // One of them in a layout, once a launch, while nothing is touched. `size`: the window's in the other posture.
-    static func make(_ h: Hub, pane: Bool, size: CGSize? = nil, pushed: Bool) async {
-        #if canImport(UIKit)
-        let key = "\(h.rawValue)|\(pane)"
-        guard made.contains(h), !done.contains(key) else { return }
-        // (Up to three times: a finger cuts it short.)
-        for _ in 0..<3 where !done.contains(key) {
-            guard !Task.isCancelled, await rest(pushed: pushed) else { return }
-            let hub = HubView(hub: h, panel: nil).environment(\.paneLayout, pane)
-            if await OffscreenWarm.host("hub \(h)\(pane ? " w8" : "")\(size == nil ? "" : ", the other layout")", hub, size: size, parts: 4, pushed: pushed) { done.insert(key) }
-        }
-        #endif
-    }
-    // What a fold or a turn will show of the hub that is open: its other layout. Made for the
-    // first time inside the turn it took 5.4 s, 1.4 of empty ground and 3.9 of the old page, and 1.9 the next time (run 267,
-    // posture-inner 30.4 and 89.0). Home sees to its own.
-    static func other(_ h: Hub, pane: Bool) async {
-        let b = Win.bounds.size, long = max(b.width, b.height), short = min(b.width, b.height)
-        let size = pane ? CGSize(width: short, height: long) : CGSize(width: long, height: short)
-        await make(h, pane: !pane, size: size, pushed: true)
-    }
-}
-
 // An artist's, an album's and a song's page built once, off screen, per layout, while the screen rests (#33, run 172:
 // tap-artist moved at 808 ms upright and 745 open flat, the push's first build 0.5 s of swift_conformsToProtocol, every
 // type of the page resolved for the first time inside the tap). Run from home and from Charts (the films open there).
@@ -703,26 +560,14 @@ extension HubWarm {
     private static var running = false
     // `size`: the window's in the other posture, for the layout a turn will show.
     static func run(pane: Bool, size: CGSize? = nil) async {
-        // (One already under way is waited for, not left to: a page that says its layout again as it opens ends its first asking and
-        // makes a second, which found the first still on its way out and went away, and nothing was made ready before the first
-        // tap; run 264, tap-twice-portrait: 752 ms, 346 the second time.)
-        for _ in 0..<60 where running && !Task.isCancelled { try? await Task.sleep(nanoseconds: 250_000_000) }
-        guard !running, !Task.isCancelled else { return }
+        guard !running else { return }
         running = true; defer { running = false }
-        // (Asked at two seconds, a slow launch had no plays yet, and the pages were not made at all before the first tap; run 260,
-        // hub-reopen-portrait: 1020 ms, 433 the second time.)
-        for _ in 0..<80 where Store.shared.recent.isEmpty && !Task.isCancelled { try? await Task.sleep(nanoseconds: 250_000_000) }
-        guard !Task.isCancelled, let s = Store.shared.recent.first else { return }
+        let recent = Store.shared.recent
+        guard let s = recent.first else { return }
         let routes: [(String, Route)] = [("artist", .artist(ChartsModel.shared.entries.first(where: { $0.kind == .artists })?.artist ?? s.artist)),
                                           ("album", .album(s.artist, s.album)), ("track", .track(s))]
-        // Each asked for up to three times: what a finger or a busy launch had cut short once was never taken up again (run 264,
-        // hub-reopen-portrait and any-first-portrait: stopped at the artist's first part, two seconds in).
-        for (name, r) in routes.flatMap({ [$0, $0, $0] }) where !done.contains("\(name)|\(pane)") {
-            // (Asked for more than once: a launch still busy after ten seconds went without, and the first tap paid for the page's
-            // types itself, 250 ms of it; run 258, hub-reopen-portrait.)
-            var rested = false
-            for _ in 0..<4 where !rested { rested = await HubWarm.rest(pushed: true) }
-            guard rested else { return }
+        for (name, r) in routes where !done.contains("\(name)|\(pane)") {
+            guard await HubWarm.rest(pushed: true) else { return }
             #if canImport(UIKit)
             // Built with his story in it (run 178, stalls-tap-artist-portrait t 13.80, the first tap's 546 ms page build:
             // 38 of 124 samples resolving types, swift_conformsToProtocol and getTypeByMangledName; t 14.34, 236 ms in the
@@ -742,8 +587,7 @@ extension HubWarm {
             default: break
             }
             // The read may have taken a moment: never built under a touch or a turn that began meanwhile.
-            if Task.isCancelled { lent?(); return }
-            guard HubWarm.quiet(pushed: true) else { lent?(); continue }
+            guard !Task.isCancelled, HubWarm.quiet(pushed: true) else { lent?(); return }
             let page = Group {
                 switch r {
                 case .artist(let a): ArtistPage(name: a)
@@ -753,18 +597,12 @@ extension HubWarm {
             }
             let whole = await OffscreenWarm.host("page \(name)\(pane ? " w8" : "")", page.environment(\.paneLayout, pane), title: !pane && size == nil, size: size, parts: 3, pushed: true)
             lent?()
-            // A finger came down in the middle of it: left for the next rest.
-            guard whole else { if Task.isCancelled { return }; continue }
+            // A finger came down in the middle of it: left for the next rest, and no page after it either.
+            guard whole else { return }
             #endif
             done.insert("\(name)|\(pane)")
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
-        #if canImport(UIKit)
-        if size == nil, !pane { await TurnWarm.run(ground: Route.artist(s.artist).ground) }
-        // "any time", the page the charts open: made for the first time at its tap it took 0.9 s to move, 0.37 after (run 260).
-        if size == nil, !done.contains("weeks|\(pane)"), await HubWarm.rest(pushed: true),
-           await OffscreenWarm.host("page weeks\(pane ? " w8" : "")", WeekPicker().environment(\.paneLayout, pane), parts: 1, pushed: true) { done.insert("weeks|\(pane)") }
-        #endif
     }
 }
 
@@ -788,81 +626,6 @@ extension HubWarm {
         let b = Win.bounds.size
         let size = CGSize(width: max(b.width, b.height), height: min(b.width, b.height))
         done = await OffscreenWarm.host("home w8", MetroHub(go: { _, _, _ in }).environment(\.paneLayout, true), size: size, parts: 4)
-    }
-}
-
-// What a tap does before its page is built, done once at rest and unseen (run 258: the first tap's first motion was with the render server
-// 350 ms after the lift, the second's 137, all of the difference in what is done for the first time): the turn's listeners asked,
-// the page's picture in its box, a name lifted out of it, tipped and grown as a leaving one is, and the ground laid under it. A
-// hundredth of its strength, over the very page it is a picture of, for three frames; each part in a turn of the main thread
-// of its own, and none once a finger is down.
-@MainActor enum TurnWarm {
-    private static var done = false
-    static func run(ground: ArtRef?) async {
-        guard !done, PushTurn.on, await HubWarm.rest(pushed: true),
-              let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
-              let page = TopBar.navigation()?.topViewController?.view, page.window === win else { return }
-        done = true
-        var took: [Double] = []
-        func part(_ f: () -> Void) async -> Bool {
-            guard !Task.isCancelled, HubWarm.quiet(pushed: true) else { return false }
-            let t = CACurrentMediaTime()
-            f()
-            CATransaction.flush()
-            took.append((CACurrentMediaTime() - t) * 1000)
-            try? await Task.sleep(nanoseconds: 34_000_000)
-            return true
-        }
-        guard await part({ TurnState.shared.rehearse() }) else { done = false; return }
-        // What lies under a finger, asked without one: nothing is pressed. SwiftUI works it out the first time it is asked, 60 of
-        // the first touch's 175 ms (run 260).
-        guard await part({ for y in [0.45, 0.7] { _ = win.hitTest(CGPoint(x: win.bounds.width * 0.4, y: win.bounds.height * y), with: nil) } }) else { done = false; return }
-        let box = UIView(frame: win.bounds)
-        box.isUserInteractionEnabled = false
-        box.accessibilityElementsHidden = true
-        box.alpha = 0.01
-        var persp = CATransform3DIdentity
-        persp.m34 = -1 / (win.bounds.width * 2.2)
-        box.layer.sublayerTransform = persp
-        defer { box.removeFromSuperview() }
-        var still: UIView?
-        guard await part({
-            guard let s = page.snapshotView(afterScreenUpdates: false) else { return }
-            s.frame = page.convert(page.bounds, to: win)
-            box.addSubview(s); still = s
-            win.addSubview(box)
-        }) else { return }
-        guard await part({
-            guard let still, let bit = win.resizableSnapshotView(from: CGRect(x: 0, y: win.bounds.midY, width: 2, height: 30), afterScreenUpdates: false, withCapInsets: .zero) else { return }
-            bit.frame = CGRect(x: 24, y: win.bounds.midY, width: 120, height: 30)
-            let m = CAGradientLayer()
-            m.frame = bit.bounds
-            m.startPoint = CGPoint(x: 0, y: 0.5); m.endPoint = CGPoint(x: 1, y: 0.5)
-            m.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
-            bit.layer.mask = m
-            still.addSubview(bit)
-            let a = CABasicAnimation(keyPath: "transform")
-            a.fromValue = CATransform3DIdentity
-            a.toValue = CATransform3DScale(CATransform3DMakeRotation(.pi / 5, 1, 0, 0), 1.1, 1.1, 1)
-            a.duration = 0.1
-            bit.layer.add(a, forKey: "rehearsed")
-            still.layer.add(a, forKey: "rehearsed")
-        }) else { return }
-        box.removeFromSuperview()
-        var host: UIViewController?
-        _ = await part {
-            let h = UIHostingController(rootView: AnyView(PageGround(ref: ground, laid: true).environment(\.offscreen, true)))
-            h.safeAreaRegions = []
-            h.view.frame = win.bounds
-            h.view.isUserInteractionEnabled = false
-            h.view.accessibilityElementsHidden = true
-            h.view.alpha = 0.01
-            win.insertSubview(h.view, at: 0)
-            h.view.layoutIfNeeded()
-            host = h
-        }
-        host?.view.removeFromSuperview()
-        HitchLog.shared.note("warm turn " + took.map { String(format: "%.0f", $0) }.joined(separator: " ") + " ms")
     }
 }
 
@@ -899,11 +662,6 @@ extension HubWarm {
         let size = given ?? Win.bounds.size
         guard size.width > 100, size.height > 100,
               let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return false }
-        // Nothing is made ready when the app already holds this much: what it makes stays with it (run 271, edge-back: 153 MB with
-        // Charts open, then the warm-ups of Start on top of it, 190 in all; 142 without them).
-        let holds = HitchLog.footprintMB()
-        guard holds < MemoryBudget.roomFor else { HitchLog.shared.note(String(format: "warm %@ left out, %.0f MB held", name, holds)); return false }
-        TileClock.shared.rests(0.2)
         let stage = WarmStage()
         var t0 = CACurrentMediaTime()
         let h = UIHostingController(rootView: v.environment(\.turnstileArrived, true).environment(\.offscreen, true).environment(\.warmStage, stage)
@@ -923,13 +681,10 @@ extension HubWarm {
             if part > 0 {
                 // Its last part drawn, and any touch that waited behind it heard.
                 try? await Task.sleep(nanoseconds: 20_000_000)
-                // (A tile turning is waited out between two parts; a finger, or anything else that moves, ends it.)
-                for _ in 0..<100 where TileClock.moving && !Task.isCancelled && HubWarm.quiet(pushed: pushed, tiles: false) { try? await Task.sleep(nanoseconds: 50_000_000) }
                 guard !Task.isCancelled, HubWarm.quiet(pushed: pushed) else {
                     HitchLog.shared.note("warm \(name) stopped at part \(part) of \(parts)")
                     return false
                 }
-                TileClock.shared.rests(0.2)
                 t0 = CACurrentMediaTime()
                 stage.shown = part
             }
@@ -937,7 +692,7 @@ extension HubWarm {
             took.append((CACurrentMediaTime() - t0) * 1000)
         }
         // Where a page's title lies at this size, so continuum can fly the tapped name to it before the page is built.
-        if title, PushTurn.titleUnderBar(in: win) == nil, let t = TitleMarkView.find(in: h.view), PushTurn.titleGuess[PushTurn.sizeKey(win.bounds.size)] == nil {
+        if title, let t = TitleMarkView.find(in: h.view), PushTurn.titleGuess[PushTurn.sizeKey(win.bounds.size)] == nil {
             PushTurn.titleGuess[PushTurn.sizeKey(win.bounds.size)] = t.convert(t.bounds, to: nil)
         }
         HitchLog.shared.note(String(format: "warm %@ %.0f ms, longest part %.0f ms (%@)", name, took.reduce(0, +), took.max() ?? 0, took.map { String(format: "%.0f", $0) }.joined(separator: " ")))
@@ -993,11 +748,11 @@ private struct HomePanorama: View {
     @Environment(\.zoomSpace) private var space
     @Environment(\.turnstileArrived) private var arrived
     @ScaledMetric(relativeTo: .largeTitle) private var k: CGFloat = 1
-    @State private var rest = RestInsets("home")
+    @State private var rest = RestInsets()
     private var store: Store { Store.shared }
     var body: some View {
         GeometryReader { out in
-            let insets = rest.read(out).insets
+            let insets = rest.read(out.safeAreaInsets)
             GeometryReader { g in
                 let side = (leading: insets.leading, trailing: insets.trailing)
                 // Home first made under a Back swipe is offered no size for a while (run 93: built 10 s into the drag): it takes
@@ -1094,7 +849,6 @@ private struct HomePanorama: View {
             }
             .ignoresSafeArea(.container, edges: .all)
         }
-        .watched(rest)
     }
 
     // A hosted section keeps what the stack hands down (its own hosting controller doesn't inherit it).
@@ -1109,7 +863,7 @@ private struct HomePanorama: View {
 
     // A section: its name (WP7's panorama header, Semilight 42.667 px, lowercase), then its content, which scrolls on its
     // own under the name.
-    private func section<C: View>(_ name: String, key: String, _ i: Int, _ w: CGFloat, _ h: CGFloat, _ side: (leading: CGFloat, trailing: CGFloat), @ViewBuilder _ content: @escaping () -> C) -> some View {
+    private func section<C: View>(_ name: String, key: String, _ i: Int, _ w: CGFloat, _ h: CGFloat, _ side: (leading: CGFloat, trailing: CGFloat), @ViewBuilder _ content: () -> C) -> some View {
         // The header over its items with WP7's PanoramaItem air under it (its header's bottom margin, ~26 px), so a list
         // scrolled up under it reads as scrolled, not as a word jammed under "menu" (Richard's home shot, 11-27).
         // WP7.5's music+videos hub measured (fidelity-audit-1214 F7): the section header ~67-72 px, the equal of the items
@@ -1125,7 +879,7 @@ private struct HomePanorama: View {
                     .modifier(TurnstileOut(index: Home.order(key), count: Home.count))
                     .accessibilityAddTraits(.isHeader)
             }
-            let body = AfterTitle { content() }
+            let body = content()
                 // The cover sections leave whole with their names (run 77: "just played" stayed through the leave).
                 .modifier(TurnstileOut(index: key == "h-played" || key == "h-repeat" ? Home.order(key) : -1, count: Home.count))
             WPScroll(section: (i, 4)) {
@@ -1169,9 +923,6 @@ private struct PanoramaTitle: View {
     }
 }
 
-// How far a title's tallest letters rise over its baseline, for what stands over it (NameFlight).
-enum TitleInk { @MainActor static func top(_ size: CGFloat) -> CGFloat { HomePanorama.metrics(size).glyphTop } }
-
 extension HomePanorama {
     // The title face's ascender and x-height at a size, measured once per size.
     @MainActor private static var kept: [CGFloat: (ascender: CGFloat, xHeight: CGFloat, glyphTop: CGFloat)] = [:]
@@ -1203,16 +954,16 @@ private struct PanoramaBackground: View {
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
                 Color.black
-                GroundDissolve(pick: ref.map { GroundPick(ref: $0, treat: $0.isPhoto ? nil : .muted) }) { p in
-                    let ref = p.ref
+                if let ref {
                     // An artist's photo as it is; a cover (no photo of them found) as every hub's ground has it, its lettering
                     // taken out (ArtStore's .muted): "Tender Horizons" stood behind "last.fm" as a second title (run 182).
                     Group { if ref.isPhoto { ArtView(ref, px: 1000, corner: 0) } else { TreatedArt(ref, .muted) } }
                         .frame(width: side, height: side)
                         .offset(y: (g.size.height - side) / 2)
+                        .id(ref.key)
+                        .transition(.opacity)
                 }
                 // WP7: "dark, soft, low-contrast… a semi-transparent black filter".
-                // (The gradient itself, lighter at the top than at the foot, is the app's own: a panorama had a picture or one flat colour.)
                 // Darker since 12-04 (Richard's home shot: a busy cover full bleed muddied every word and tile; his phone read the
                 // shirt at 88/255 behind the menu): Zune HD's panorama kept its picture well under the text.
                 LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0), .init(color: .black.opacity(0.72), location: 0.35),
@@ -1221,6 +972,7 @@ private struct PanoramaBackground: View {
             }
             .frame(width: side, height: g.size.height, alignment: .topLeading)
             .clipped()
+            .animation(.easeInOut(duration: Ground.fade), value: ref?.key)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -1265,37 +1017,33 @@ struct StartTiles: View {
     return v.scaled(l > 0.42 ? 0.42 / l : 1).color
 }
 
-// The words of a tile's back: a figure large and light, a line or two under it, from the tile's top as Windows Phone's flip tile has
-// them (BackContent, three lines at most, jj662925); the tile's name stands at its foot (LiveTile).
+// A tile's words over the accent: a figure large and light, a line under it (WP7's tile back).
 struct TileWords: View {
     let big: String
     let line: String
+    var small: String? = nil
     var body: some View {
         // Sized from the tile's own height (set for a 150 pt tile): on the sideways hub's 90 pt tiles the words ran into
         // the tile's name ("scrobbles" over "profile", "83 plays this week" over "charts"; run 94, posture-home 12 s).
         GeometryReader { g in
             let k = min(1, max(0.6, g.size.height / 150))
             VStack(alignment: .leading, spacing: 0) {
+                if let small { Text(small.lowercased()).font(.zune(size: 15 * k)).foregroundStyle(Z.subtle).lineLimit(1) }
                 Text(big).font(.zune(size: 40 * k, .light)).monospacedDigit().foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
-                if !line.isEmpty { Text(line).font(.zune(size: max(11, 16 * k), .regular)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8) }
+                Text(line).font(.zune(size: max(11, 16 * k), .regular)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
             }
-            .padding(.horizontal, 10).padding(.top, g.size.height * 0.045)
-            .frame(width: g.size.width, height: max(1, g.size.height - 27), alignment: .topLeading)
-            .clipped()
+            .padding(.horizontal, 10 * k).padding(.top, 8 * k)
+            .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
         }
     }
 }
 // A symbol in the tile's centre, white, as WP7's tile icons are.
 struct TileIcon: View {
     let name: String
-    // The tile it is the sign of, when its picture may still come (SignWait.awaited).
-    var tile = ""
-    // Laid over a cover by design (the scrobbling tile): the picture is there, and nothing is waited for.
-    var onCover = false
     var body: some View {
         Image(systemName: name).font(.system(size: 38, weight: .light)).foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.bottom, 14).modifier(OnItsSign(tile: tile, off: onCover))
+            .padding(.bottom, 14).modifier(OnItsSign())
     }
 }
 // Where a tile's name stands at its foot, told to the picture under it: how wide the name is and how tall its line.
@@ -1529,7 +1277,7 @@ struct TodayLiveTile: View {
         let covers = Quickplay.albums(store.recent.filter { ($0.date ?? .distantPast) >= store.dayBegan }).map(\.art)
         LiveTile(id: "today", name: "today", fill: tileColor(covers.first ?? store.shown?.art),
                  w8Face: W8Face(icon: "calendar", header: n == 1 ? "1 play today" : "\(number(n)) plays today",
-                                body: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days") in a row" }, picture: !covers.isEmpty, backdrop: BackPick.other("today", covers))) {
+                                body: store.insights.streak.map { "\($0) \($0 == 1 ? "day" : "days") in a row" }, picture: !covers.isEmpty, backdrop: covers.first)) {
             if covers.isEmpty { TileIcon(name: "calendar") } else { FlipMosaic(tile: "today", refs: covers, shape: .four, px: 160) }
         } back: {
             // Two whole lines, never "47 in / a row" broken across them (run 185, walk-start-portrait; the 12-23 rule: nothing
@@ -1546,10 +1294,10 @@ struct ChartsLiveTile: View {
         if let a = store.insights.week.first {
             let covers = Self.covers(store.insights.week)
             LiveTile(id: "charts", name: "charts", fill: tileColor(covers.first),
-                     w8Face: W8Face(icon: "chart.bar", header: a.name, body: "no. 1 this week\n\(number(a.plays)) plays", picture: true, backdrop: BackPick.other("charts", Array(covers.prefix(1)) + BackPick.of(a.name, covers[0])))) {
+                     w8Face: W8Face(icon: "chart.bar", header: a.name, body: "no. 1 this week\n\(number(a.plays)) plays", picture: true, backdrop: covers.first)) {
                 FlipMosaic(tile: "charts", refs: covers, shape: .lead, px: 200)
             } back: {
-                TileWords(big: a.name, line: "no. 1 this week,\n\(number(a.plays)) plays")
+                TileWords(big: a.name, line: "\(number(a.plays)) plays this week", small: "no. 1")
             }
         } else if store.recent.count >= 2 {
             let covers = Self.recent(store.recent)
@@ -1582,7 +1330,7 @@ struct LibraryLiveTile: View {
         // His recent albums and the week's, more than the cells so every turn brings a new one.
         let pool = Self.pool(store)
         LiveTile(id: "library", name: "library", fill: tileColor(pool.first),
-                 w8Face: W8Face(icon: "square.stack", header: store.profile.map { number($0.artists) }, body: "artists in your library", picture: !pool.isEmpty, backdrop: BackPick.other("library", pool))) {
+                 w8Face: W8Face(icon: "square.stack", header: store.profile.map { number($0.artists) }, body: "artists in your library", picture: !pool.isEmpty, backdrop: pool.last)) {
             if pool.isEmpty { TileIcon(name: "square.stack") } else { FlipMosaic(tile: "library", refs: pool, px: 140) }
         } back: {
             TileWords(big: store.profile.map { number($0.artists) } ?? "–", line: "artists in your library")
@@ -1611,7 +1359,7 @@ struct DiscoverLiveTile: View {
                           short: r.because.first.map { ["because you play \($0)", "like \($0)", "for you"] } ?? ["for you"])
             }
         } else {
-            LiveTile(id: "discover", name: "discover", w8Face: W8Face(icon: "sparkles")) { TileIcon(name: "sparkles", tile: "discover") } back: { TileIcon(name: "sparkles") }
+            LiveTile(id: "discover", name: "discover", w8Face: W8Face(icon: "sparkles")) { TileIcon(name: "sparkles") } back: { TileIcon(name: "sparkles") }
         }
     }
 }
@@ -1637,7 +1385,7 @@ struct HistoryLiveTile: View {
         let last = store.recent.first { !$0.nowPlaying }
         let covers = Quickplay.albums(Array(store.recent.dropFirst())).map(\.art)
         LiveTile(id: "history", name: "history", fill: tileColor(covers.first ?? last?.art),
-                 w8Face: W8Face(icon: "clock.arrow.circlepath", header: last?.title, body: last.map { "\($0.artist)\n\(when($0.date))" }, picture: !covers.isEmpty, backdrop: BackPick.other("history", covers))) {
+                 w8Face: W8Face(icon: "clock.arrow.circlepath", header: last?.title, body: last.map { "\($0.artist)\n\(when($0.date))" }, picture: !covers.isEmpty, backdrop: covers.dropFirst().first ?? covers.first)) {
             if covers.isEmpty { TileIcon(name: "clock.arrow.circlepath") } else { FlipMosaic(tile: "history", refs: covers, shape: .four, px: 160) }
         } back: {
             TileWords(big: last.map { $0.title } ?? "–", line: last.map { "\($0.artist) · \(when($0.date))" } ?? "")
@@ -1657,26 +1405,22 @@ struct ScrobbleLiveTile: View {
         let icon = on ? "dot.radiowaves.left.and.right" : connected ? "pause.circle" : "link"
         let sent = on ? Scrobbler.shared.log.first { $0.kind == .scrobbled } : nil
         let waiting = Scrobbler.shared.queue.count
-        // On, the song it sent last; else no song in particular: a record the tiles beside it don't show.
         let song = sent.flatMap { n in store.recent.first { $0.artist == n.artist && $0.title == n.title } } ?? store.recent.first { !$0.nowPlaying } ?? store.shown
         let big = on ? (sent.map(\.title) ?? "on") : connected ? "off" : "not connected"
         let line = on ? (waiting > 0 ? "\(waiting) waiting to be sent" : sent.map { "\($0.artist), sent \(when(Date(timeIntervalSince1970: $0.at)))" } ?? "sends what you play here")
             : connected ? "what you play here isn’t sent" : "connect to send what you play here"
-        let pic = on ? song?.art : BackPick.other("scrobbling", Quickplay.albums(store.recent).map(\.art)) ?? song?.art
         LiveTile(id: "scrobbling", name: on ? "scrobbling" : connected ? "scrobbling off" : "scrobbling", fill: Color(red: 0, green: 0.45, blue: 0.47),
-                 w8Face: W8Face(icon: icon, badge: waiting > 0 ? waiting : nil, header: big, body: line, picture: pic != nil, backdrop: pic)) {
-            if let pic {
+                 w8Face: W8Face(icon: icon, badge: waiting > 0 ? waiting : nil, header: big, body: line, picture: song != nil, backdrop: song?.art)) {
+            if let song {
                 ZStack {
-                    TileCover(ref: pic, px: 300).environment(\.tileFoot, nil).grayscale(on ? 0 : 1)
+                    TileCover(ref: song.art, px: 300).environment(\.tileFoot, nil).grayscale(on ? 0 : 1)
                     // (Even, and enough for white words on any cover: 0.55 takes white itself to 4.5:1.)
                     Color.black.opacity(0.56)
-                    TileIcon(name: icon, onCover: true)
+                    TileIcon(name: icon)
                 }
             } else { TileIcon(name: icon) }
         } back: {
-            // Not connected: its sign and that, no more; the page it opens says the rest.
-            if !connected { TileIcon(name: icon, onCover: true) }
-            TileWords(big: big, line: connected ? line : "")
+            TileWords(big: big, line: line)
         }
     }
 }
@@ -1929,7 +1673,7 @@ struct W8Hub: View {
     var width: (Int) -> CGFloat = { _ in 480 }
     // The section it opens on (Discover's "friends" from its tile, or the page he was on before unfolding), at the hub's margin.
     var start: Int? = nil
-    @State private var rest = RestInsets("hub wide")
+    @State private var rest = RestInsets()
     // The strip's foot read again once the push has placed the bar's buttons (read in the first body it was often unread).
     @State private var stripFoot: CGFloat?
     @State private var hubX: CGFloat = 0
@@ -1939,13 +1683,6 @@ struct W8Hub: View {
     @State private var place = ScrollPosition(edge: .leading)
     // He has panned the hub himself: it is his from then on, and never placed again.
     @State private var panned = false
-    // Made in a turn of the phone: the sections in sight first, the old page being held up for them; the others one after another once
-    // the new page is seen (all of them were made inside the turn: run 272, posture-inner 46.13, 1.9 s).
-    @State private var made = UnderTurn.turning ? 0 : Int.max
-    private func stands(_ i: Int) -> Bool {
-        let first = start.flatMap { s in sections.firstIndex { $0.id == s } } ?? 0
-        return i < made || (first - 1...first + 2).contains(i)
-    }
     // The section the hub opens on (`start`) at the hub's left line, with the widths the sections are laid out at. A section
     // that already stands whole at rest is not scrolled to: the hub stays under its title (stills of 9747637, history-recent
     // and scrobble-settings open flat: two sections that both fit, and the hub sat left of its title).
@@ -1973,7 +1710,7 @@ struct W8Hub: View {
     }
     var body: some View {
         GeometryReader { out in
-            let insets = rest.read(out).insets
+            let insets = rest.read(out.safeAreaInsets)
             GeometryReader { g in
                 let H = max(g.size.height, 1)
                 let u = min(1.15, max(0.8, H / 768))
@@ -2021,8 +1758,7 @@ struct W8Hub: View {
                                     ScrollViewReader { proxy in
                                     ScrollView(.vertical) {
                                         // The pages were written with a 24 pt margin of their own: the section's edge is its column's.
-                                        let order = sections.firstIndex { $0.id == p.id } ?? 0
-                                        WarmPart(order) { if stands(order) { AfterTitle { p.content } } }.padding(.horizontal, -S.margin).padding(.bottom, foot)
+                                        WarmPart(sections.firstIndex { $0.id == p.id } ?? 0) { p.content }.padding(.horizontal, -S.margin).padding(.bottom, foot)
                                             .frame(width: w, alignment: .topLeading)
                                             .overlay(alignment: .top) { Color.clear.frame(height: 1).id("w8.top") }
                                             .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id("w8.foot") }
@@ -2086,12 +1822,6 @@ struct W8Hub: View {
                     // Open flat the strip is the screen's edge for the hub: its sections fade out before the whole strip column,
                     // not only its top box (run 157 early review: a third section's words under Back and down the strip).
                     .mask { StripMask(width: insets.trailing > 0 ? insets.trailing + 8 : 0, height: insets.trailing > 0 ? 4000 : 0) }
-                    .task {
-                        guard made < Int.max else { return }
-                        while UnderTurn.shared.settling, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
-                        for i in sections.indices where !stands(i) { made = i + 1; try? await Task.sleep(nanoseconds: 60_000_000) }
-                        made = .max
-                    }
                     .onAppear { toStart(across, left: left, full: g.size.width, trailing: insets.trailing, u: u, compact: compact) }
                     // And again when the hub's left line or width settles after it appeared, until he pans it himself
                     // (stills of 9747637, lately folded sideways: placed once, while the strip's inset still read 0, "lately"
@@ -2120,7 +1850,6 @@ struct W8Hub: View {
             }
             .ignoresSafeArea()
         }
-        .watched(rest)
         .environment(\.paneLayout, false)
         .task {
             for wait in [0.05, 0.6, 1.5] {

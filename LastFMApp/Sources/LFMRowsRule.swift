@@ -10,8 +10,6 @@ enum PivotRule {
 // better (Microsoft's own least for a tile's text). A cover with next to no colour, or none light enough to be seen as one, gets
 // a neutral dark, lighter than the grey of a song that is over.
 enum NowTileRule {
-    // A song after another of the same record, both playing (or neither): the cover stands, never turned round to itself.
-    static func stands(was: String, now: String, wasPlaying: Bool, playing: Bool, pictured: Bool) -> Bool { pictured && was == now && wasPlaying == playing }
     static let neutral = (0.27, 0.27, 0.29)
     static func light(_ c: (Double, Double, Double)) -> Double {
         func l(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
@@ -26,49 +24,6 @@ enum NowTileRule {
         var k = 1.0
         while contrast((c.0 * k, c.1 * k, c.2 * k)) < 5, k > 0.05 { k -= 0.02 }
         return (c.0 * k, c.1 * k, c.2 * k)
-    }
-}
-
-// How much even black a tile's cover needs under the words on its back, and no more: none on a cover that is dark already (at an
-// even 0.6 a dark cover was words on flat colour). `grid`: the cover's light, place by place (TileToneRule). A plain cover until white is 5:1 on
-// its lightest place, as the now playing tile's ground is; one with light and dark places side by side (stripes, a figure) until its
-// lightest is 10:1, or the words cross its edges at one contrast here and another there. Not known yet: as for a white one.
-enum TileShadeRule {
-    static let zoom = 1.6
-    static func dark(_ grid: [UInt8]?, wide: Double = 1) -> Double {
-        let n = TileToneRule.side
-        guard let grid, grid.count == n * n else { return need(1, 10) }
-        // What of the cover the tile shows: its middle, `zoom` closer in (BackCover); of a wide tile, a band across it.
-        func cells(_ share: Double) -> ClosedRange<Int> {
-            let half = min(0.5, share / zoom / 2)
-            return max(0, Int((0.5 - half) * Double(n)))...min(n - 1, Int(((0.5 + half) * Double(n)).rounded(.up)) - 1)
-        }
-        var most = 0.0, least = 1.0
-        for j in cells(1 / max(1, wide)) { for i in cells(1) { let l = Double(grid[j * n + i]) / 255; most = max(most, l); least = min(least, l) } }
-        return need(most, (most + 0.05) / (least + 0.05) > 3 ? 10 : 5)
-    }
-    // Black laid over at `a` scales the picture's values by 1 - a, and its light by about that to the power 2.2.
-    private static func need(_ light: Double, _ contrast: Double) -> Double {
-        let most = 1.05 / contrast - 0.05
-        return light <= most ? 0 : 1 - pow(most / light, 1 / 2.2)
-    }
-}
-
-// Now playing's ground under the page's quiet words (60 % white): `light` of its lightest places, under the least of the page's
-// own wash (a quarter black), no more than what leaves those words 4.5:1. How much of its values the picture keeps.
-enum QuietGroundRule {
-    static let quiet = 0.6, wash = 0.25
-    static func contrast(ground v: Double) -> Double {
-        let g = v * (1 - wash), over = quiet + (1 - quiet) * g
-        return (NowTileRule.light((over, over, over)) + 0.05) / (NowTileRule.light((g, g, g)) + 0.05)
-    }
-    // The brightest grey those words are 4.6:1 on.
-    static let most: Double = { var v = 1.0; while contrast(ground: v) < 4.6, v > 0 { v -= 0.002 }; return v }()
-    // `values`: the picture's places, 0 to 1; all but the lightest twentieth of them count.
-    static func keeps(_ values: [Double]) -> Double {
-        guard !values.isEmpty else { return 1 }
-        let v = values.sorted()[min(values.count - 1, values.count * 19 / 20)]
-        return v <= most ? 1 : most / v
     }
 }
 
@@ -288,19 +243,6 @@ enum RestHoldRule {
 // order: the picture it has (the one before stays until the next is here); else the record's cover, when that is in hand; else
 // the tile's own colour with its sign, as a tile with no picture stands. A record with no address for a picture has its name on
 // its own colour, as before. The picture fades in (250 ms, linear) over whichever of these stood there.
-// What stands in a cover's place while it isn't there: the plain ground, and the name on the colour made from it only once it is
-// known that no picture will come (asked for and not come, or no address and none known for it). That colour is not the cover's:
-// drawn while the cover was on its way, a list opened in blues and greens that turned into other pictures.
-enum CoverStandRule {
-    static func named(address: Bool, none: Bool, failed: Bool) -> Bool { failed || (!address && none) }
-}
-
-// The tide a page draws of someone's plays: only where they reach over three months or more. Two months are two marks at the
-// ends of a bare line, which reads as something broken; the figures over it have said since when already.
-enum TideRule {
-    static func shows(months: Int) -> Bool { months >= 3 }
-}
-
 enum TileStandRule {
     enum Ground: Equatable { case picture, cover, sign, name }
     static func ground(pictured: Bool, cover: Bool, address: Bool) -> Ground {

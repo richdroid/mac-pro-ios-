@@ -61,23 +61,14 @@ extension View {
 @MainActor @Observable final class TitleHold {
     static let shared = TitleHold()
     private(set) var held: String?
-    // The small capitals over the title ("ARTIST") are held with it, and fade in where they stand once the page is at rest. Drawn
-    // with the page they grew with it from half its size while the title already stood at its place, so they began under the title
-    // and went up through it (run 267, tap-twice-portrait 40.10 to 40.25).
-    private(set) var caps = false
     @ObservationIgnored private var serial = 0
     func hold(_ s: String) {
         serial += 1; held = s.lowercased()
-        if !caps { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { caps = true } }
         let id = serial
         // Never kept back for good, whatever became of the push.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { MainActor.assumeIsolated { if self.serial == id { self.release() } } }
     }
-    func releaseCaps() { if caps { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { caps = false } } }
-    func release() {
-        if held != nil { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { held = nil } }
-        if caps { withAnimation(.linear(duration: W8.fadeIn)) { caps = false } }
-    }
+    func release() { if held != nil { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { held = nil } } }
 }
 
 // The row whose name is on its way back to it (Back from the page it opened; NameBack): that row draws no name of its own
@@ -99,9 +90,7 @@ extension View {
 // How a page's title is set (HubTitle's own rule, worked out here for the flight): its size stepped down to fit where the
 // side strip is beside it, one size where it isn't, running off the edge if it must.
 enum TitleFit {
-    // In the page's own measure (PageHead: WP.pt(72)). It was 72 points, a quarter larger than the title it came to be: upright it
-    // rose over Back and shrank to its size in one frame as the page came (run 260, tap-twice-portrait 76.32 to 76.35).
-    static var page: CGFloat { WP.pt(72) }
+    static let page: CGFloat = 72
     static let lead: CGFloat = S.margin - 3
     // What the side strip takes from a title's room (HubTitle's trailing padding).
     static func pad(strip: CGFloat) -> CGFloat { strip > 0 ? strip + 8 + ClearOfStrip.backOverhang + TitleEdge.fade : 0 }
@@ -141,8 +130,7 @@ enum TitleFit {
     var risesAt: CFTimeInterval? { leavesAt.map { $0 + Continuum.nameOut } }
     var ends: CFTimeInterval { (risesAt ?? 0) + Continuum.inTime }
 
-    // `under`: the bar the title passes beneath on its way (Back's), as all that is scrolled on a page does.
-    init(_ s: Source, in win: UIWindow, under nav: UINavigationController? = nil) {
+    init(_ s: Source, in win: UIWindow) {
         source = s
         title = s.text.lowercased()
         strip = win.safeAreaInsets.right
@@ -151,10 +139,8 @@ enum TitleFit {
         let titleSize = TitleFit.size(title, room: win.bounds.width - win.safeAreaInsets.left, strip: strip, k: k)
         let base = TitleFit.page * min(max(k, 0.9), 1.25)
         let tf = UIFont(name: Z.lower(), size: titleSize) ?? .systemFont(ofSize: titleSize, weight: .light)
-        inkTop = TitleInk.top(titleSize)
         // The title as the page draws it (HubTitle.line): lowercase, tracked, white at 0.94.
         to = UILabel()
-        to.font = tf
         to.attributedText = NSAttributedString(string: title, attributes: [.font: tf, .kern: -1.5 * titleSize / base, .foregroundColor: UIColor(white: 1, alpha: 0.94)])
         let tw = ceil((title as NSString).size(withAttributes: [.font: tf, .kern: -1.5 * titleSize / base]).width) + 4
         to.lineBreakMode = .byClipping
@@ -177,8 +163,7 @@ enum TitleFit {
         leaver.bounds = CGRect(origin: .zero, size: size)
         leaver.layer.position = CGPoint(x: s.rect.minX, y: top + size.height)
         leaver.addSubview(from)
-        if let nav, nav.navigationBar.superview === nav.view { nav.view.insertSubview(comer, belowSubview: nav.navigationBar) } else { win.addSubview(comer) }
-        win.addSubview(leaver)
+        win.addSubview(comer); win.addSubview(leaver)
     }
 
     // A row's name as the row draws it, and the top of its first line in the space `s.rect` is in.
@@ -201,11 +186,6 @@ enum TitleFit {
         from.frame = CGRect(origin: .zero, size: size)
         return (from, s.rect.minY + (short ? max(0, (s.rect.height - rf.lineHeight) / 2) : 0))
     }
-
-    // How far the title's tallest letters rise over its baseline.
-    private let inkTop: CGFloat
-    // The height of the title's line, for what stands under it.
-    var line: CGFloat { to.bounds.height }
 
     // Where the title's letters begin, from the page's title mark (its whole row, in window points).
     static func letters(_ mark: CGRect) -> CGPoint { CGPoint(x: mark.minX + TitleFit.lead, y: mark.minY) }
@@ -245,9 +225,6 @@ enum TitleFit {
         CATransaction.commit()
         clip(p)
         let w = Double(width)
-        // Past its place and back, the whole of it, as the source lands it; upright its tops go under Back and come out again (clip).
-        let top = Double((to.font?.ascender ?? 0) - inkTop), reach = Double(to.bounds.height) / 2 - top
-        HitchLog.shared.note(String(format: "turn title rises %.1f past its place, the source's whole%@", Continuum.past(width: w, reach: reach), comer.superview is UIWindow ? "" : ", under Back"))
         play(to.layer, "rise", time: Continuum.inTime, at: t) { Continuum.coming($0, width: w) }
         step(comer.layer, shown: true, at: t)
     }
@@ -293,20 +270,7 @@ enum TitleFit {
     }
     // A name too long for the page ends where the title does: faded short of the side strip's clock, or off the screen. Cut
     // in the title's box, which does not tip or grow, so the edge stands still while the letters come up through it.
-    // Upright, where Back stands over the title: the tops of its letters fade between Back's foot and its middle while they are past
-    // their place, so none is ever cut through beside the button.
     private func clip(_ p: CGPoint) {
-        if strip <= 0, let bar = TopBar.across() {
-            let foot = bar.midY + 22 - p.y, clear = bar.midY - p.y
-            guard foot < to.bounds.height else { return }
-            let below = CGFloat(Continuum.rise) * width / CGFloat(Continuum.screen) + to.bounds.height * 2
-            let m = CAGradientLayer()
-            m.frame = CGRect(x: -40, y: clear, width: max(width, to.bounds.width) * CGFloat(Continuum.grown) + 80, height: below - clear)
-            m.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor]
-            m.locations = [0, NSNumber(value: Double((foot - clear) / (below - clear))), 1]
-            comer.layer.mask = m
-            return
-        }
         guard strip > 0 else { return }
         let end = width - strip - 8 - ClearOfStrip.backOverhang - p.x
         guard to.bounds.width * CGFloat(Continuum.grown) > end - TitleEdge.fade, end > 60 else { comer.layer.mask = nil; return }
@@ -321,17 +285,11 @@ enum TitleFit {
 
     // The name lifted out of the leaving page's picture: the page's ground, read from a sliver just left of the name, drawn
     // across its place and faded out at its right end, so the row is left with an empty place and never a box.
-    // `ground`: that sliver, taken with the page's own picture, before anything of the turn is on the glass. Taken here, after the turn's
-    // box had gone to the render server, it waited for that box to be drawn first: 270 of the 306 ms between a first tap and its
-    // first motion (run 260, tap-twice-portrait).
-    static func sliver(_ s: Source, in win: UIWindow) -> UIView? {
-        let r = s.rect.insetBy(dx: -3, dy: -1)
-        guard r.minX >= 4, r.width > 4, r.height > 4 else { return nil }
-        return win.resizableSnapshotView(from: CGRect(x: r.minX - 4, y: r.minY, width: 2, height: r.height), afterScreenUpdates: false, withCapInsets: .zero)
-    }
-    func lift(from still: UIView, in win: UIWindow, ground: UIView?) {
+    func lift(from still: UIView, in win: UIWindow) {
         let r = source.rect.insetBy(dx: -3, dy: -1)
-        guard let ground else { return }
+        let x = r.minX - 4
+        guard x >= 0, r.width > 4, r.height > 4,
+              let ground = win.resizableSnapshotView(from: CGRect(x: x, y: r.minY, width: 2, height: r.height), afterScreenUpdates: false, withCapInsets: .zero) else { return }
         let wide = CGRect(x: r.minX, y: r.minY, width: r.width + 14, height: r.height)
         ground.frame = still.convert(wide, from: win)
         ground.isUserInteractionEnabled = false
@@ -363,67 +321,6 @@ enum TitleFit {
     func drop() { leaver.removeFromSuperview(); comer.removeFromSuperview(); TitleHold.shared.release() }
 }
 
-// The cover of the page that is being opened, in the place that page has it, on the glass before the page is built: it is the
-// picture of the row he pressed, in hand at the tap. It comes with the title, grown as the page grows (from half its size about
-// the screen's middle, 350 ms), so what the leaving page uncovers is never a ground with a name alone on it (run 267,
-// tap-artist-portrait 34.70 to 35.30, type-search-portrait 68.05 to 68.90). It lies over the ground laid at the tap and under
-// the page, which draws the same cover in the same place over it.
-@MainActor enum CoverAhead {
-    // Where PageHead puts it (its three layouts for a page that is not Windows 8's), for a title whose line ends at `foot`.
-    static func place(song: Bool, width: CGFloat, left: CGFloat, foot: CGFloat) -> CGRect {
-        let side = PageHead<EmptyView>.coverSide(song: song, wide: width - left > 640, width: width - left)
-        return CGRect(x: left + S.margin, y: foot + S.head, width: side, height: side)
-    }
-    static func view(_ ref: ArtRef, at r: CGRect, in size: CGSize) -> UIView? {
-        guard let i = ArtStore.shared.cached(ref, px: 1000) ?? ArtStore.shared.cachedNear(ref, px: 1000) else { return nil }
-        let box = UIView(frame: CGRect(origin: .zero, size: size))
-        box.isUserInteractionEnabled = false
-        box.accessibilityElementsHidden = true
-        let pic = UIImageView(image: UIImage(cgImage: i))
-        pic.contentMode = .scaleAspectFill
-        pic.clipsToBounds = true
-        pic.frame = r
-        box.addSubview(pic)
-        return box
-    }
-    // With no picture of it in hand: the place as the page itself draws it until one is there, or for good.
-    private final class Stand: UIView { var host: UIViewController? }
-    static func stand(_ ref: ArtRef, at r: CGRect, in size: CGSize) -> UIView {
-        let box = Stand(frame: CGRect(origin: .zero, size: size))
-        box.isUserInteractionEnabled = false
-        box.accessibilityElementsHidden = true
-        let h = UIHostingController(rootView: ArtView(ref, px: 1000, corner: 14))
-        h.safeAreaRegions = []
-        h.view.backgroundColor = .clear
-        h.view.frame = r
-        box.addSubview(h.view)
-        box.host = h
-        h.view.layoutIfNeeded()
-        return box
-    }
-    // The page's own growing (PushTurn.turn), and nothing seen of it before `t`.
-    static func grow(_ v: UIView, at t: CFTimeInterval) {
-        let now = CACurrentMediaTime()
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        if t > now {
-            let o = CABasicAnimation(keyPath: "opacity")
-            o.fromValue = 0; o.toValue = 0
-            o.beginTime = now; o.duration = t - now; o.fillMode = .backwards
-            v.layer.add(o, forKey: "wait")
-        }
-        if t + Continuum.inTime > now {
-            let g = CABasicAnimation(keyPath: "transform.scale")
-            g.fromValue = Continuum.pageFrom; g.toValue = 1
-            g.beginTime = t; g.duration = Continuum.inTime
-            g.timingFunction = CAMediaTimingFunction(controlPoints: Float(Continuum.pageCurve.x1), Float(Continuum.pageCurve.y1), Float(Continuum.pageCurve.x2), Float(Continuum.pageCurve.y2))
-            g.fillMode = .backwards
-            g.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            v.layer.add(g, forKey: "grow")
-        }
-        CATransaction.commit()
-    }
-}
-
 // The way back (WinJS continuumBackwardIn's item; Continuum.backName, tested): on the page he comes back to, the name of the
 // row he had tapped comes down to its place from 100 px above it, tipped back 80 degrees about its left middle, flat in
 // 250 ms. It is drawn in the page's own view, so it is unseen until the page is and comes from 1.25 with it, as WinJS's
@@ -435,21 +332,6 @@ enum TitleFit {
     static func play(_ s: NameFlight.Source, on page: UIView, at begin: CFTimeInterval) -> Bool {
         guard let spot = s.spot, let rect = s.now?(), let win = page.window, rect.width > 4,
               win.bounds.insetBy(dx: -1, dy: -1).contains(rect) else { NameReturn.shared.release(); return false }
-        NameReturn.shared.hold(spot)
-        let box = put(s, rect, on: page, win, at: begin)
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + Continuum.backNameIn + 0.02) {
-            MainActor.assumeIsolated { NameReturn.shared.release() }
-            // The row's own name is drawn before this one goes, however busy the page is (as the title's landing).
-            DispatchQueue.main.async { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { box.removeFromSuperview() } } }
-        }
-        return true
-    }
-    // The same on the picture of that page, whose row had its name lifted out of it as he left: where the name stood then.
-    static func show(_ s: NameFlight.Source, on picture: UIView, at begin: CFTimeInterval) {
-        guard let win = picture.window, s.rect.width > 4 else { return }
-        _ = put(s, s.rect, on: picture, win, at: begin)
-    }
-    private static func put(_ s: NameFlight.Source, _ rect: CGRect, on page: UIView, _ win: UIWindow, at begin: CFTimeInterval) -> UIView {
         let here = NameFlight.Source(rect: rect, text: s.text, size: s.size, weight: s.weight)
         let (label, top) = NameFlight.rowLetters(here)
         let size = label.bounds.size
@@ -463,6 +345,7 @@ enum TitleFit {
         let o = page.convert(CGPoint(x: rect.minX, y: top), from: nil)
         box.layer.position = CGPoint(x: o.x, y: o.y + size.height / 2)
         box.addSubview(label)
+        NameReturn.shared.hold(spot)
         let time = Continuum.backNameIn, n = Continuum.steps(time), w = Double(win.bounds.width)
         let k = CAKeyframeAnimation(keyPath: "transform")
         k.values = (0...n).map { NameFlight.pose(Continuum.backName(time * Double($0) / Double(n), width: w)) }
@@ -474,7 +357,12 @@ enum TitleFit {
         page.addSubview(box)
         box.layer.add(k, forKey: "back")
         CATransaction.commit()
-        return box
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, begin - CACurrentMediaTime()) + time + 0.02) {
+            MainActor.assumeIsolated { NameReturn.shared.release() }
+            // The row's own name is drawn before this one goes, however busy the page is (as the title's landing).
+            DispatchQueue.main.async { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { box.removeFromSuperview() } } }
+        }
+        return true
     }
 }
 #endif

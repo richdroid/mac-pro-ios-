@@ -109,8 +109,6 @@ struct Coming {
     private(set) var lastEnd = -Double.infinity
     mutating func begin(_ now: Double) -> Int { next += 1; since[next] = now; return next }
     mutating func end(_ id: Int, _ now: Double) { if since.removeValue(forKey: id) != nil { lastEnd = now } }
-    // How long one has been on its way (0 once it is done).
-    func age(_ id: Int, _ now: Double) -> Double { since[id].map { now - $0 } ?? 0 }
     func count(_ now: Double, within: Double) -> Int { since.values.filter { now - $0 < within }.count }
 }
 
@@ -177,14 +175,6 @@ struct LiesRule: Equatable {
 }
 
 // A turn of the phone (PostureStill): the same window on its other side. A fold changes the display, and its size with it.
-enum RollRule {
-    // A press by a thumb that rolls. Within 10 points it is a tap. Past that Windows Phone pans what is under it, and the page is seen
-    // to go with the thumb; where nothing went with it (nothing there to pan that way) it was no pan, and it lands as the tap it was
-    // meant to be, for as far as a thumb rolls. (Run 271, rolled-tile: 14 and 24 points on a tile, it tipped and nothing came of it.)
-    // The 30 has no source: own.
-    static let tap = 10.0, thumb = 30.0
-    static func lands(travel: Double, followed: Bool) -> Bool { travel <= tap || (!followed && travel <= thumb) }
-}
 enum TurnRule {
     static func quarter(_ a: CGSize, _ b: CGSize) -> Bool {
         (a.width > a.height) != (b.width > b.height) && abs(a.width - b.height) < 40 && abs(a.height - b.width) < 40
@@ -194,28 +184,20 @@ enum TurnRule {
     // one change), from the top left corner, where the new page's own title stands, so one fades into the other in place.
     static func stands(_ old: CGSize) -> CGPoint { CGPoint(x: old.width / 2, y: old.height / 2) }
     // When the app is let go to its new size under the ground, and why; nil: not yet. The turn over is the sign for it, but its word
-    // can come late (run 200, folded: up to 4.1 s, behind the new page's own layout), so the turn's own length and a second more
-    // says it as well. (0.35 s more until run 271: its word came after that, and the layout begun meanwhile held it for 3.3 s.)
+    // can come late (run 200, folded: up to 4.1 s, behind the new page's own layout), so the turn's own length says it as well.
     // `ran`: since the turn's animation was begun, nil if none was. No source for the margins: own.
-    static let grace = 0.35, noTurn = 2.0, patience = 1.0
+    static let grace = 0.35, noTurn = 2.0
     static func letGo(ended: Bool, sized: Bool, since: Double, ran: Double?, lasts: Double) -> String? {
         if ended { return "turn done" }
-        if let ran { return ran > lasts + patience ? "turn's time over" : nil }
+        if let ran { return ran > lasts + grace ? "turn's time over" : nil }
         if sized, since > 0.05 { return "window at its size" }
         return since > noTurn ? "no turn came" : nil
     }
-    // Whatever became of the turn, nothing of it stands over the app longer than this (its word never came, its window never took
-    // the shape it was told of). No source: own.
-    static let longest = 8.0
-    static func givesUp(since: Double) -> Bool { since > longest }
     // When the new page comes in over the ground: it has been drawn (three frames on time, or 0.4 s of frames that are not), and
-    // the turn is over, by its word or by its length and as much again: never a moment more for a word that is late. A quarter turn's new
-    // page is made while the turn still plays, and shown before that word it would stand squeezed in the old shape (run 271, posture-inner
-    // 49.6 to 52.3): there the word is waited for longer, though never for good.
-    static let word = 2.0
-    static func comesIn(freed: Double, frames: Double, onTime: Int, ended: Bool, sized: Bool, ran: Double?, lasts: Double, quarter: Bool = false) -> Bool {
+    // the turn is over, by its word or by its length and as much again: never a moment more for a word that is late.
+    static func comesIn(freed: Double, frames: Double, onTime: Int, ended: Bool, sized: Bool, ran: Double?, lasts: Double) -> Bool {
         let late = freed > 1.5
-        let over = ended || ran.map { $0 > (quarter ? lasts + word : lasts * 2 + grace) } ?? true
+        let over = ended || ran.map { $0 > lasts * 2 + grace } ?? true
         return (onTime >= 3 || frames > 0.4 || late) && over && (sized || late)
     }
 }

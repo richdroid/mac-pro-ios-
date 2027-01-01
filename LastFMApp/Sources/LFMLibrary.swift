@@ -217,7 +217,6 @@ struct LibraryTab: View {
     private var m: LibraryModel { LibraryModel.shared }
     @Environment(\.paneLayout) private var pane
     @Environment(\.openRoute) private var open
-    @Environment(\.offscreen) private var offscreen
     var body: some View {
         Group {
             if pane {
@@ -270,7 +269,7 @@ struct LibraryTab: View {
         // Leaving for a page puts the keyboard away; it never outlives the search it served.
         .onDisappear { typing = nil }
         .task {
-            guard !offscreen, Pose.name == "search" else { return }
+            guard Pose.name == "search" else { return }
             // Folded and upright the search is its own page (F11): the shot opens it.
             if !pane { for _ in 0..<20 { try? await Task.sleep(nanoseconds: 300_000_000); if !PushTurn.shared.busy { break } }; open.search(); return }
             // Once the lists are in, so the shot shows results, not the shelf loading.
@@ -533,7 +532,6 @@ struct LibrarySearchPage: View {
                 .padding(.top, S.head)
             }
         }
-        .keyboardGround()
         .background { Backdrop(ref: Ground.hubs.pick?.ref) }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)

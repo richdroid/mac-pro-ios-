@@ -975,20 +975,6 @@ do {
         check(!TileToneRule.reads(TileToneRule.grid(dots, cell: 6), x: 0...0.6, y: 0.8...1) && TileToneRule.reads(TileToneRule.grid(dots.map { _ in 9 }, cell: 6), x: 0...0.6, y: 0.8...1), "tile: no name over white dots on black")
         g[7 * n + 2] = 250
         check(TileToneRule.reads(g, x: 0...1, y: 0.76...1) && !TileToneRule.reads([], x: 0...1, y: 0...1), "tile: one bright mark is no ground; nothing known, no")
-        // The black under a tile's words: what that cover needs and no more.
-        func cover(_ f: (Int, Int) -> UInt8) -> [UInt8] { (0..<n * n).map { f($0 % n, $0 / n) } }
-        func light(_ l: Double, under a: Double) -> Double { 1.05 / (l * pow(1 - a, 2.2) + 0.05) }
-        check(TileShadeRule.dark(cover { _, _ in 8 }) == 0, "tile: a dark cover's back is that cover as it is")
-        check(abs(light(1, under: TileShadeRule.dark(cover { _, _ in 255 })) - 5) < 0.01, "tile: on a white cover its words are 5:1")
-        let stripes = TileShadeRule.dark(cover { x, y in (x + y) % 4 < 2 ? 140 : 3 })
-        check(abs(light(140.0 / 255, under: stripes) - 10) < 0.01, "tile: over stripes 10:1 at their lightest")
-        check(TileShadeRule.dark(cover { x, _ in x == 0 || x == n - 1 ? 255 : 8 }) == 0, "tile: what lies outside the tile asks for nothing")
-        check(TileShadeRule.dark(cover { _, y in y < 2 ? 255 : 8 }) > 0.5 && TileShadeRule.dark(cover { _, y in y < 2 ? 255 : 8 }, wide: 2.07) == 0, "tile: a wide one shows a band of its cover")
-        check(TileShadeRule.dark(nil) > 0.7 && TileShadeRule.dark(nil) < 0.8, "tile: not known yet, as for a white one")
-        // Now playing's quiet words on a light cover.
-        check(QuietGroundRule.keeps([Double](repeating: 0.2, count: 50)) == 1, "ground: a dark one is left alone")
-        let kept = QuietGroundRule.keeps([Double](repeating: 0.6, count: 50))
-        check(kept < 0.75 && QuietGroundRule.contrast(ground: 0.6 * kept) >= 4.5, "ground: 60 % white is 4.5:1 on a light one")
         check(TileToneRule.placed([0, 1, 2, 3], foot: [2], reads: [1, 7], count: 9) == [0, 2, 1, 3], "mosaic: a dark one already on the tile goes under the name")
         check(TileToneRule.placed([0, 1, 2, 3], foot: [2], reads: [7], count: 9) == [0, 1, 7, 3] && TileToneRule.placed([0, 1, 2, 3], foot: [2], reads: [0], count: 9, fixed: [0]) == [0, 1, 2, 3], "mosaic: else one from the pool; the chart's first stays")
     }
@@ -1102,15 +1088,6 @@ do {
     check(signs.count(101, within: H.sign) == 0 && covers.count(101, within: H.cover) == 0 && ok(101), "picture: nothing left behind")
 }
 
-// A thumb that rolls: a tap, a pan, or nothing it could pan.
-do {
-    typealias R = RollRule
-    check(R.lands(travel: 8, followed: false) && R.lands(travel: 8, followed: true), "roll: within ten points it is a tap")
-    check(R.lands(travel: 14, followed: false) && R.lands(travel: 24, followed: false), "roll: with nothing to pan it lands")
-    check(!R.lands(travel: 14, followed: true) && !R.lands(travel: 24, followed: true), "roll: a page that went with the thumb is a pan")
-    check(!R.lands(travel: 40, followed: false) && !R.lands(travel: .infinity, followed: false), "roll: a swipe, or two fingers, never")
-}
-
 // A turn of the phone: which changes are one.
 do {
     typealias T = TurnRule
@@ -1164,30 +1141,7 @@ do {
     }
     let good = play(setup: 0.04, word: 0.48, layout: 0.3), late = play(setup: 0.04, word: 4.1, layout: 0.3), never = play(setup: 0.04, word: nil, layout: 0.3)
     check(good.comes < 0.9 && good.letGo >= 0.48, "turn: on time, the page is in 0.4 s after it", "\(good)")
-    check(late.comes == never.comes && late.comes - 0.04 <= 0.4 + T.patience + 0.3 + 0.1, "turn: a late word, or none, holds nothing up", "\(late) \(never)")
-    // Run 271's own first turn: begun at 0.257, its word due soon after 1.54, where the layout had already begun: it is waited for.
-    let near = play(setup: 0.257, word: 1.75, layout: 3.4, lasts: 0.93)
-    check(near.letGo >= 1.75 && near.letGo < 1.8, "turn: a word a little late is waited for", "\(near)")
-    // A quarter turn: its new page, made while it plays, is not shown before the system's word, is there the moment that word comes, and
-    // comes without it too; and nothing stands over the app for good, whatever the system says or leaves unsaid.
-    func quarter(word: Double?, made: Double, lasts: Double = 0.4) -> Double {
-        var t = 0.06 + made, on = 0
-        while t < 20 {
-            t += 1.0 / 60; on += 1
-            if T.comesIn(freed: t - 0.06, frames: Double(on) / 60, onTime: on, ended: word.map { t >= $0 } ?? false, sized: true, ran: t - 0.04, lasts: lasts, quarter: true) { return t }
-        }
-        return 99
-    }
-    check(quarter(word: 0.48, made: 0.2) >= 0.48 && quarter(word: 0.48, made: 0.2) < 0.52, "turn: its title is there as the turn ends")
-    check(quarter(word: 1.8, made: 0.2) >= 1.8 && quarter(word: 0.48, made: 1.0) < 1.14, "turn: never squeezed into a turn still going; a page long in the making as soon as it is made")
-    check(quarter(word: nil, made: 0.2) < 2.6 && quarter(word: 9, made: 0.2) < 2.6, "turn: a word that never comes holds the title 2 s, no longer")
-    check(!T.givesUp(since: 5.5) && T.givesUp(since: 8.1), "turn: a turn that never ends is given up")
-    for setup in [0.04, 1.2, 99] {
-        for lasts in [0.0, 0.4, 1.0] {
-            let p = play(setup: setup, word: nil, layout: 0.5, lasts: lasts)
-            check(p.comes < 5, "turn: with no word at all the page still comes", "\(setup) \(lasts) \(p)")
-        }
-    }
+    check(late.comes == never.comes && late.comes - 0.04 <= 0.4 * 2 + 0.35 + 0.05, "turn: a late word, or none, holds nothing up", "\(late) \(never)")
     let slow = play(setup: 1.227, word: 1.67, layout: 2.4)
     check(slow.letGo >= 1.67 && slow.comes <= slow.letGo + 2.4 + 0.1, "turn: a slow set-up does not lay the page out in mid turn", "\(slow)")
     check(T.letGo(ended: false, sized: true, since: 1.58, ran: 0.35, lasts: 0.4) == nil, "turn: the limit counts from the turn's beginning")
@@ -1230,7 +1184,6 @@ do {
     check(t1 == C.Pose(sx: 1, sy: 1, dy: 0), "continuum: the title ends as the page draws it", "\(t1)")
     let highest = stride(from: 0.0, through: C.inTime, by: 0.001).map { C.coming($0, width: w).dy }.min() ?? 0
     check(highest < -1 && highest > -40, "continuum: the title's place goes a little past and comes back (the source's curve)", "\(highest)")
-    check(near(C.past(width: 669, reach: 25), stride(from: 0.0, through: C.inTime, by: 1.0 / 240).map { let p = C.coming($0, width: 669); return (p.sy - 1) * 25 - p.dy }.max() ?? 0) && C.past(width: 669, reach: 25) > 20, "continuum: the rise past its place is the source's whole, on a wide screen too")
     check(C.coming(0.1, width: w).dy < 225 * 0.35, "continuum: the title is most of the way up after 100 ms", "\(C.coming(0.1, width: w))")
     // One name on the glass at every moment, never two, never none.
     var names: [C.Name] = []
@@ -1607,17 +1560,6 @@ do {
     var lit2 = [UInt8](repeating: 3, count: 64); lit2[28] = 90
     check(!TileStandRule.dull(lit2) && !TileStandRule.dull(nil) && TileStandRule.dull([UInt8](repeating: 0, count: 64)), "tile: one with something to see in sight is; one not yet measured is taken as it is")
     check(TileStandRule.picture(nil) == nil && TileStandRule.picture("") == nil, "tile: no address is no picture (a profile with none has its sign and name)")
-}
-do {
-    // A cover on its way has the plain ground in its place, never the colour made from its name (it is not the cover's).
-    typealias C = CoverStandRule
-    typealias N = NowTileRule
-    check(N.stands(was: "a|b|u", now: "a|b|u", wasPlaying: true, playing: true, pictured: true), "now tile: the next song of the same record keeps the cover still")
-    check(!N.stands(was: "a|b|u", now: "a|c|v", wasPlaying: true, playing: true, pictured: true) && !N.stands(was: "a|b|u", now: "a|b|u", wasPlaying: true, playing: false, pictured: true), "now tile: another record, or the music stopping, turns it")
-    check(!C.named(address: true, none: false, failed: false), "cover: on its way, its place is plain ground")
-    check(!C.named(address: false, none: false, failed: false), "cover: no address yet, but one may be found: plain ground")
-    check(C.named(address: true, none: false, failed: true) && C.named(address: false, none: true, failed: false), "cover: known not to come, the name stands there")
-    check(!TideRule.shows(months: 0) && !TideRule.shows(months: 2) && TideRule.shows(months: 3), "tide: two months are no tide, three are")
 }
 do {
     // Scroll places: a pushed page's sections go with the page; two pages of one name keep their own.

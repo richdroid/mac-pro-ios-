@@ -13,8 +13,6 @@ import UIKit
 @MainActor final class MemoryBudget {
     static let shared = MemoryBudget()
     static let budget = 180.0, high = 140.0, low = 110.0
-    // Above this nothing is made ready unasked (OffscreenWarm). No source: own.
-    static let roomFor = 125.0
     private var watch: Task<Void, Never>?
     private var tight = false
     private var peak = 0.0

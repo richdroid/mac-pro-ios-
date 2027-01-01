@@ -17,23 +17,6 @@ extension Route {
         case .track(let s): GroundKept.track(s.artist, s.title)
         }
     }
-    // The cover in front on the page a route opens, as the page itself will have it in its first frame.
-    @MainActor var front: ArtRef? {
-        switch self {
-        case .artist(let a): return ArtistPage.kept[a]?.cover ?? Seed.art[a]
-        case .album(let a, let l): return ArtRef(artist: a, album: l, url: Seed.art[a + "|" + l]?.url)
-        case .track(let s): return s.art
-        }
-    }
-    // Last.fm's page for it, asked for before the page is there (an answer on its way or a day old is not asked for twice: LastFM.call).
-    @MainActor func ask() {
-        switch self {
-        case .artist: break
-        case .album(let a, let l): if AlbumPage.keptInfo[a.lowercased() + "|" + l.lowercased()] == nil { Task(priority: .userInitiated) { _ = await AlbumInfo.load(artist: a, album: l) } }
-        case .track(let s): if TrackPage.kept[TrackPage.key(s)]?.info == nil { Task(priority: .userInitiated) { _ = await TrackInfo.load(s) } }
-        }
-    }
-    var isSong: Bool { if case .track = self { true } else { false } }
     @MainActor var ground: ArtRef? {
         if let k = GroundKept.shared[groundKey] { return k }
         switch self {
@@ -100,9 +83,7 @@ extension Route {
             let area = f.width * f.height
             if best == nil || area < best!.area { best = (s.route, area) }
         }
-        guard let best else { return }
-        best.route.ask()
-        guard case .artist(let a) = best.route, stories[a] == nil, ArtistPage.kept[a]?.story == nil else { return }
+        guard case .artist(let a)? = best?.route, stories[a] == nil, ArtistPage.kept[a]?.story == nil else { return }
         ArtistPage.prefetch(a)
         guard let read = ArtistPage.early[a] else { return }
         Task { @MainActor in
