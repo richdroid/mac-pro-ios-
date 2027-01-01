@@ -29,7 +29,7 @@ struct RecentFlick { var title: String, art: String, imdb: String, type: String,
 enum MediaSource { case stremio, mint }
 struct FlickTarget { let item: MediaItem; let source: MediaSource; var lineage = UUID(); var send: (String, [String: Any])?, lands: String?, sent: (() -> Void)?; init(item: MediaItem, source: MediaSource) { self.item = item; self.source = source } }
 struct MediaRow { var title: String, items: [MediaItem] }
-@MainActor final class BrowseStore { static let s = BrowseStore(); static func shared(_ m: MediaSource) -> BrowseStore { s }; var rows: [MediaRow] = [] }
+@MainActor final class BrowseStore { static let s = BrowseStore(); static func shared(_ m: MediaSource) -> BrowseStore { s }; var rows: [MediaRow] = [] { didSet { TVModel.current?.listedAnew() } } }
 @MainActor final class NextUp {
     struct Series: Equatable { let imdb: String, title: String, art: String, current: String }
     static let shared = NextUp()
@@ -61,7 +61,6 @@ enum FlickReceipt {
     var sentAt = Date.distantPast, playedAt: Date?, failedAt = Date.distantPast, note: String?, picked = false, hadOn = false, thrownRow: StremioEpisode?, acts = 0
     init(_ i: MediaItem, _ m: StremioMeta, at e: StremioEpisode) { item = i; meta = m; episode = e }
     func findStreams() async {}
-    var opened = Date()
     var ref: (type: String, imdb: String, video: String?)? { item.stremioRef }
     var video: String? { episode?.id }
     var finding = false, noStreams = false, streamsUnreachable = false, listFor: String?, listIn: String?
@@ -141,7 +140,7 @@ enum TVBridge {
     var startFlick: String?, calledOff = false
     var status: TVStatus?, staleStatus = false, reachable = true, endedLost = false, startOpen = false, away = false, mirrorLive = true
     var heardAs: (imdb: String, video: String?, mark: String)?, failure: (id: UUID, at: Date)?, tvReadAt = Date.distantPast
-    var leftOn: (session: TVStatus.Session, spot: Double, at: Date)?, outAt: Date?
+    var lefts: [Left] = [], seenOn: (session: TVStatus.Session, heard: Date)?, leftTurn = 0
     var landedToken: String?, landWait: UUID?, landingDue: Date?, playedLineage: UUID?, readFirstFor: UUID?, startEndedAt = Date.distantPast, rejoinedAt = Date.distantPast, landedAt = Date.distantPast
     var unheardEnd: (imdb: String, video: String?, token: String?, at: Date, item: MediaItem?, again: () -> Void)?
     var videoIsCurrent: Bool { status?.session != nil }

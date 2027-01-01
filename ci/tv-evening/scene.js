@@ -13,6 +13,7 @@
 //   /evening/set?fail=1       the next throw doesn't start.
 //   /evening/set?late=1       Continue watching isn't answered until late=0.
 //   /evening/set?film=0.3     the film on, that far in; leaves=1: what's on is left part-way for the home screen.
+//   /evening/set?secs=120     whatever is put on from now on is that long; secs=0 as it was.
 //   /evening/set?play=S2E9    that episode is on already, a third in (&at=0.5 for half-way); song=0 the first song.
 //   /evening/set?tv=off       the TV off the network for long, the Mac up: as the Mac then answers, each in its own time.
 //   /evening/set?tv=going     the TV gone this moment: the Mac's readings hang for 8 s before it says so, and it takes the first
@@ -42,7 +43,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor, screen }) => {
   };
   const put = (title, imdb, ep, resume) => {
     keep(E.video);
-    const len = ep ? LEN.ep : LEN.film;
+    const len = E.secs ? E.secs * 1000 : ep ? LEN.ep : LEN.film;
     E.video = { title, imdb, ep, len, pos: Math.round((resume || 0) * len), at: Date.now(), playing: true }; E.music = E.music && { ...E.music, pos: here(E.music), at: Date.now(), playing: false };
     E.app = 'com.stremio.one'; keep(E.video); log('on', { title, ep, from: E.video.pos });
   };
@@ -71,11 +72,12 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor, screen }) => {
       if (P.has('streams')) E.streams = +P.get('streams');
       if (P.has('slow')) E.slow = +P.get('slow');
       if (P.has('many')) E.many = +P.get('many');
+      if (P.has('secs')) E.secs = +P.get('secs');
       const on = /^S(\d+)E(\d+)$/.exec(P.get('play') || '');
       if (on) put('Harbour Lights', SHOW, [+on[1], +on[2]], +(P.get('at') || 0.34));
       if (P.has('song')) song(+P.get('song'));
       if (P.has('film')) put('The Night Ferry', 'tt7654321', null, +P.get('film'));
-      if (P.has('leaves')) { if (E.video) keep(E.video); E.video = null; E.app = 'com.google.android.tvlauncher'; log('left part-way', E.cont[0]); }
+      if (P.has('leaves')) { if (E.video) keep(E.video); E.video = null; E.app = 'com.google.android.tvlauncher'; E.leftAt = now; log('left part-way', E.cont[0]); }
       if (P.has('tv')) { E.cold = true; E.gone = P.get('tv') === 'on' ? 0 : P.get('tv') === 'off' ? now - 1e6 : now; E.took = P.get('tv') !== 'going'; if (E.gone) E.start = null; }
       if (P.has('pic')) E.pic = +P.get('pic');
       if (P.has('hang')) { E.cold = true; E.hang = P.get('hang') !== '0'; if (!E.hang) (E.hung || []).splice(0).forEach(x => x.destroy()); }
@@ -111,6 +113,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor, screen }) => {
       if (q.method === 'POST' && path !== '/api/tv/applied') return read(() => no(1700));
     }
     if (path === '/api/tv/status') {
+      if (E.leftAt) { log('first read since it was left', ((now - E.leftAt) / 1000).toFixed(2) + ' s after'); E.leftAt = 0; }
       const v = JSON.parse(tvStatus); delete v.music; delete v.session;
       v.screen = E.screen; v.app = E.app; v.got = true;
       if (E.video) { const p = E.video, name = p.ep && (eps.find(e => e.season === p.ep[0] && e.episode === p.ep[1]) || {}).name;

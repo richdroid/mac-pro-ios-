@@ -534,7 +534,6 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     }
     check(PlainRule.joins(same: true, age: 29) && !PlainRule.joins(same: true, age: 31) && !PlainRule.joins(same: false, age: 1), "a line older than the Mac's own wait is dead: sent anew")
 }
-#endif
 // What the TV has gone on from, for the page that was open meanwhile: its card's spot, and where a throw of it begins.
 @MainActor func left() async {
     let link = { (n: Int) in "stremio:///detail/series/tt1234567/tt1234567:2:\(n)" }
@@ -544,7 +543,8 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
         .init(playing: playing, description: ["Harbour Lights"], position: at * 60_000, duration: 45 * 60_000, sampledAt: (Date().timeIntervalSince1970 - ago) * 1000, show: "Harbour Lights", season: 2, episode: n)
     }
     func page(_ m: TVModel) -> TitleState { TVModel.current = m; return TitleState(MediaItem(title: "Harbour Lights", id: link(9), kind: "series", progress: 0.34), meta, at: meta.episodes[8]) }
-    func goes(_ m: TVModel, to s: TVStatus) { m.noteLeft(s); m.status = s }
+    // `read`: how long ago the TV was last read with what stands now.
+    func goes(_ m: TVModel, to s: TVStatus, read: Double = 0) { if let now = m.status, now.online { m.noteLeft(now, heard: Date().addingTimeInterval(-read)) }; m.noteLeft(s); m.status = s }
     func spot(_ st: TitleState) -> Double { ShelfSend.progress(st.cardItem) ?? -1 }
     var m = world(on(9, 20)), st = page(m)
     check(abs(spot(st) - 20 / 45) < 0.001, "left: on the TV, the page's spot is the TV's (\(spot(st)))")
@@ -557,14 +557,61 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     st.episode = meta.episodes[7]; check(spot(st) != 1, "left: said of that episode alone")
     m = world(on(9, 20, ago: 0, playing: false)); st = page(m); m.status?.session?.sampledAt = 0; goes(m, to: TVStatus(session: nil))
     check(abs(spot(st) - 20 / 45) < 0.001, "left: paused, its clock did not run on (\(spot(st)))")
+    m = world(on(9, 20)); _ = page(m); goes(m, to: TVStatus(session: nil)); st = page(m)
+    check(abs(spot(st) - 20 / 45) < 0.001, "left: a page opened since goes by it too, its card's word being older (\(spot(st)))")
     m = world(on(9, 20)); st = page(m); goes(m, to: TVStatus(online: false, session: nil))
-    check(spot(st) == 0.34, "left: the TV out of reach has not left anything (\(spot(st)))")
-    m = world(on(9, 20)); _ = page(m); goes(m, to: TVStatus(session: nil)); try? await Task.sleep(nanoseconds: 5_000_000); st = page(m)
-    check(spot(st) == 0.34, "left: a page opened since has a newer card, and goes by it (\(spot(st)))")
+    check(abs(spot(st) - 20 / 45) < 0.001, "left: the TV out of reach part-way: the spot last read, not the card's older one (\(spot(st)))")
+    goes(m, to: TVStatus(session: nil))
+    check(abs(spot(st) - 20 / 45) < 0.001, "left: and back with nothing on, still that (\(spot(st)))")
+    // The phone away while it plays, the TV stopped meanwhile: nothing was read of when, so what was last read is what is known.
+    m = world(on(9, 20)); st = page(m); m.status = TVStatus(session: on(9, 20, ago: 1560)); goes(m, to: TVStatus(session: nil), read: 1560)
+    check(abs(spot(st) - 20 / 45) < 0.001, "left: read at 20 minutes, looked at again 26 minutes on, the TV stopped meanwhile: not taken for played to its end (\(spot(st)))")
+    // What reaches the Mac, each as he throws it: the start as the app makes it.
+    // (A spot to the hundredth; the last half-second is the test's own.)
+    func thrown(_ m: TVModel, _ i: MediaItem) async -> String {
+        if let now = m.status { TVBridge.tv = now }
+        TVBridge.sends = []; TVBridge.answer = { _, say in say("got"); return ["ok": true, "token": "s0"] }
+        m.startStream(item: i, stream: s0, list: [s0], receipt: ["id": "flick-1"], velocity: .zero, thrownAt: Date(), byHand: true, switching: false)
+        await m.shelfStart?.value
+        guard let b = TVBridge.sends.first?.body else { return "nothing sent" }
+        return b["restart"] as? Bool == true ? "restart" : (b["resume"] as? Double).map { String(format: "resume %.2f", $0 - 0.001) } ?? "no spot"
+    }
+    m = world(on(9, 20, playing: false)); st = page(m); m.status?.session?.sampledAt = 0; goes(m, to: TVStatus(session: nil))
+    var w = await thrown(m, st.cardItem); check(w == "resume 0.44", "sent: paused at 20 minutes, the TV leaves it, thrown again (\(w))")
+    m = world(on(9, 44.9)); st = page(m); m.status = TVStatus(session: on(9, 44.9, ago: 10)); goes(m, to: TVStatus(session: on(10, 0)))
+    w = await thrown(m, st.cardItem); check(w == "restart", "sent: ended and gone on, thrown again from its list (\(w))")
+    m = world(on(9, 20)); st = page(m); goes(m, to: TVStatus(online: false, session: nil)); goes(m, to: TVStatus(session: nil))
+    w = await thrown(m, st.cardItem); check(w == "resume 0.44", "sent: the TV out of reach part-way, back with nothing on (\(w))")
+    m = world(on(9, 20)); st = page(m); m.status = TVStatus(session: on(9, 20, ago: 1560)); goes(m, to: TVStatus(session: nil), read: 1560)
+    w = await thrown(m, st.cardItem); check(w == "resume 0.44", "sent: the phone away while it played, the TV stopped meanwhile (\(w))")
+    // The next one on by itself while the phone was away: when it began says when this one ended.
+    m = world(on(9, 20)); st = page(m); m.status = TVStatus(session: on(9, 20, ago: 1860)); goes(m, to: TVStatus(session: on(10, 5)), read: 1860)
+    w = await thrown(m, st.cardItem); check(w == "restart", "sent: played to its end with the phone away, the next one on by itself (\(w))")
+    m = world(on(9, 20)); st = page(m); m.status = TVStatus(session: on(9, 20, ago: 1860)); goes(m, to: TVStatus(session: on(10, 21)), read: 1860)
+    w = await thrown(m, st.cardItem); check(w == "resume 0.67", "sent: the next one put on part-way through it (\(w))")
+    m = world(on(9, 20)); st = page(m); m.status = TVStatus(session: on(9, 20, ago: 1860)); goes(m, to: TVStatus(online: false, session: nil), read: 1860); goes(m, to: TVStatus(session: on(10, 5)))
+    w = await thrown(m, st.cardItem); check(w == "restart", "sent: the same, the TV out of reach in between (\(w))")
+    m = world(on(9, 44.9)); st = page(m); goes(m, to: TVStatus(session: on(10, 0))); m.status = TVStatus(session: on(10, 10)); goes(m, to: TVStatus(session: nil))
+    w = await thrown(m, st.cardItem); check(w == "restart", "sent: ended, the next one watched a while and left: the ended one still starts over (\(w))")
+    st.episode = meta.episodes[9]; w = await thrown(m, st.cardItem); check(w == "resume 0.22", "sent: and the one left goes on from where it was left (\(w))")
+    m = world(on(9, 20)); st = page(m); goes(m, to: TVStatus(session: nil)); m.status = TVStatus(session: on(9, 0)); goes(m, to: TVStatus(session: nil))
+    w = await thrown(m, st.cardItem); check(w == "resume 0.44", "sent: a start that didn't hold takes nothing from it (\(w))")
+    // Continue watching, come again since.
+    func cont(_ p: Double) -> [MediaRow] { [MediaRow(title: "Continue watching", items: [MediaItem(title: "Harbour Lights", id: link(9), kind: "series", progress: p)])] }
+    for (what, says, want) in [("further on: he watched on at the TV", 0.8, "resume 0.80"), ("as it was", 0.34, "resume 0.44"), ("a little behind, as it is written now and then", 0.4, "resume 0.44")] {
+        m = world(on(9, 20)); BrowseStore.s.rows = cont(0.34); st = page(m); m.status = TVStatus(session: on(9, 20, ago: 1560)); goes(m, to: TVStatus(session: nil), read: 1560); BrowseStore.s.rows = cont(says)
+        w = await thrown(m, st.cardItem); check(w == want, "sent: Continue watching fresh, \(what) (\(w))")
+    }
+    m = world(on(9, 44.9)); BrowseStore.s.rows = cont(0.34); st = page(m); goes(m, to: TVStatus(session: on(10, 0))); BrowseStore.s.rows = cont(0.94); m.status = TVStatus(session: nil)
+    w = await thrown(m, st.cardItem); check(w == "restart", "sent: ended, and Continue watching still says its last minutes (\(w))")
+    for i in m.lefts.indices { m.lefts[i].at -= 3600 }; BrowseStore.s.rows = cont(0.2)
+    w = await thrown(m, st.cardItem); check(w == "resume 0.20", "sent: an hour on, watched again elsewhere: Continue watching's (\(w))")
+    BrowseStore.s.rows = []
 }
+#endif
 Task { @MainActor in
     #if !OLD
-    await stillOut()
+    await stillOut(); await left()
     #endif
-    await left(); await tests(); print("\(passed) checks passed, \(failed) failed"); exit(failed == 0 ? 0 : 1) }
+    await tests(); print("\(passed) checks passed, \(failed) failed"); exit(failed == 0 ? 0 : 1) }
 RunLoop.main.run()

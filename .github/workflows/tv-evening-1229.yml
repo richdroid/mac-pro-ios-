@@ -37,12 +37,14 @@ jobs:
       # "[freeze]" in the title: first the first press on a dimmed key with the TV out (evening.py first), ten openings of this build
       # and ten of the one before, whose glyph has the system's bounce; then the parts and postures the title names, "[pose none]" for none.
       - name: The build that went before
-        if: ${{ contains(github.event.head_commit.message, '[freeze]') }}
+        if: ${{ contains(github.event.head_commit.message, '[freeze]') || contains(github.event.head_commit.message, '[versus]') }}
         # Without it the two others are filmed all the same.
         continue-on-error: true
         timeout-minutes: 25
         env:
-          BEFORE: 50cb93d3d5106b60febb484f01550713a339461a
+          # "[versus]": the build a start is measured against (evening.py versus), under a name of its own so both stay installed.
+          BEFORE: ${{ contains(github.event.head_commit.message, '[versus]') && '92b700d667218a92ff71f9cc48d2111ced087320' || '50cb93d3d5106b60febb484f01550713a339461a' }}
+          VERSUS: ${{ contains(github.event.head_commit.message, '[versus]') }}
         run: |
           set -o pipefail
           git fetch -q --depth 1 origin "$BEFORE"
@@ -51,6 +53,7 @@ jobs:
           swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets
           grep -c 'onAppear { BackFinder.start();' TVApp/Sources/TVViews.swift
           sed -i '' 's/onAppear { BackFinder.start();/onAppear { Eyes.start(); BackFinder.start();/' TVApp/Sources/TVViews.swift
+          [ "$VERSUS" = true ] && sed -i '' -E 's/(PRODUCT_BUNDLE_IDENTIFIER: local\.macpro\.TV)(\.|$)/\1B\2/' project.yml && grep -n 'macpro.TVB' project.yml
           xcodegen generate
           xcodebuild -project MacPro.xcodeproj -scheme TV -configuration Release -sdk iphonesimulator \
             -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build 2>&1 | tee $GITHUB_WORKSPACE/dist/build-before.log | tail -1
@@ -90,6 +93,10 @@ jobs:
             T 400 xcrun simctl install "$DEVICE" ../before/build-sim/Build/Products/Release-iphonesimulator/TV.app && Z before
             T 400 xcrun simctl install "$DEVICE" build-sim/Build/Products/Release-iphonesimulator/TV.app || POSES=none
             kill $M 2>/dev/null; STANDS=1 ;;
+          esac
+          case "$SAID" in *'[versus]'*)
+            $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; sleep 5; STANDS=1
+            T 400 xcrun simctl install "$DEVICE" ../before/build-sim/Build/Products/Release-iphonesimulator/TV.app && T 1800 python3 ci/tv-evening/evening.py "$DEVICE" "$D" openup 3 dist versus ;;
           esac
           for P in openup closed open; do
             case $P in

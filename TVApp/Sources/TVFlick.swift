@@ -636,6 +636,8 @@ struct ShelfFlick: ViewModifier {
         // Left paused on the TV: where the TV says it is, to the second, before any list's older word (gate B on r33, E2: a
         // paused film thrown went without the spot the phone had in its hand, and began again).
         if let m = TVModel.current, m.isOnTV(item, .stremio), let s = m.status?.session, let p = spot(s, till: Date()) { return p }
+        // Gone from the TV since: where it was left there, newer than any card's word.
+        if let p = TVModel.current?.leftSpot(item) { return p }
         if let p = item.progress { return p }
         let row = BrowseStore.shared(.stremio).rows.first { $0.title == "Continue watching" }
         for i in row?.items ?? [] {
@@ -668,8 +670,9 @@ struct ShelfFlick: ViewModifier {
         if let p = spot {
             // The same line as the page's "Resumes at…" (TitlePage.resumeWanted): up to 97 % it carries on where he was,
             // and what the page says is what is sent (gate 12-23: the page said "Resumes at" to 97 % and this sent a
-            // restart past 90 %).
-            if p >= 0.97, p < 0.99 { b["restart"] = true } else if p > 0.01, p < 0.97 { b["resume"] = (p * 1000).rounded() / 1000 }
+            // restart past 90 %). Played to its very end it is said too: with nothing sent, the Mac and Stremio go by their own
+            // last word of it, which is the credits.
+            if p >= 0.97 { b["restart"] = true } else if p > 0.01, p < 0.97 { b["resume"] = (p * 1000).rounded() / 1000 }
         }
         let spare = list.filter { $0.token != stream.token && !avoid.contains($0.token) && $0.quality == stream.quality && $0.stalled != true
             && (stream.dubbed == true || $0.dubbed != true) && (stream.huge == true || $0.huge != true) }.prefix(2).map(\.token)

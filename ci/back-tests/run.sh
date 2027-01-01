@@ -12,7 +12,8 @@ calls TVTitlePage.swift 'moving: moves.on) }'
 calls TVTitlePage.swift 'if !moves.on { follow() }'
 calls TVTitlePage.swift 'while moves.tall < grown'
 calls TVTitlePage.swift 'while choosingEpisode, moves.touched < from, moves.at == stood, asked < 15 {'
-calls TVModel.swift 'noteBetween(s); noteLeft(s)'
+calls TVModel.swift 'noteLeft(s, heard: askedAt)'
+calls TVBrowse.swift 'TVModel.current?.listedAnew()'
 python3 "$H/extract.py" "$S" > $T/Extracted.swift || exit 2
 ${SWIFT_TURN:-} swiftc -swift-version 5 $T/Extracted.swift "$S/TVLanding.swift" "$H/Stubs.swift" "$H/main.swift" -o $T/run 2>&1 | grep -E "error" ; [ -x $T/run ] || exit 2
 $T/run || bad=1

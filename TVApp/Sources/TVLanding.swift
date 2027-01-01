@@ -346,6 +346,22 @@ enum EndRule {
     static func between(episode: Bool, playing: Bool, at: Double, length: Double) -> Bool { episode && !playing && length > 0 && at >= length - 1500 }
 }
 
+// Where a film or an episode that has gone from the TV was left: what was last read of it, and no further. A reading is not
+// counted on to the moment its end was noticed: with the phone away while it played and the TV stopped meanwhile, that was
+// hours, and a third in was taken for played to its end.
+enum SpotRule {
+    typealias Number = (season: Int, episode: Int)
+    // Until when it is known to have run. The next episode on by itself says when this one ended: then, however long ago it was read.
+    static func till(heard: Date, was: Number?, now: Number?, nowBegan: Date?) -> Date {
+        guard let was, let now, let nowBegan, now == (was.season, was.episode + 1) || now == (was.season + 1, 1) else { return heard }
+        return max(heard, nowBegan)
+    }
+    // Continue watching has come again since. It is news only where it says something else than it did as the film was left, and
+    // for the first minutes only where it is further on: it is written now and then, and may still say an earlier minute of the
+    // very same evening. Later on it is what knows of a film watched elsewhere.
+    static func takes(listed: Double, was: Double?, left: Double, since: TimeInterval) -> Bool { listed != was && (listed > left || since > 600) }
+}
+
 // Which of a show's episodes he has watched, from what is known on this phone: where Stremio's Continue watching says he is
 // (everything before it), and what the TV was seen to play. An episode passed over by a throw, or by a change seen on the TV
 // as it was made, was not watched, and nor was the one left part-way for it: a throw of E11 ticked E10, which he had never

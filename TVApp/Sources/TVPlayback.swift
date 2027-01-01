@@ -659,7 +659,8 @@ enum RowRoute: Hashable {
 @MainActor
 enum StremioBack {
     static func press(_ model: TVModel) {
-        guard let s = model.status?.session else { return }
+        HandLog.note("the Previous key pressed")
+        guard let s = model.status?.session else { HandLog.note("the Previous key: nothing done, nothing is on"); return }
         let q = SeekQueue.shared, now = Date()
         var at = q.held(for: s, at: now) ?? (s.position ?? 0)
         if q.held(for: s, at: now) == nil, s.playing, let t = s.sampledAt { at += max(0, now.timeIntervalSince1970 * 1000 - t) }

@@ -658,14 +658,15 @@ import CoreHaptics
     // The Remote's own episode keys (next, previous): that episode starts at once, with no page and no card, from the source the
     // show is playing from, and he stays where he is. The lip and the Remote's picture show it as they show any throw.
     static func playEpisode(_ model: TVModel, _ item: MediaItem) {
+        HandLog.note("the episode key asks for \(ShelfSend.episodeLine(item) ?? item.title); starting now: \(model.starting.map { "\($0.line ?? $0.title)\($0.failed ? ", failed" : $0.played ? ", played" : "")" } ?? "nothing")")
         guard let r = item.stremioRef, let v = r.video else { model.flick(FlickTarget(item: item, source: .stremio, ready: true, chosen: true)); return }
         // Pressed again while that very one is on its way: it is.
-        if let s = model.starting, !s.failed, !s.played, s.title == item.title, s.line == ShelfSend.episodeLine(item) { return }
+        if let s = model.starting, !s.failed, !s.played, s.title == item.title, s.line == ShelfSend.episodeLine(item) { HandLog.note("the episode key: nothing sent, that one is on its way already"); return }
         let from = model.status?.session?.streamFile.flatMap { f in PlayedStream.source(r.imdb).flatMap { $0.file == f ? $0 : nil } ?? .init(file: f) } ?? PlayedStream.source(r.imdb)
         let receipt = FlickAttempt.receiptFor(item, .stremio, wide: false)
         let send = { (list: [StremioStream]) in
             // Come on by itself meanwhile: nothing to start.
-            if model.isPlayingOnTV(item, .stremio) { model.clearStart(); return }
+            if model.isPlayingOnTV(item, .stremio) { HandLog.note("the episode key: nothing sent, the TV plays it already"); model.clearStart(); return }
             let left = list.filter { $0.stalled != true }
             let same = from.flatMap { SourceRule.pick($0, from: left.map(\.source)) }.map { left[$0] }
             let s = same ?? TitleState.preferred(list, key: r.imdb + "/" + v) ?? .pick
@@ -684,7 +685,7 @@ import CoreHaptics
             let found = Found()
             Task { @MainActor in found.list = await find.value; found.done = true }
             while !found.done, Date().timeIntervalSince(asked) < 4 { try? await Task.sleep(nanoseconds: 50_000_000) }
-            guard model.startingTarget?.lineage == lineage, model.startOpen, model.starting?.failed != true else { return }
+            guard model.startingTarget?.lineage == lineage, model.startOpen, model.starting?.failed != true else { HandLog.note("the episode key: nothing sent, its start was ended or replaced while its streams were asked for"); return }
             send(found.list ?? [])
         }
     }

@@ -3786,20 +3786,21 @@ struct NextEpisodeKey: View {
         .onReceive(NotificationCenter.default.publisher(for: Self.press)) { _ in if next == nil, !nothing { go() } }
     }
     func press() {
-        guard !nothing else { return }
+        HandLog.note("the Next key pressed: \(next.flatMap { ShelfSend.episodeLine($0) } ?? "the next one not known yet")\(nothing ? ", nothing follows" : "")\(busy ? ", looking for it already" : "")\(model.resolvingNext ? ", the card's link is looking" : "")")
+        guard !nothing else { HandLog.note("the Next key: nothing done, nothing follows"); return }
         // It starts now, from the source that is playing, and he stays on the Remote. (To have the episode's page come up instead,
         // as before: model.flick(FlickTarget(item: next, source: .stremio, ready: true, chosen: true)), here, in go() and in StremioBack.)
         if let next { Thrower.playEpisode(model, next) } else { go() }
     }
     func go() {
-            guard !busy, !model.resolvingNext else { return }
+            guard !busy, !model.resolvingNext else { HandLog.note("the Next key: nothing done, it is being looked for already"); return }
             busy = true
             Task {
                 NextUp.shared.forget(); NextUp.shared.follow(model.status)
                 for _ in 0..<20 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
                 // Stremio ignores the TV's own skip keys, so with no next episode found there's nothing to send: said so,
                 // never a key that does nothing (real-TV test, 2026-11-05).
-                if let n = NextUp.shared.next { Thrower.playEpisode(model, n) } else { model.say("Couldn’t find the next episode") }
+                if let n = NextUp.shared.next { Thrower.playEpisode(model, n) } else { HandLog.note("the Next key: none found in 2 s"); model.say("Couldn’t find the next episode") }
                 busy = false
             }
     }

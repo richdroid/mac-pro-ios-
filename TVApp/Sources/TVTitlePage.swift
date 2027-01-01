@@ -58,8 +58,6 @@ struct TitleRoute: Hashable { let id: UUID }
     @ObservationIgnored var failWord = "Didn’t start"
     // Opened for another choice after a start failed: the streams that didn't start come set apart.
     init(_ t: FlickTarget) { target = t; failed = t.avoid; picked = t.chosen }
-    // What the TV leaves after this is news to the card this page was opened with (TVModel.leftSpot).
-    @ObservationIgnored private let opened = Date()
 
     var ref: (type: String, imdb: String, video: String?)? { target.send == nil && !item.isYouTube && target.source == .stremio ? item.stremioRef : nil }
     var isSeries: Bool { ref?.type == "series" }
@@ -67,12 +65,8 @@ struct TitleRoute: Hashable { let id: UUID }
     var video: String? { guard let r = ref else { return nil }; return r.type == "series" ? episode?.id : r.imdb }
     var playedKey: String { guard let r = ref else { return "" }; return r.imdb + "/" + (r.type == "series" ? video ?? "" : "") }
     var cardItem: MediaItem {
-        guard let r = ref, r.type == "series", let e = episode else {
-            var i = item
-            if ref != nil, let p = TVModel.current?.leftSpot(item.title, nil, nil, since: opened) { i.progress = p }
-            return i
-        }
-        let p = TVModel.current?.leftSpot(item.title, e.season, e.episode, since: opened) ?? (e.id == r.video ? item.progress : ShelfSend.progress(MediaItem(title: item.title, subtitle: "", art: item.art, id: NextUp.link(r.imdb, e.id), kind: "series")))
+        guard let r = ref, r.type == "series", let e = episode else { return item }
+        let p = e.id == r.video ? item.progress : ShelfSend.progress(MediaItem(title: item.title, subtitle: "", art: item.art, id: NextUp.link(r.imdb, e.id), kind: "series"))
         return MediaItem(title: item.title, subtitle: "S\(e.season) E\(e.episode)", art: item.art, id: NextUp.link(r.imdb, e.id), kind: "series", progress: p)
     }
     var progress: Double? { ref == nil ? nil : ShelfSend.progress(cardItem) }
@@ -871,8 +865,9 @@ struct TitlePage: View {
         var total = Double(st.isSeries ? (st.episode?.runtime ?? 0) : 0) * 60
         // A film has no runtime here, but its card says what's left ("85 min left"): the whole is that over what's left of
         // it (pre-gate on r1: a film's line said "where you left off" under "85 min left").
-        if total <= 0, !st.isSeries, p < 0.99, let m = st.item.shownSubtitle.range(of: #"(\d+) min left"#, options: .regularExpression),
-           let left = Double(st.item.shownSubtitle[m].split(separator: " ").first ?? "") { total = left * 60 / (1 - p) }
+        // The card's own place goes with the card's own words, whatever has been read since.
+        if total <= 0, !st.isSeries, let was = st.item.progress ?? st.progress, was < 0.99, let m = st.item.shownSubtitle.range(of: #"(\d+) min left"#, options: .regularExpression),
+           let left = Double(st.item.shownSubtitle[m].split(separator: " ").first ?? "") { total = left * 60 / (1 - was) }
         guard total > 0 else { return nil }
         let s = Int(total * p)
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)

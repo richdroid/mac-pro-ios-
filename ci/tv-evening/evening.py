@@ -2,7 +2,7 @@
 """An evening with the TV app, played by a real finger: evening.py UDID DEVICEHUBCTL POSTURE DISPLAY OUT [part...]
 Each part is one film with a log beside it (seconds into the film, what was done, what the screen said). Elements are found by
 their words (Eyes.swift); a check that fails is written as NOT and never stops the evening."""
-import os, re, signal, subprocess, sys, threading, time, urllib.request
+import json, os, re, signal, subprocess, sys, threading, time, urllib.request
 U, HUB, POSE, DISP, OUT = sys.argv[1:6]
 PARTS = sys.argv[6:]
 APP, BASE = 'local.macpro.TV', 'http://127.0.0.1:9002/evening'
@@ -74,7 +74,8 @@ class Film:
         w = next((e for e in s.ask() if e[0] == '#window'), None)
         if w and abs(float(w[2]) - W) + abs(float(w[3]) - H) > 4: s.say(f'NOT standing as told: {POSE} is {W} by {H}, this is {w[2]} by {w[3]}. No more films this way'); s.end(); os._exit(3)
         s.say('screen', why, '| ' + ' | '.join((e[0] + ('=' + e[1] if e[1] else '') + (' (off)' if e[6:7] == ['off'] else ''))[:70] for e in s.all()[:60]))
-    def touch(s, e, hold='0.08'): hub('touch', e[2], e[3], hold)
+    def touch(s, e, hold='0.08'):
+        t = time.time(); r = hub('touch', e[2], e[3], hold); s.say('  the finger:', e[2], e[3], f'for {hold} s, done in {time.time() - t:.2f} s,', 'STUCK' if r is None else f'ended {r.returncode}', r and ' '.join((r.stdout + r.stderr).split())[-160:] or '')
     def tap(s, rx, most=8, rest=1.0, **k):
         e = s.wait(rx, most, note=False, **k)
         if e and k.get('foot') == ROWS_END and float(e[3]) > .955: e = [*e[:3], '.955', *e[4:]]  # a row half in sight is pressed on the half that is
@@ -164,8 +165,8 @@ def lock():  # locked mid-film and back; the TV put to sleep and woken; the netw
     f.end()
 NEXT = 'Harbour Lights'  # the show Continue watching has first
 ROWS_TOP, ROWS_END = dict(openup=(.68, .92), closed=(.74, 1.03), open=(.38, .97))[POSE]  # where an episode's row can be pressed: under the seasons, over the tab bar
-def nudge(f):  # a slow finger beside the rows: down a list by a row or two, never past it
-    x = dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; f.say('a little down'); hub('path', x, '.72', '-1', x, '.6', '.8', '1'); time.sleep(1.2)
+def nudge(f, up=False):  # a slow finger beside the rows: down a list by a row or two, never past it; or back up
+    x = dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; f.say('a little', 'up' if up else 'down'); hub('path', x, '.6' if up else '.72', '-1', x, '.72' if up else '.6', '.8', '1'); time.sleep(1.2)
 def row(f, rx):  # a row's still: its left end, wherever its middle is
     k = dict(top=.25, foot=.9 if POSE != 'open' else .97); e = f.wait(rx, 5, note=False, **k)
     for _ in range(3):  # under the fold of the page: brought up by a slow finger beside the rows
@@ -428,6 +429,93 @@ def start():  # what a start costs, no film running: the app as he opens it, wit
     sh('xcrun', 'simctl', 'launch', U, APP, '-address', BASE, '-tab', '3')
     try: w.wait(120)
     except subprocess.TimeoutExpired: w.kill(); say('no threads')
+def asked():  # the starts the stand-in was sent, in order: (clock, what)
+    got = []
+    for l in open('/tmp/tv-evening.log').read().splitlines():
+        m = re.match(r'(\S+) play-stream (\{.*)', l)
+        if m: b = json.loads(m[2]); got.append((float(m[1]), f"{b.get('video') or b.get('imdb')} " + ('restart' if b.get('restart') else f"resume {b['resume']}" if b.get('resume') else 'NO SPOT')))
+    return got
+def words(f, why): f.say(why, '| the page says:', *(f'"{e[0]}"' for e in f.find('^(Resumes|Start over$|Plays from|From the start|Resume)')) or ['nothing of a spot'], '| the card:', *(f'"{e[0]}"' for e in f.find('^S2 E|Playing on')[:3]), '| the lip:', *(f'"{e[0]}"' for e in f.find('on the TV|^TV')[:2]))
+def spots():  # where a start begins after the TV has left it: paused; played to its end, by its row; the TV out of reach; the phone away. Each as the stand-in was sent it
+    get('/reset'); f = Film('37-spots'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=4, top=.2); x, y = big(f)
+    def left(): f.say('the TV left it at', re.findall(r'left part-way (.*)', open('/tmp/tv-evening.log').read())[-1:])
+    def throw(why, want):
+        n = len(asked()); words(f, why); f.flick(x, y, dy=.3); end = time.time() + 12
+        while len(asked()) == n and time.time() < end: time.sleep(.2)
+        f.say('SENT', why, '|', (asked()[n:] or ['NOTHING'])[0], '| wanted', want); f.wait('^TV: Pause|^Pause', 14); time.sleep(7); words(f, 'and it is on')
+    get('/set?play=S2E9&at=0.4'); time.sleep(7); f.tap('^Pause', rest=3); words(f, 'paused on the TV'); get('/set?leaves=1'); time.sleep(8); left(); throw('1a paused, then left', 'the paused spot')
+    get('/set?left=3'); f.say('3 s from its end, then S2 E10 by itself'); time.sleep(16); words(f, '1b S2 E10 is on'); f.screen('no "Resumes at" for the one that is on'); f.tap('^Episodes$', rest=2.5)
+    for _ in range(3):  # the row before his, just over the ones in sight
+        if f.find('^9\\. ', top=ROWS_TOP + .03, foot=ROWS_END): break
+        nudge(f, up=True)
+    f.tap('^9\\. ', rest=3, top=ROWS_TOP, foot=ROWS_END); throw('1b ended and gone on, S2 E9 by its row', 'restart')
+    get('/set?play=S2E9&at=0.5'); time.sleep(8); get('/set?tv=going'); f.say('the TV is out of reach'); time.sleep(20); words(f, '1c while it is out'); get('/set?leaves=1'); time.sleep(1); get('/set?tv=on'); f.say('the TV is back, nothing on'); time.sleep(14); left(); throw('1c out of reach part-way, back with nothing on', 'the last read, or a fresh word further on')
+    get('/set?secs=120'); get('/set?play=S2E9&at=0.2'); f.say('an episode of two minutes, 24 s in'); time.sleep(7); leave(f, 50); f.say('the phone asleep by now, the TV stopped'); get('/set?leaves=1'); left(); time.sleep(55)
+    f.launch(3, fresh=False); f.say('the phone back, its page open'); time.sleep(1.5); words(f, '1d at once'); time.sleep(8); throw('1d the phone away while it played, the TV stopped meanwhile', 'no later than where it was left, never restart'); get('/set?secs=0')
+    f.say('ALL SENT', asked()); f.end()
+def nextkey():  # Next on the Remote, ten times: each press sends its episode, or a line in the hand log says why not
+    get('/reset'); f = Film('38-nextkey'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap(NEXT, rest=3); at = row(f, '^4K'); said = []
+    if at: f.flick(*at, dy=.4)
+    f.wait('^Pause$', 16); time.sleep(3); f.tab('Remote', 3)
+    for i in range(int(os.environ.get('NX_N', '10'))):
+        e = f.wait('^Next episode, S', 14); time.sleep((0, 3.6, 1, 2)[i % 4]); e = (f.find('^Next episode, S') or [e])[0]
+        if not e: f.screen('no Next key'); break
+        n, t = len(asked()), time.time(); f.say(f'NEXT {i + 1}: "{e[0]}" at {e[2]} {e[3]}'); f.touch(e, '0.08')
+        while len(asked()) == n and time.time() < t + 12: time.sleep(.1)
+        got = asked()[n:]; said.append(round(got[0][0] - t, 2) if got else None); f.say('  sent', got[0][1] if got else 'NOTHING in 12 s', said[-1])
+        if not got:
+            f.screen('nothing came of it'); time.sleep(.6)
+            try: f.say('  the hand log ends:', ' / '.join(open(f.box + 'hand-log.txt').read().splitlines()[-8:]))
+            except OSError: pass
+        time.sleep(7)
+    f.say('NEXT, from the finger to the stand-in, seconds (None: nothing sent):', said); f.end()
+def late():  # how long the page goes on with what the TV has left: ten times, at no fixed moment of the app's own readings
+    get('/reset'); f = Film('39-late'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=4, top=.2); took = []
+    for i in range(10):
+        get('/set?play=S2E9&at=0.4'); time.sleep(7 + i * .53); t = time.time(); get('/set?leaves=1'); seen = None
+        while not seen and time.time() < t + 12: seen = f.find('^Resumes at') and round(time.time() - t, 2); time.sleep(.05)
+        read = re.findall(r'first read since it was left "(\S+) s', open('/tmp/tv-evening.log').read())[-1:]; took.append((float(read[0]) if read else None, seen)); f.say('LEFT', i + 1, '| the app asked the TV after, and the page had turned after:', took[-1]); time.sleep(3.5)
+    f.say('LATE, all:', took); f.end()
+def finger():  # the TV goes on to the next episode while the page is being dragged, and the finger stays down well past that
+    get('/reset'); f = Film('40-finger'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2)
+    for n in (9, 10):
+        get(f'/set?play=S2E{n}'); time.sleep(7); f.screen(f'S2 E{n} on'); w = threading.Thread(target=lambda: hub('path', '.5', '.75', '-1', '.5', '.5', '15', '0')); get('/set?left=1'); f.say(f'the TV goes on to S2 E{n + 1} in 6 s'); time.sleep(1.5)
+        f.say('finger down'); w.start(); follow(f, '^S2 E\\d+|on the TV|^Resumes', 14); w.join(); f.say('let go'); follow(f, '^S2 E\\d+|on the TV|^Resumes', 6); f.screen('turned once he let go?'); f.scroll()
+    f.end()
+def versus():  # what a start costs, cold, ten each in turn on this machine: the build before, this one, and this one without the films' notes
+    log = open(f'{OUT}/versus.txt', 'w'); boxes = {}; rows = {}
+    def say(*a): print('versus', *a, flush=True); log.write(' '.join(map(str, a)) + '\n'); log.flush()
+    notes = ['-handLog', 'YES', '-flickFeel', 'YES', '-swipeLog', 'YES']
+    kinds = [('before', 'local.macpro.TVB', notes), ('this', APP, notes), ('this, no notes', APP, [])]
+    for a in {k[1] for k in kinds}: boxes[a] = sh('xcrun', 'simctl', 'get_app_container', U, a, 'data').stdout.strip() + '/Library/Caches/'
+    def one(app, more):
+        get('/reset'); box = boxes[app]
+        for n in ('beat.txt', 'eyes-ask.txt', 'stacks.txt'):
+            if os.path.exists(box + n): os.remove(box + n)
+        t0 = time.time(); pid = sh('xcrun', 'simctl', 'launch', U, app, '-address', BASE, '-tab', '3', '-beat', 'YES', *more).stdout.strip().split(' ')[-1]; seen, n = None, 0
+        while time.time() < t0 + 40 and not seen:
+            n += 1; k = f'v{int(t0)}{n}'
+            with open(box + 'eyes-ask.tmp', 'w') as h: h.write(k + ' \n')
+            os.replace(box + 'eyes-ask.tmp', box + 'eyes-ask.txt'); end = time.time() + .6
+            while time.time() < end and not os.path.exists(box + f'eyes-{k}.txt'): time.sleep(.01)
+            if os.path.exists(box + f'eyes-{k}.txt') and NEXT in open(box + f'eyes-{k}.txt').read(): seen = time.time()
+            time.sleep(.1)
+        time.sleep(max(0, t0 + 14 - time.time()))
+        b = open(box + 'beat.txt').read() if os.path.exists(box + 'beat.txt') else ''; m = re.search(r'began (\S+), here (\S+)', b); sh('xcrun', 'simctl', 'terminate', U, app)
+        for x in os.listdir(box):
+            if re.match(r'eyes-v', x): os.remove(box + x)
+        if not m or not seen: return None
+        began, here = float(m[1]), float(m[2]); use = [(float(a) - began, float(c)) for a, c in re.findall(r'(?m)^(\S+) main \S+ s ago, used \S+ of (\S+)$', b)]
+        stood = [float(c) for a, c in re.findall(r'(?m)^stood (\S+) for (\S+)$', b) if float(a) < began + 10]
+        return dict(cpu=min(use, key=lambda u: abs(u[0] - 10))[1] if use else None, page=round(seen - began, 2), stand=max(stood, default=0), here=round(here - began, 2), load=round(os.getloadavg()[0], 1))
+    for name, app, more in kinds[:2]: say('once first, not counted:', name, one(app, more)); time.sleep(5)
+    for i in range(10):
+        for j in range(3):  # each goes first as often
+            name, app, more = kinds[(i + j) % 3]; time.sleep(6); r = one(app, more); rows.setdefault(name, []).append(r); say(i + 1, name, r)
+    for name in rows:
+        for k, what in (('cpu', 'processor seconds, first 10 s'), ('page', 'seconds to the first Watch page'), ('stand', 'longest stand of the main thread, first 10 s'), ('here', 'seconds to the app\'s own first line')):
+            v = sorted(r[k] for r in rows[name] if r and r[k] is not None); base = sorted(r[k] for r in rows['before'] if r and r[k] is not None)
+            if v and base: a, b = v[len(v) // 2], base[len(base) // 2]; say('SUM', name, '|', what, '| middle', a, '| least', v[0], '| most', v[-1], '| of', len(v), f'| against before {(a / b - 1) * 100:+.0f} %' if b else '')
 def standing(f, since):  # where the app's own watch found its main thread, at the longest spell without a turn since then
     try: t = open(f.box + 'stacks.txt').read()
     except OSError: return 0, ''
@@ -580,8 +668,8 @@ def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open a
         f.scroll(up=False, x=gap); f.scroll(up=False, x=gap); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
     f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.say('pulls the keyboard down'); x = gap or .01; f.drag(x, .45, x, .97, .5); time.sleep(1.5); f.scroll(up=False, x=gap); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
-ALL = dict(start=start, hang=hang, empty=empty, freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, resume=resume, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
-for p in PARTS or [k for k in ALL if k not in ('start', 'freeze', 'hammer', 'first')]:
+ALL = dict(versus=versus, spots=spots, nextkey=nextkey, late=late, finger=finger, start=start, hang=hang, empty=empty, freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, resume=resume, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
+for p in PARTS or [k for k in ALL if k not in ('versus', 'start', 'freeze', 'hammer', 'first')]:
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)
     try: open(f'{OUT}/{p}-{POSE}-tv.log', 'w').write(open('/tmp/tv-evening.log').read())
