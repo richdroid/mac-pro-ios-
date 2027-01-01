@@ -31,12 +31,12 @@ jobs:
         run: |
           git fetch -q --depth 1 https://github.com/richdroid/mac-pro-ios-.git e78d162e811c0facd430acdb80a5e47d7dd0d811
           mkdir before && git archive FETCH_HEAD | tar -x -C before
-      - name: Build both for the simulator
+      - name: Build for the simulator
         run: |
           set -o pipefail
           mkdir -p dist
           brew install xcodegen
-          for t in . before; do
+          for t in .; do
             (cd $t && swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets && xcodegen generate \
               && xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Release -sdk iphonesimulator -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build) 2>&1 | tee -a dist/build.log | tail -1
           done

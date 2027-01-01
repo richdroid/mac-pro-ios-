@@ -105,8 +105,7 @@ uprightagain() {
 }
 # The warden's round 8, in this posture: the Music card with its speaker never answering, and a page's "last read" line,
 # with the text at its usual size and at the slider's largest. The app is dark whatever the phone is set to: one still of
-# each in light says so. The line comes some 65 s after the
-# stand-in stops answering: two asks left without an answer.
+# each in light says so. The line comes some 65 s after the stand-in stops answering: two asks left without an answer.
 eight() {
   local IFS=$' \t\n' d=$1 x=$2 z y
   date; echo "round 8 $x"
