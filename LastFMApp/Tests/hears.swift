@@ -60,7 +60,7 @@ private struct Gap: View {
         for gap in [true, false] {
             let said = gap ? "in the gap before it listened" : "with no word from SwiftUI"
             let c = await stand(false, gap: gap), r = await stand(true, gap: gap)
-            if c.shown == .some(.some(7)) { print("FAILED: the control heard of a chart that came \(said); the test sees nothing"); bad += 1 }
+            if c.shown == .some(.some(7)) { print("FAILED: the control heard of a chart that came \(said); the test sees nothing"); exit(2) }
             if r.shown != .some(.some(7)) || r.empty { print("FAILED: a chart that came \(said) never reached its page"); bad += 1 }
         }
         if bad > 0 { exit(1) }
