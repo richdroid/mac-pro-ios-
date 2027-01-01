@@ -65,7 +65,7 @@ films_share() {
   if [ "$1" = -open ]; then STEPS="aim=share-collage:8 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 18 -tab 1
   else local to="slow:7 slow:2 slow:2 slow:2"; [ "$1" = -portrait ] && to="slow:7 slow:2"
     STEPS="$to shot:2 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 32 -tab 1; fi
-  STEPS="aim=share-chart:8 aim=share-chart:0 shot:3 tap=$3:1 shot:2" film share-not-ready$1 $2 22 -tab 1 -shareSlow 1.5
+  STEPS="aim=share-chart:8 aim=share-chart:0 shot:3 tap=$3:1 shot:2" film share-not-ready$1 $2 24 -tab 1 -shareSlow 3.5
   STEPS="aim=share-chart:8 shot:1 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-fails$1 $2 24 -tab 1 -shareFail 1
   # A week of the list and days of his own, each shared from its chart. (Past the stretches the list is weeks alone, wherever it stops;
   # open flat they are the hub's last section.)
@@ -80,6 +80,43 @@ films_share() {
     -open) STEPS="aim=share-collage:8 shot:3 portrait:1 shot:6 tap=0.5,0.04:1 shot:2 landscape:1 shot:6 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-turn$1 $2 46 -tab 1;;
     *) STEPS="aim=share-chart:8 shot:3 open:1 closed:6 shot:6 tap=0.88,0.9:1 shot:2 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-shut$1 $2 46 -tab 1;;
   esac
+}
+# Charts opened over and over (runs 288 and 291: a page left on its empty ranks with its chart there), each time a still and what the app's
+# own log says of the page in front: "shows what came", or "LEFT BEHIND". Twenty launches straight onto it; ten told of nothing as a chart
+# comes (-netOnly), which show how often SwiftUI's own word is missed and that the look after it mends it; opened from Start; a stretch
+# changed and a kind chosen while the chart is on its way; the app away when it comes. $1: the posture.
+films_charts_opens() {
+  case ",$JUST," in *,charts-opens,*) ;; *) return 0;; esac
+  stopped && return 0
+  . ci/lfm-layout.sh
+  local c i n=0 w; LB=B LAY=$1 LP=$1; lay_pose $1
+  c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null)
+  opens_go() { # ARGS: the app opened anew
+    xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1; rm -f "$c/Library/Caches/launch-log.txt" "$c/Library/Caches/ready.txt"; sleep 1
+    xcrun simctl launch "$DEVICE" $APP -launchLog YES -tilesStill YES "$@" > /dev/null
+  }
+  opens_ready() { for w in $(seq 1 100); do grep -qx "$1" "$c/Library/Caches/ready.txt" 2>/dev/null && return; sleep 0.3; done; echo "OPENS $LP: $1 never said it was up" >> dist/lands.txt; }
+  opens_read() { # NAME: until the page in front says what it shows (40 s), then a still
+    for w in $(seq 1 80); do grep -qE "in front: (shows|LEFT)" "$c/Library/Caches/launch-log.txt" 2>/dev/null && break; sleep 0.5; done
+    n=$((n + 1)); w=dist/lfm-opens-$LP-$(printf %02d $n)-$1.png
+    xcrun simctl io "$DEVICE" screenshot --display=$LD $w > /dev/null 2>&1; sips -Z 700 $w > /dev/null 2>&1
+    echo "OPENS $LP $(printf %02d $n) $1: $(grep -h "page " "$c/Library/Caches/launch-log.txt" 2>/dev/null | cut -d' ' -f4- | sort | uniq -c | sed 's/^ *//' | tr '\n' ';')" >> dist/lands.txt
+  }
+  for i in $(seq 1 20); do opens_go -tab 1 -kind $((i % 3)); opens_read straight; done
+  for i in $(seq 1 10); do opens_go -tab 1 -kind $((i % 3)) -netOnly YES; opens_read control; done
+  for i in 1 2 3; do opens_go -hub home; sleep 9; [ $LP = folded ] && lay_drag 0.5 0.8 0.5 0.3 0.3; LAY_WAIT=1 lay_aim tile-charts,0.25,0.7; opens_read from-start; done
+  for i in 1 2 3; do
+    opens_go -tab 1 -chartSlow 8; opens_ready hub-charts; sleep 1
+    if [ $LP = open ]; then LAY_WAIT=1 lay_aim stretch,0.2,0.27; w=$(aim_at opens-stretch stretch-first,0.2,0.33); LAY_WAIT=1 lay_at ${w% *} $(echo "${w#* }" | awk '{print $1 + 40 / 669}')
+    else lay_drag 0.8 0.6 0.2 0.6 0.25; fi
+    LAY_WAIT=1 lay_at ${KX%% *} $KY; sleep 9; opens_read while-loading
+  done
+  for i in 1 2 3; do
+    opens_go -tab 1 -chartSlow 8; opens_ready hub-charts
+    xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 12; xcrun simctl launch "$DEVICE" $APP > /dev/null 2>&1; sleep 4; opens_read away
+  done
+  xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1
+  grep "^OPENS $LP" dist/lands.txt | awk '{t++} /in front: shows/{s++} /LEFT BEHIND/{l++} END {print "OPENS '$LP' IN ALL: " t " openings, " s+0 " show their chart, " l+0 " left behind"}' >> dist/lands.txt
 }
 # The pictures themselves, made by the same press, taken out of the app: what they are, their size, and the sheet over them.
 films_share_files() {
@@ -251,6 +288,7 @@ films_upright() {
   films_charts_choose -portrait 3 0.193 0.075 0.235 0.39 0.117 0.42
   films_charts_rows -portrait 3 0.193 0.075 0.235 0.39
   films_share -portrait 3 0.5,0.04
+  films_charts_opens upright
   # Rows upright (LFMParts.swift): Discover flung down the moment it is up and back, then a place far down kept over a
   # row opened and Back by the bar's button. (Charts' own flings are scroll-charts-portrait, above.)
   STEPS="ready=hub-discover:1 fling:0 fling:1 shot:1 flingback:1 flingback:1 shot:2" film rows-flick-portrait 3 18 -hub discover
@@ -460,6 +498,7 @@ films_folded() {
   films_charts_rows "" 1 0.21 0.12 0.36 0.56
   films_recorder
   films_share "" 1 0.3,0.04
+  films_charts_opens folded
   films_share_files
   STEPS="slow:7 shot:2 fling:2 shot:2 fling:2 shot:2 fling:2 shot:2 edge:2 shot:2" film artist-scroll 1 26 -tab 0 -pose artist
   STEPS="slow:6 fling:1 fling:1 fling:1 fling:1 fling:1 fling:1 shot:1 push:2 shot:2" film scroll-foot 1 24 -tab 1
@@ -577,6 +616,7 @@ films_open() {
   STEPS="shot:7 aim=range-from,0.56,0.33:1 shot:2 aim=day-pick,0.66,0.30:1 shot:1 aim=date-done,0.16,0.38:1 shot:2 aim=range-chart,0.45,0.564:1 shot:3 shot:2 aim=any-time,0.337,0.268:1 shot:2 aim=range-report,0.56,0.564:1 shot:3 shot:3" film range-custom-open 3 34 -tab 1 -pose weeks
   STEPS="shot:7 aimpress=chart-report,0.39,0.332:1 shot:1 shot:3 shot:2 tap=0.948,0.22:2 shot:2" film chart-report-open 3 24 -tab 1 -period 5
   films_share -open 3 0.05,0.5
+  films_charts_opens open
   # The album's section stands at the hub's far end, its songs under two rows of figures: scrolled to first.
   X=0.62 STEPS="shot:7 slow:1 shot:2 aimpress=now-song2,0.6,0.7:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2" film now-album-song-open 3 22 -hub nowPlaying -panel 3
   STEPS="ready=charts-list:4 aimhold=row1,0.70,0.45:1 shot:2 aim=menu-pin,0.72,0.5:1 shot:1 shot:2 tap=0.948,0.22:2 shot:2 shot:2" film pin-open 3 24 -hub charts

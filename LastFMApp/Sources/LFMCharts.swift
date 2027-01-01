@@ -78,7 +78,9 @@ struct ChartHit: Sendable {
 // The chart of one stretch and kind, on its own: read by the page that shows it and by nothing else. They were one dictionary, read by
 // the whole tab, so a chart coming in for a stretch he wasn't looking at worked out every page of the pivot again.
 @MainActor @Observable final class ChartKept {
-    fileprivate(set) var hit: ChartHit?
+    fileprivate(set) var hit: ChartHit? { didSet { serial += 1 } }
+    // One more for each chart put here (Hears).
+    @ObservationIgnored fileprivate(set) var serial = 0
     // When it came to a page that had none: its parts made in that moment still enter (ArrivesLate).
     @ObservationIgnored fileprivate(set) var came = Date.distantPast
     // Which edition of the charts it is of (ChartsModel.generation); an older one stands on the page until the new one is counted.
@@ -99,7 +101,8 @@ struct ChartHit: Sendable {
 // The last twelve weeks of one kind.
 @MainActor @Observable final class BumpKept {
     struct Weeks: Sendable { var top: [Entry] = []; var ranks: [[String: Int]] = []; var weeks: [(Int, Int)] = [] }
-    fileprivate(set) var of = Weeks()
+    fileprivate(set) var of = Weeks() { didSet { serial += 1 } }
+    @ObservationIgnored fileprivate(set) var serial = 0
     @ObservationIgnored fileprivate var made = -1
     @ObservationIgnored fileprivate var asked = false
 }
@@ -150,6 +153,9 @@ struct ChartHit: Sendable {
     @ObservationIgnored private var topped = 0      // the history's size when the short stretches were last counted again
     @ObservationIgnored private var emptyRemote: Set<String> = []
 
+    // Each page's second way of hearing that its chart has come (LFMHears.swift).
+    @ObservationIgnored let told = Told()
+
     func key(_ p: Period, _ k: Kind) -> String { "\(p)|\(k.rawValue)" }
     func kept(_ p: Period, _ k: Kind) -> ChartKept { kept(key(p, k)) }
     private func kept(_ ck: String) -> ChartKept {
@@ -182,6 +188,7 @@ struct ChartHit: Sendable {
     private func chose() {
         if atWorld || pane { world.show(kind, size) }
         if !atWorld || pane { face(period).show(kind, size) }
+        told.look()
         follow()
     }
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -322,15 +329,17 @@ struct ChartHit: Sendable {
         if let old = c.hit {
             if old.same(as: hit) { return }
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { c.hit = hit }
+            withTransaction(t) { c.hit = hit; told.came(ck) }
         } else {
             // (When it came: a chart that comes while its page is already on screen enters as WP7's list does, rather than cutting in
             // on one frame; run 172 review item 9: a bare header 0.8 s, then figures and rows at once.)
             if !hit.entries.isEmpty { c.came = Date() }
-            c.hit = hit
+            c.hit = hit; told.came(ck)
         }
     }
 
+    // (-chartSlow N: the films' chart that takes N seconds more. Nothing on his phone sets it.)
+    private static let slow = LaunchLog.on ? UserDefaults.standard.double(forKey: "chartSlow") : 0
     private func compute(_ p: Period, _ k: Kind, again: Bool = false) async {
         let ck = key(p, k)
         if fresh(ck), !again { return }
@@ -399,6 +408,7 @@ struct ChartHit: Sendable {
             hit = await ChartHit.make(list, nil)
         }
         if made != generation { emptyRemote.remove(ck); computing[ck] = nil; await compute(p, k, again: again); return }
+        if Self.slow > 0 { try? await Task.sleep(nanoseconds: UInt64(Self.slow * 1e9)) }
         // A page beside his, drawn out of sight, takes its chart when nothing on the screen is moving.
         // (One of a kind that page isn't showing is drawn by nothing, and is simply kept.)
         while !(p == period && k == kind), faces[p]?.kind == k, moving { try? await Task.sleep(nanoseconds: 60_000_000) }
@@ -427,7 +437,7 @@ struct ChartHit: Sendable {
             let top = await db.top(k, from: first.0, to: now, limit: 10, median: 215)
             let ranks = await db.weekly(k, weeks: weeks, depth: 20)
             b.made = made
-            if b.of.top != top || b.of.ranks != ranks || b.of.weeks.first?.0 != first.0 { b.of = .init(top: top, ranks: ranks, weeks: weeks) }
+            if b.of.top != top || b.of.ranks != ranks || b.of.weeks.first?.0 != first.0 { b.of = .init(top: top, ranks: ranks, weeks: weeks); told.came("weeks|\(k.rawValue)") }
         }
     }
 }
@@ -668,10 +678,16 @@ struct StretchPage: View, Equatable {
     let pane: Bool
     nonisolated static func == (a: StretchPage, b: StretchPage) -> Bool { a.p == b.p && a.part == b.part && a.pane == b.pane }
     @State private var all = false
+    @State private var drew = Drew()
+    @State private var again = 0
+    @State private var anew = 0
+    private static let netOnly = LaunchLog.on && UserDefaults.standard.bool(forKey: "netOnly")
     private var m: ChartsModel { ChartsModel.shared }
     var body: some View {
         let _ = Bodies.did("stretch")
+        let _ = again
         let face = m.face(p), kind = face.kind, chart = m.kept(p, kind), hit = chart.hit
+        let _ = { drew.key = m.key(p, kind); drew.serial = chart.serial }()
         // Until when a chart's parts made now still enter: they were made because it just came, on the page he is looking at.
         let until = face.isFront ? chart.came.addingTimeInterval(0.5) : .distantPast
         Group {
@@ -686,7 +702,7 @@ struct StretchPage: View, Equatable {
                     if let sum = hit?.summary { smallFigures(sum).padding(.horizontal, S.margin) }
                     collage(hit, face).id("collage")
                     // The last twelve weeks are three months: they belong on that page.
-                    if p == .days(90) { BumpSection(kind: kind) }
+                    if p == .days(90) { BumpSection(kind: kind, again: again) }
                 }
             case .figures:
                 VStack(alignment: .leading, spacing: S.inner) {
@@ -701,12 +717,25 @@ struct StretchPage: View, Equatable {
                 // #90: a bare header 0.9 s, then the rows).
                 VStack(alignment: .leading, spacing: S.section) {
                     list(hit, kind, face, until, titled: false)
-                    if hit?.entries.isEmpty == false { BumpSection(kind: kind) }
+                    if hit?.entries.isEmpty == false { BumpSection(kind: kind, again: again) }
                 }
                 .onChange(of: hit?.entries.isEmpty ?? true, initial: true) { _, e in if !e { FilmReady.mark("charts-list") } }
             }
         }
+        .id(anew)
         .task(id: "\(m.key(p, kind))") { m.ensure(p, kind) }
+        .modifier(Hears(told: m.told, drew: drew, now: { [m, p] in
+            let k = m.face(p).kind, c = m.kept(p, k)
+            return (m.key(p, k), c.serial, c.hit != nil)
+        }, again: $again, anew: $anew, netOnly: Self.netOnly, log: { [m, p] s, fault in
+            LaunchLog.mark("page \(p.name)\(m.face(p).isFront ? " in front" : ""): \(s)")
+            // (In his phone's own records too: whether the second way was ever needed.)
+            if fault { Fresh.note("unheard", 0, ["what": s]) }
+        }))
+        .onReceive(m.told.word) { w in
+            guard !w.late, part == .list || part == .whole && p == .days(90), w.key == "weeks|\(m.face(p).kind.rawValue)" else { return }
+            again += 1
+        }
         // The long list closes when he goes to another stretch or kind.
         .background { FrontWatch(face: face) { if all { all = false } } }
         .onChange(of: m.key(p, kind)) { _, _ in if all { all = false } }
@@ -849,6 +878,7 @@ struct StretchPage: View, Equatable {
                 // Never a bare header while the chart is worked out (run 173 review, #90): the list's own shape, its ranks
                 // and cover places, rising in as WP7's list does; the rows take their places when they come.
                 ChartGhost(title: titled ? "top \(kind.noun)" : nil)
+                    .onAppear { [drew] in drew.ghost = true }.onDisappear { [drew] in drew.ghost = false }
                     .transition(.opacity.animation(.linear(duration: W8.fadeIn)))
             }
             if let entries = hit?.entries, !entries.isEmpty {
@@ -909,6 +939,8 @@ private struct HoldsRoom: ViewModifier {
 // the top), falling off the foot when out of the top 20. Tap a name to follow its line.
 struct BumpSection: View {
     let kind: Kind
+    // One more when its page was told the weeks had come: a section with nothing in it yet can't listen for itself.
+    let again: Int
     @State private var follow: String?
     @State private var picked = 0
     private var of: BumpKept.Weeks { ChartsModel.shared.bump(kind).of }

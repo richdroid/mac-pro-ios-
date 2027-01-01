@@ -11,6 +11,11 @@ whole = re.search(r"case \.whole:(.*?)case \.figures:", page, re.S)
 parts = [(n, whole[1].find(n)) for n in ("lead(", "list(", "smallFigures(", "collage(")] if whole else []
 if not whole or any(i < 0 for _, i in parts) or [i for _, i in parts] != sorted(i for _, i in parts):
     bad.append("a stretch's page isn't figures, list, small figures, collage: " + str(parts))
+# A chart is put in its place with its page told, and the page listens (runs 288 and 291: a page left on its empty ranks, its chart there).
+code = re.sub(r"//[^\n]*", "", t)
+puts = re.findall(r"^.*\bc\.hit = hit.*$", code, re.M)
+if len(puts) != 2 or any("told.came(ck)" not in p for p in puts): bad.append("a chart is put in its place and its page isn't told: " + str(puts))
+if ".modifier(Hears(told: m.told" not in page: bad.append("a stretch's page doesn't listen for its chart")
 for b in bad: print("FAILED:", b)
 if bad: sys.exit(1)
-print("Charts' page: in its order, its posture told")
+print("Charts' page: in its order, its posture told, listening for its chart")
