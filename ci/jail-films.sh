@@ -116,6 +116,7 @@ eight() {
       xcrun simctl ui "$DEVICE" content_size $z || echo "no text size $z" | tee -a dist/PROBLEMS.txt
       PORT=9116 PRE=2 film music-fails$y $d 32 "" -tab 6
       PORT=9113 shot music-notanswering$y $d 11 -tab 6
+      [ $d = 3 ] || { going; PORT=9335 PRE=2 film fans-away$y $d 95 "" -tab 5 -openLink macproapp://control/fans; }
       # Storage asks every 20 s, too seldom to be seen away in 100 s (run of 12-31, 10 PM); this page every 10.
       going; PORT=9335 PRE=2 film startup-away$y $d 108 "" -tab 5 -openLink macproapp://control/startup
     done
@@ -156,7 +157,8 @@ jailfilms() {
   }
   [ $d = 3 ] && [ "$JAIL_OPEN" != whole ] && {
     turned wide; eight 3 -open; turned tall; eight 3 -portrait
-    $D "$DEVICE" pose closed; sleep 5; eight 1 -folded; $D "$DEVICE" pose open; sleep 5
+    # Flat again first: closed while it stood upright, the folded phone lay on its side (run of 12-31, 10 PM).
+    turned wide; $D "$DEVICE" pose closed; sleep 5; eight 1 -folded; $D "$DEVICE" pose open; sleep 5
     return
   }
   date; echo "jail films $x"
