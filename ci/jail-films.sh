@@ -157,6 +157,13 @@ ninth() {
   xcrun simctl ui "$DEVICE" content_size large
   PORT=9001 shot status-held $d 12 -tab 0
   [ -d "$BEFORE" ] && swapin "$BEFORE" && { shot warm364-held $d 20 -tab 0; shot was-status-held $d 12 -tab 0; } || echo "no build of 364 to compare with" | tee -a dist/PROBLEMS.txt
+  # How long each build takes to its first page, turn about, each after one start that doesn't count: in the films so far
+  # 364 always came last, on a phone that had been up for longer, and looked up to 2 s quicker.
+  local i b
+  [ -d "$BEFORE" ] && for i in 1 2 3; do for b in now was; do
+    [ $b = now ] && swapin "$APP" || swapin "$BEFORE"
+    shot launch-warm $d 15 -tab 0; sleep 2; PRE=2 film launch-$b$i $d 11 "" -tab 0
+  done; done
 }
 jailfilms() {
   local d=$1 x=$2 F="-tab 5 -openLink macproapp://control/fans -findBack YES" H p whole=false
