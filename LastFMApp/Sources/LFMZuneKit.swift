@@ -1659,10 +1659,25 @@ struct W8DropDown<T: Hashable>: View {
     // The field's width (XAML's ComboBox takes its own): the date picker's three are narrower than the default 180, which
     // they overflowed into one another (run 164 review, lfm-weeks-open: five segments and a left edge 16 pt past the margin).
     var width: CGFloat = 180
+    // Names never cut: the chosen one steps from 15 to 13 pt in the closed field where it is too long for it (and is drawn smaller still
+    // before it would be cut: two dates with a year), and the open list is as wide as its longest.
+    var steps = false
     @State private var open = false
     @State private var shown = false
     @State private var field: CGRect = .zero
     private let row: CGFloat = 40
+    private var listWidth: CGFloat {
+        guard steps else { return max(width, 90) }
+        let f = CTFontCreateWithName(Z.w8(.regular) as CFString, 15, nil)
+        let longest = items.map { CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: label($0), attributes: [NSAttributedString.Key(kCTFontAttributeName as String): f])), nil, nil, nil) }.max() ?? 0
+        return max(width, CGFloat(longest.rounded(.up)) + 22)
+    }
+    @ViewBuilder private var chosenName: some View {
+        let name = Text(label(selection)).foregroundStyle(.black).lineLimit(1)
+        if steps {
+            ViewThatFits(in: .horizontal) { name.font(.w8UI(15)); name.font(.w8UI(13)).minimumScaleFactor(0.6) }.layoutPriority(1)
+        } else { name.font(.w8UI(15)).minimumScaleFactor(0.8) }
+    }
     // Where the list sits against the field: as Windows 8's ComboBox drops it, the chosen item over the field, moved up or
     // down only as far as keeps the whole list inside the window (run 120 gate: dropped under a field at the foot of the
     // screen, 4 × 4 to 7 × 7 were off it).
@@ -1688,7 +1703,7 @@ struct W8DropDown<T: Hashable>: View {
             Button { toggle() } label: {
                 HStack {
                     // (One line, a little smaller where the field is narrow and the stretch is two dates.)
-                    Text(label(selection)).font(.w8UI(15)).foregroundStyle(.black).lineLimit(1).minimumScaleFactor(0.8)
+                    chosenName
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(.black.opacity(0.8))
                 }
@@ -1722,7 +1737,7 @@ struct W8DropDown<T: Hashable>: View {
                                 ScrollView(.vertical) { rows }.scrollIndicators(.hidden)
                                     .onAppear { proxy.scrollTo(openedAt ?? selection, anchor: .center) }
                             }
-                            .frame(width: max(width, 90), height: listHeight)
+                            .frame(width: listWidth, height: listHeight)
                         } else { rows }
                     }
                     .overlay(Rectangle().strokeBorder(Color(white: 0.55), lineWidth: 2))
@@ -1742,12 +1757,13 @@ struct W8DropDown<T: Hashable>: View {
         }
     }
     private var rows: some View {
-        VStack(spacing: 0) {
+        let wide = listWidth
+        return VStack(spacing: 0) {
             ForEach(items, id: \.self) { t in
                 Button { pick(t) } label: {
                     Text(label(t)).font(.w8UI(15)).foregroundStyle(t == selection ? .white : .black).lineLimit(1).minimumScaleFactor(0.8)
                         .padding(.horizontal, 10)
-                        .frame(width: max(width, 90), height: row, alignment: .leading)
+                        .frame(width: wide, height: row, alignment: .leading)
                         .background(t == selection ? accent : Color.white)
                         .contentShape(Rectangle())
                 }

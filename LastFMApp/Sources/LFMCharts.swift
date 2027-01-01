@@ -274,7 +274,14 @@ struct ChartHit: Sendable {
         ensure(period, kind)
     }
 
+    // (-week FROM -weekName NAME, with the launch log on: the build's stills of a week chosen, and of two dates said with a year.)
+    private static var posed = !LaunchLog.on
     func appear() {
+        if !Self.posed {
+            Self.posed = true
+            let from = UserDefaults.standard.integer(forKey: "week")
+            if from > 0 { period = .week(ChartWeek(from: from, to: from + 7 * 86400, name: UserDefaults.standard.string(forKey: "weekName"))) }
+        }
         // Kept for a while: worked out again only when the history has grown by a song or two, the day has turned, or
         // artists have been renamed.
         freshen()
@@ -485,8 +492,8 @@ struct ChartsTab: View {
                         // the covers, which read as running on).
                         VStack(alignment: .leading, spacing: S.inner) {
                             VStack(alignment: .leading, spacing: S.pair) {
-                                HStack(alignment: .bottom, spacing: S.gap) {
-                                    W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name }, aim: "stretch", width: 136)
+                                HStack(alignment: .bottom, spacing: 8) {
+                                    W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name }, aim: "stretch", width: 144, steps: true)
                                     AnyTimeKey(height: 34)
                                     FlatShare()
                                 }

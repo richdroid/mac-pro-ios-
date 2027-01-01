@@ -59,6 +59,7 @@ for (p, k), ss in pages.items():
 
 # Every word's place and size. What scrolls may stand a little higher or lower as a whole (two drags are never quite the same).
 for s, by in stills.items():
+    if re.search(r"\.name-", s): continue  # (the stretch's names in its narrower field, this build alone: looked at by eye)
     if re.search(r"\.sheet", s): continue  # (the system's sheet, looked at by eye: folded and upright the build before has none)
     if len(by) < 2: print(f"ONLY ONE OF {s}"); faults += 1; continue
     norm = lambda v: [dict(w, k=re.sub(r"\d+", "#", plain(w["t"]))) for w in v if plain(w["t"]) and not re.fullmatch(r"\d{1,2}:\d\d", w["t"]) and len(plain(w["t"])) > 1]

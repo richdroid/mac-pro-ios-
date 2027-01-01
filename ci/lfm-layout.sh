@@ -95,11 +95,28 @@ lay_sheet_fold() {
   lay_still sheetfold-0; for n in 1 2 3; do lay_at $LOUT; lay_still sheetfold-$n; done
 }
 
+# Open flat, the stretch's name in its narrower field, closed and in the open list: this build alone (a name cut holds it back).
+lay_names() {
+  local n args
+  for n in week 6-months all-time past-day new-year; do
+    case $n in
+      week) args="-week 1795953600";;
+      6-months) args="-period 4";;
+      all-time) args="-period 6";;
+      past-day) args="-period 0";;
+      new-year) args="-week 1798372800 -weekName";;
+    esac
+    if [ $n = new-year ]; then lay_open -tab 1 -kind 1 $args "Dec 27 – Jan 2, 2027"; else lay_open -tab 1 -kind 1 $args; fi
+    lay_still name-$n
+    case $n in week|all-time|new-year) lay_aim stretch,0.2,0.27; lay_still name-$n-list;; esac
+  done
+}
+
 lay_whole() {
   local i k
-  for i in $(seq 1 30); do
-    sleep 8; k=$(plutil -extract 'history\.state.complete' raw "$(ab_box)/Library/Preferences/$APP.plist" 2>/dev/null)
-    { [ "$k" = true ] || [ "$k" = 1 ]; } && { echo "HISTORY $LP $LB whole after $((i * 8 + 13)) s" >> dist/lands.txt; sleep 8; return 0; }
+  for i in $(seq 1 80); do
+    sleep 3; k=$(plutil -extract 'history\.state.complete' raw "$(ab_box)/Library/Preferences/$APP.plist" 2>/dev/null)
+    { [ "$k" = true ] || [ "$k" = 1 ]; } && { echo "HISTORY $LP $LB whole after $((i * 3 + 13)) s" >> dist/lands.txt; sleep 8; return 0; }
   done
   echo "HISTORY $LP $LB NOT WHOLE: [$k]" >> dist/lands.txt
 }
@@ -120,7 +137,12 @@ lay_run() {
   [ $LP = open ] || calibrate portrait $LD || { sim_again; calibrate portrait $LD; } || { lay_publish "TOUCHES LAND WRONG, not compared"; return 1; }
   # Each left open and alone until its history has been read in full (it says so in its defaults): until then Charts shows Last.fm's own
   # chart, without figures (runs 290 and 291 compared one with its history and one still without).
-  for LB in A B; do ab_app $LB; lay_open -tab 1; lay_whole; done
+  # (From nothing both, as on a new phone: the one before had been opened already, to see the posture and the touches. So the two lines also
+  # say how long a first read takes in each, left on Charts.)
+  for LB in A B; do ab_app $LB; xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1; xcrun simctl uninstall "$DEVICE" $APP; done
+  ab_install
+  for LB in $([ $LP = folded ] && echo B A || echo A B); do ab_app $LB; lay_open -tab 1; lay_whole; done
+  if [ $LAY = open ]; then LB=B; ab_app B; lay_names; lay_publish "the stretch's names"; fi
   for LB in A B; do ab_app $LB; lay_pages; done
   lay_publish "the page top to foot"
   for LB in A B; do ab_app $LB; lay_uses; done
