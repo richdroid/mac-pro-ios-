@@ -48,6 +48,7 @@ jobs:
         env:
           MP_SET: jail
           JAIL_OPEN: card
+          JAIL_FOLDED: only
           APP: build-sim/Build/Products/Release-iphonesimulator/MacPro.app
           GH_TOKEN: ${{ github.token }}
           BEFORE: before/build-sim/Build/Products/Release-iphonesimulator/MacPro.app

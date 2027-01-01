@@ -156,7 +156,7 @@ jailfilms() {
     return
   }
   [ $d = 3 ] && [ "$JAIL_OPEN" != whole ] && {
-    turned wide; eight 3 -open; turned tall; eight 3 -portrait
+    [ -n "$JAIL_FOLDED" ] || { turned wide; eight 3 -open; turned tall; eight 3 -portrait; }
     # Flat again first: closed while it stood upright, the folded phone lay on its side (run of 12-31, 10 PM).
     turned wide; $D "$DEVICE" pose closed; sleep 5; eight 1 -folded; $D "$DEVICE" pose open; sleep 5
     return
