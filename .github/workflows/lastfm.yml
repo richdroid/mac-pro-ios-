@@ -92,7 +92,7 @@ jobs:
     # (A commit tagged [withdraw] runs nothing at all: it only ends the run before it, so its queued jobs leave the queue.)
     if: ${{ !contains(github.event.head_commit.message, '[withdraw]') && !contains(github.event.head_commit.message, '[hub probe]') && !contains(github.event.head_commit.message, '[prof probe]') && !contains(github.event.head_commit.message, '[ab ') }}
     runs-on: ${{ contains(github.event.head_commit.message, '[reuse ') && 'ubuntu-latest' || 'xcode-27' }}
-    timeout-minutes: 45
+    timeout-minutes: 80
     outputs:
       postures: ${{ steps.pick.outputs.postures }}
     steps:
@@ -160,7 +160,33 @@ jobs:
           path: |
             LastFM-sim.zip
             Gallery-sim.zip
-          retention-days: 2
+          retention-days: 14
+      # A commit tagged [before SHA] builds that commit too, for the simulator alone, to be measured against this one: a run's own build is
+      # kept for days only, and the one on the phone is often older (12-31: its build was gone when it was asked for).
+      - name: The build before, for the simulator
+        id: before
+        if: contains(github.event.head_commit.message, '[before ') && steps.reuse.outputs.id == ''
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -eo pipefail
+          sha=$(printf '%s' "$MSG" | sed -n 's/.*\[before \([0-9a-f]\{40\}\)\].*/\1/p' | head -1)
+          git fetch -q --depth 1 origin "$sha"
+          git worktree add -q --detach "$RUNNER_TEMP/before" "$sha"
+          mkdir -p before
+          cd "$RUNNER_TEMP/before"
+          xcodegen generate
+          xcodebuild -project MacPro.xcodeproj -scheme LastFM -configuration Release -sdk iphonesimulator \
+            -derivedDataPath build-sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$GITHUB_WORKSPACE/before/build.log" | tail -1
+          ditto -c -k --keepParent build-sim/Build/Products/Release-iphonesimulator/LastFM.app "$GITHUB_WORKSPACE/before/LastFM-sim.zip"
+      - uses: actions/upload-artifact@v4
+        if: steps.before.outcome == 'success'
+        with:
+          name: lastfm-sim-before
+          path: before/LastFM-sim.zip
+          retention-days: 14
       # Nothing is filmed of an app that doesn't stay open (12-23: 100 minutes of run 190 were). The build is kept first, and
       # only a launch that really ended stops the run: a simulator too slow to answer (run 195: 10 minutes gone in its
       # boot) lets the films go on.
@@ -207,9 +233,11 @@ jobs:
           echo "$GITHUB_SHA crashes run $GITHUB_RUN_NUMBER: films not finished yet" > crashes.txt
           echo "$GITHUB_SHA films run $GITHUB_RUN_NUMBER: none finished yet" > films.txt
           release; upload crashes.txt films.txt
-  # Two builds against each other on one machine: [ab RUN_A RUN_B] (ci/lfm-ab.sh). Nothing else runs.
+  # Two builds against each other on one machine: [ab RUN_A RUN_B] (ci/lfm-ab.sh). Nothing else runs. With [then ab] it follows this run's own
+  # build, beside its films: A the build of [before SHA], B this one.
   ab:
-    if: ${{ contains(github.event.head_commit.message, '[ab ') }}
+    needs: build
+    if: ${{ !cancelled() && (contains(github.event.head_commit.message, '[ab ') || (contains(github.event.head_commit.message, '[then ab]') && needs.build.result == 'success')) }}
     runs-on: xcode-27
     timeout-minutes: 170
     steps:
@@ -222,10 +250,10 @@ jobs:
           MSG: ${{ github.event.head_commit.message }}
         run: |
           set -- $(printf '%s' "$MSG" | sed -n 's/.*\[ab \([0-9]*\) \([0-9]*\)\].*/\1 \2/p' | head -1)
-          echo "a=$1" >> "$GITHUB_OUTPUT"; echo "b=$2" >> "$GITHUB_OUTPUT"
+          echo "a=${1:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"; echo "b=${2:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          name: lastfm-sim
+          name: ${{ contains(github.event.head_commit.message, '[then ab]') && 'lastfm-sim-before' || 'lastfm-sim' }}
           path: build-A
           run-id: ${{ steps.two.outputs.a }}
           github-token: ${{ github.token }}
