@@ -594,9 +594,9 @@ struct Press: ButtonStyle {
     static let shared = PressNote()
     private(set) var text: String?
     @ObservationIgnored private var count = 0
-    static func show(_ t: String) { shared.say(t) }
+    static func show(_ t: String, for seconds: Double = 4.5) { shared.say(t, seconds) }
     static func hide() { withAnimation(.linear(duration: W8.fadeOut)) { shared.text = nil } }
-    private func say(_ t: String) {
+    private func say(_ t: String, _ seconds: Double) {
         count += 1
         let mine = count
         withAnimation(.linear(duration: W8.fadeIn)) { text = t }
@@ -606,7 +606,7 @@ struct Press: ButtonStyle {
         HitchLog.shared.note("note " + t)
         #endif
         Task {
-            try? await Task.sleep(nanoseconds: 4_500_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             if count == mine { Self.hide() }
         }
     }

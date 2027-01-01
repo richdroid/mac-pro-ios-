@@ -221,7 +221,7 @@ targets:
     info:
       path: LastFMApp/Info.plist
       properties:
-        # A placeholder until Richard picks the name (lastfm.md).
+        # The app's name, as the phone's own list of settings shows it (LFMShare.swift says it).
         CFBundleDisplayName: Rotation
         LastFMKey: ""
         LastFMUser: ""

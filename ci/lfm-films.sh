@@ -123,7 +123,7 @@ share_save() {
     $D "$DEVICE" touch $(aim_at share-$1 share-chart) 0.05 || echo "tap failed"; sleep 6
     xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-again.png
     $D "$DEVICE" touch ${2%,*} ${2#*,} 0.05 || echo "tap failed"
-    for m in 1 2 3 4; do sleep 1; xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-told$m.png; done
+    for m in 1 2 3 4 5 6 7 8 9; do sleep 0.7; xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-told$m.png; done
     m=$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Media/DCIM
   fi
   kill -0 $p 2>/dev/null && c="still running" || c="CLOSED"

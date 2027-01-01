@@ -404,13 +404,18 @@ enum SharePicture {
             LaunchLog.mark("share sheet hangs at \(h.said)")
         } else { LaunchLog.mark("share sheet: no popover here") }
         hung = h
-        s.completionWithItemsHandler = { type, done, _, error in
+        s.completionWithItemsHandler = { [weak s] type, done, _, error in
             LaunchLog.mark("share sheet closed: \(type?.rawValue ?? "nothing chosen"), done \(done)\(error == nil ? "" : ", an error")")
             guard type == .saveToCameraRoll else { return }
             let may = PHPhotoLibrary.authorizationStatus(for: .addOnly)
             // (Refused once, iOS doesn't ask again: "Save Image" did nothing and said nothing.)
-            if may == .denied || may == .restricted { PressNote.show("The picture wasn’t saved. Allow photos for Rotation in the iPhone’s settings.") }
-            else if !done { PressNote.show("The picture wasn’t saved. Try again.") }
+            let refused = may == .denied || may == .restricted
+            guard refused || !done else { return }
+            // Said when the sheet has gone down, never under it, and for as long as its words take to read.
+            Task { @MainActor in
+                for _ in 0..<30 where s?.presentingViewController != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+                PressNote.show(refused ? "The picture wasn’t saved. Allow photos for Rotation in the iPhone’s settings." : "The picture wasn’t saved. Try again.", for: refused ? 7 : 4.5)
+            }
         }
         up = s
         c.present(s, animated: true, completion: shown)
