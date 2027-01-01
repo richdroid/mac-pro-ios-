@@ -768,6 +768,10 @@ enum Diag {
     private var second = (frames: 0, late: 0, missed: 0, longest: 0.0)
     private var lines: [String] = []
     private var layout = ""
+    // At the last frame: the main thread's own work so far, and the machine's.
+    private var cpu = 0.0
+    private var flushed: CFTimeInterval = 0
+    private var host = HostLoad.ticks()
     // The app's memory at its peak in the film (phys_footprint, what iOS judges it by; warden #92: iOS closed it six times
     // in a day on 12-02).
     private var peakMB = 0.0
@@ -784,6 +788,7 @@ enum Diag {
         link = l
         // And what the main thread was doing in each stall (LFMStalls.swift).
         StallSampler.always = true; StallSampler.armed = true
+        Bodies.on = true
         StallSampler.shared.start()
         DyldWatch.start()
     }
@@ -805,12 +810,24 @@ enum Diag {
         guard last > 0 else { last = now; began = now; mark = now; StallSampler.origin = now; return }
         let gap = now - last
         last = now
+        let did = ThreadCPU.ms()
+        if gap > 0.05 {
+            // How much of a long frame was the app's main thread at work (the rest is waiting: the machine, or the display's own process),
+            // and what it made.
+            let made = Bodies.made.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.prefix(8).map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+            lines.append(String(format: "t %6.2f gap %.0f ms, main thread at work %.0f ms, machine idle ", now - gap - began, gap * 1000, did - cpu) + HostLoad.idle(since: host) + (made.isEmpty ? "" : ", made: " + made))
+        }
+        cpu = did; host = HostLoad.ticks()
+        if !Bodies.made.isEmpty { Bodies.made.removeAll(keepingCapacity: true) }
         let late = gap > interval * 1.5, missed = late ? Int((gap / interval).rounded()) - 1 : 0
         total.frames += 1; second.frames += 1
         if late { total.late += 1; second.late += 1; total.missed += missed; second.missed += missed }
         total.longest = max(total.longest, gap); second.longest = max(second.longest, gap)
         guard now - mark >= 1 else { return }
         DyldWatch.drain()
+        // The stalls so far, written out once it has been on time for a second (they were written at the end of a drag alone, and the rest
+        // by a thread that seldom came to run: a pivot's landings, and a frame of 1.8 s, had no stack in run 288).
+        if now - StallSampler.lastStall > 1, StallSampler.lastStall > flushed { flushed = now; StallSampler.shared.flush(since: 0) }
         // The app's own word on its layout, whenever the window changes shape (run 179: 27 folded films ran with the phone on
         // its side in the W8 layout while the runner's screenshots passed as portrait; ci/lfm-sim.sh pose_verify and the
         // films' pose check read these lines).

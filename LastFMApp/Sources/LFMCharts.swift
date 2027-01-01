@@ -461,6 +461,7 @@ struct ChartsTab: View {
         })
     }
     var body: some View {
+        let _ = Bodies.did("charts")
         Group {
             if pane {
                 // Open flat, a Windows 8.1 hub (fable-audit-1209 fix 3): the stretch from Windows 8's drop-down, not a row of
@@ -550,6 +551,7 @@ private struct ChartsKeys: View {
     let world: Bool
     @Binding var stacked: Bool
     var body: some View {
+        let _ = Bodies.did("keys")
         // (Both read here and handed down: a view inside a ViewThatFits can miss the word of a change; ChartShareKey.)
         let m = ChartsModel.shared, kind = m.kind, some = !m.known(empty: m.period, kind)
         ViewThatFits(in: .horizontal) {
@@ -668,6 +670,7 @@ struct StretchPage: View, Equatable {
     @State private var all = false
     private var m: ChartsModel { ChartsModel.shared }
     var body: some View {
+        let _ = Bodies.did("stretch")
         let face = m.face(p), kind = face.kind, chart = m.kept(p, kind), hit = chart.hit
         // Until when a chart's parts made now still enter: they were made because it just came, on the page he is looking at.
         let until = face.isFront ? chart.came.addingTimeInterval(0.5) : .distantPast

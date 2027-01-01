@@ -71,6 +71,13 @@ extension EdgeInsets {
 // How many times a page's readers were asked for its layout (RestInsets.read), for the hitch log's line a second ("laid"):
 // at rest and in a move nothing is asked; a number near the frames drawn is a page laid out again in every frame.
 enum LaidCount { nonisolated(unsafe) static var n = 0 }
+// Films only (-hitchLog YES): which of Charts' views were worked out since the frame before, said beside a late frame (HitchLog.tick). The
+// main thread's stacks name SwiftUI's own code and not whose view it was at work on (run 288: a third of them).
+enum Bodies {
+    nonisolated(unsafe) static var on = false
+    nonisolated(unsafe) static var made: [String: Int] = [:]
+    static func did(_ name: StaticString) { if on { made["\(name)", default: 0] += 1 } }
+}
 @MainActor @Observable final class RestInsets {
     @ObservationIgnored private var kept: EdgeInsets?
     // The insets the system last gave while the page was held.

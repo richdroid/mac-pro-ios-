@@ -531,6 +531,7 @@ struct ArtView: View {
         _image = State(initialValue: ArtStore.shared.cached(ref, px: px) ?? ArtStore.shared.cachedNear(ref, px: px))
     }
     var body: some View {
+        let _ = Bodies.did("cover")
         ZStack {
             if under == nil, stand { Stand(ref: ref) }
             if let under { Image(decorative: under, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill) }

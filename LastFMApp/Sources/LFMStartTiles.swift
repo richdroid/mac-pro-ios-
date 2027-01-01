@@ -188,6 +188,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
         withAnimation(W8.decelerate(StartGrid.reposition)) { editing = true; selected = id }
     }
     func end() {
+        tileNote("edit ends")
         // Nothing changed after all: each posture has its own first order again.
         if let t = Self.swapped(tiles, from: Self.flatDefaults, to: Self.defaults) { tiles = t; if UserDefaults.standard.data(forKey: Self.key) != nil { save() } }
         withAnimation(W8.decelerate(StartGrid.reposition)) { editing = false; selected = nil; drag = .zero }; lifted = nil; swallowNextTap = false
@@ -199,6 +200,7 @@ struct StartTile: Codable, Identifiable, Hashable, Sendable {
     }
     func choose(_ id: String) {
         guard Date().timeIntervalSince(begunAt) > 0.4 else { return }
+        tileNote("edit chooses \(selected == id ? "none" : id)")
         withAnimation(W8.decelerate(StartGrid.select)) { selected = selected == id ? nil : id }
     }
     func resize(_ s: TileSize) {

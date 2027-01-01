@@ -304,6 +304,7 @@ private struct TiltBody<L: View>: View {
     @State private var touching = false
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
+        let _ = Bodies.did("tilt")
         let on = (pressed || touching) && !still && !travelled
         // Where the finger is, as −1…1 across and down from the centre; the centre if it isn't known.
         let p = at ?? CGPoint(x: size.width / 2, y: size.height / 2)
@@ -1303,6 +1304,7 @@ struct WPScroll<Content: View>: View {
     }
     private var keyed: String? { keep.map { "\($0)|\(W8.on ? "w8" : "wp")|\(Int(Win.bounds.width.rounded()))" } }
     var body: some View {
+        let _ = Bodies.did("scroll")
         // One stack, as the scroll lays its content out itself (its default spacing and alignment): the squeeze is of the
         // whole, never of each piece.
         ScrollViewReader { proxy in

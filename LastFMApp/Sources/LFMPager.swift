@@ -193,7 +193,10 @@ private struct PivotLine: ViewModifier {
     let group: Int
     @Environment(\.pivotPlace) private var place
     @Environment(\.accessibilityReduceMotion) private var still
-    func body(content: Content) -> some View { content.offset(x: behind) }
+    func body(content: Content) -> some View {
+        let _ = Bodies.did("line")
+        content.offset(x: behind)
+    }
     // Read from the pager's own place (never the scroll's geometry, which is at the target the moment the finger lifts: #44),
     // and only while a finger has the pivot or it is landing; at rest no line reads anything.
     private var behind: CGFloat {
@@ -314,6 +317,7 @@ struct Pager: View {
     private var slotCount: Int { order.count }
 
     var body: some View {
+        let _ = Bodies.did("pivot")
         // The bars are read out here, where the safe area still stands: the reader inside is laid out past it.
         GeometryReader { out in
         // The sides as at rest while a swipe moves the page (LFMTransit.swift, audit item 2).
@@ -617,6 +621,7 @@ private struct PagerPage: View, Equatable {
             && a.pw == b.pw && a.lead == b.lead && a.trail == b.trail && a.keep == b.keep && a.up == b.up
     }
     var body: some View {
+        let _ = Bodies.did("page")
         // Every page runs under the side strip folded and upright, as home does (Richard 12-16, "Every page under strip"; 12-08:
         // "everything's pushed like to accommodate it"); rows at the top stay clear of its clock, Wi-Fi and Back (clearOfStrip,
         // HubTitle, the pivot names). Open flat and sideways (W8) the strip is a column beside two panes: pages stay clear.
@@ -699,6 +704,7 @@ private struct PivotHeaders: View {
     // a pixel as a point, larger than any Windows Phone drew them ("elements r too big").
     static func size(_ count: Int, _ k: CGFloat, width: CGFloat = 0) -> CGFloat { WP.flat() ? (width > 560 ? 64 : 62) : WP.title1 }
     var body: some View {
+        let _ = Bodies.did("names")
         let n = names.count
         let f = n > 1 ? motion.f : 0
         // Held through a landing: the row slides to the next name rather than being laid out again round it.

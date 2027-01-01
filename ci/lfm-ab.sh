@@ -122,14 +122,16 @@ ab_round() {
 # [ab A B] [charts path] [only folded|upright]: Charts used the same way in each build, in turns, filmed: fifteen kinds and stretches chosen,
 # the list scrolled, stretches swiped, a row opened and Back, the report and Back, a stretch of days. A round is every film of the one,
 # then of the other. ci/lfm-ab-charts.py reads every press and drag: how long the main thread stood in it, and what for.
-# A take is void when it opened another number of pages from rows than it was to (-1: void whatever it opened): said at once, and its
-# records put aside, so it is in no figure.
+# A take is void when it opened another number of pages from rows than it was to (-1: void whatever it opened; a third word: another kind of
+# opening): said at once, and its records put aside, so it is in no figure.
 ab_void() {
-  local n f; n=$(grep -c 'turn page tap' dist/hitches-$1.txt 2>/dev/null); n=${n:-0}
+  local n f; n=$(grep -c "turn ${3:-page} tap" dist/hitches-$1.txt 2>/dev/null); n=${n:-0}
   [ "$n" = "$2" ] && return 0
   echo "VOID $1: $n pages opened by a tap, wanted $2" | tee -a dist/lands.txt dist/void.txt; echo "::error::VOID $1"
   for f in dist/hitches-$1.txt dist/stalls-$1.txt; do [ -f $f ] && mv $f dist/void-$(basename $f); done
 }
+# A commit tagged [quick look] takes one round of the swipe, the scroll and Start alone: to name what their long frames are made of.
+ab_wants() { [ -z "${AB_ONLY:-}" ] || case " $AB_ONLY " in *" $1 "*) ;; *) false;; esac; }
 ab_charts() {
   local p=$1 i b d s back
   # The simulator's own logging took up to half of a folded swipe's longest frame in both builds (run 288): off, for both.
@@ -142,16 +144,18 @@ ab_charts() {
   mkdir -p dist/ab
   for i in $(seq 1 ${AB_N:-3}); do for b in A B; do
     ab_app $b
-    if [ $p = upright ]; then films_charts_choose -$b$i$s 3 0.193 0.075 0.235 0.39 0.117 0.42; else films_charts_choose -$b$i 1 0.21 0.12 0.36 0.56 0.11 0.66; fi
-    ab_void charts-choose-$b$i$s 0
-    STEPS="slow:9 fling:2 fling:2 fling:2 flingback:2 flingback:1 fling:1" film charts-scroll-$b$i$s $d 22 -tab 1
-    Y=0.6 STEPS="side:9 side:2 side:2 side:2 sideback:2 sideback:2" film charts-pivot-$b$i$s $d 22 -tab 1
-    grep -q "LANDS WRONG charts-pivot-$b$i$s:" dist/lands.txt && ab_void charts-pivot-$b$i$s -1
-    STEPS="aim=row1:9 tap=$back:4 aim=row2:4 tap=$back:4 shot:3" film charts-album-$b$i$s $d 28 -tab 1
-    ab_void charts-album-$b$i$s 2
-    STEPS="aim=chart-report:9 tap=$back:4 aim=any-time:4 tap=$back:3 shot:4" film charts-report-$b$i$s $d 28 -tab 1
-    STEPS="aim=any-time:9 slow:3 aim=range-from,0.4,0.67:2 tap=$back:4 tap=$back:4 shot:3" film charts-date-$b$i$s $d 30 -tab 1
-    STEPS="fling:9 aim=tile-charts,0.25,0.7:2 tap=$back:5 aim=tile-charts,0.25,0.7:4 shot:4" film charts-home-$b$i$s $d 30 -hub home
+    ab_wants choose && { if [ $p = upright ]; then films_charts_choose -$b$i$s 3 0.193 0.075 0.235 0.39 0.117 0.42; else films_charts_choose -$b$i 1 0.21 0.12 0.36 0.56 0.11 0.66; fi; }
+    ab_wants choose && { ab_void charts-choose-$b$i$s 0; }
+    ab_wants scroll && { STEPS="slow:9 fling:2 fling:2 fling:2 flingback:2 flingback:1 fling:1" film charts-scroll-$b$i$s $d 22 -tab 1; }
+    ab_wants pivot && { Y=0.6 STEPS="side:9 side:2 side:2 side:2 sideback:2 sideback:2" film charts-pivot-$b$i$s $d 22 -tab 1; }
+    ab_wants pivot && { grep -q "LANDS WRONG charts-pivot-$b$i$s:" dist/lands.txt && ab_void charts-pivot-$b$i$s -1; }
+    ab_wants album && { STEPS="aim=row1:9 tap=$back:4 aim=row2:4 tap=$back:4 shot:3" film charts-album-$b$i$s $d 28 -tab 1; }
+    ab_wants album && { ab_void charts-album-$b$i$s 2; }
+    ab_wants report && { STEPS="aim=chart-report:9 tap=$back:4 aim=any-time:4 tap=$back:3 shot:4" film charts-report-$b$i$s $d 28 -tab 1; }
+    ab_wants date && { STEPS="aim=any-time:9 slow:3 aim=range-from,0.4,0.67:2 tap=$back:4 tap=$back:4 shot:3" film charts-date-$b$i$s $d 30 -tab 1; }
+    ab_wants home && { STEPS="fling:9 aim=tile-charts,0.25,0.7:2 tap=$back:5 aim=tile-charts,0.25,0.7:4 shot:4" film charts-home-$b$i$s $d 30 -hub home; }
+    # (A tap the machine held for most of a second is a hold, and Start was being arranged: run 288, two takes of six.)
+    ab_wants home && { ab_void charts-home-$b$i$s 2 hub; }
     done
     { cat dist/void.txt 2>/dev/null; python3 ci/lfm-ab-charts.py dist; } > ab-results.txt; ab_charts_publish
     [ $i = 1 ] && [ "$(wc -l < dist/void.txt 2>/dev/null || echo 0)" -ge 2 ] && { echo "::error::NOT MEASURED ON: two takes of the first round void"; return 1; }
@@ -188,8 +192,9 @@ ab_run() {
   if [ -n "$CHARTS" ]; then
     export SIM_ROOT=$(xcrun simctl list runtimes -j 2>/dev/null | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; print(r[-1]["bundlePath"]+"/Contents/Resources/RuntimeRoot" if r else "")' 2>/dev/null)
     ab_charts $CHARTS; crash_reports
-    (cd dist && rm -f lfm-charts-home-*.mp4 && zip -q0 ../films-ab-$CHARTS.zip *.mp4 && zip -qr ../films-ab-$CHARTS.zip crash crashed.txt 2>/dev/null)
-    upload films-ab-$CHARTS.zip
+    # The first round's films alone, Start's left out (all of them were over the release's 2 GB, and the job was called failed for it).
+    (cd dist && zip -q0 ../films-ab-$CHARTS.zip $(ls lfm-*[AB]1*.mp4 | grep -v home) && zip -qr ../films-ab-$CHARTS.zip crash crashed.txt 2>/dev/null)
+    upload films-ab-$CHARTS.zip || echo "the films weren't kept"
     return
   fi
   if [ "$BACK_FIRST" = true ]; then
