@@ -667,6 +667,13 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     m = shelved(); check(card(m) == BrowseStore.s.rows[0].items[1], "shelf: on the episode it names, the list's own card")
     reads(m, TVStatus(session: on(10, 0))); check(card(m).subtitle == "S2 E10" && ep(card(m)) == 10 && card(m).progress == nil, "shelf: gone on to the next by itself, it says that one in the same reading (\(card(m)))")
     check(m.shelf(BrowseStore.s.rows[0]).items[0] == BrowseStore.s.rows[0].items[0], "shelf: the others stand")
+    // One card whose words turn, not a card taken away and another brought in its place (its poster went dim and back: folded and flat).
+    let places = { (r: MediaRow) in ShelfPlace.cards(r).map(\.id) }, old = BrowseStore.s.rows[0]
+    check(places(m.shelf(old)) == places(old), "shelf: the card is the same one on the next episode (\(places(old)), \(places(m.shelf(old))))")
+    check(places(row(10, 0)[0]) == places(old), "shelf: and when the list itself brings the next")
+    check(Set(places(old)).count == 2 && ShelfPlace.cards(m.shelf(old)).map(\.item) == m.shelf(old).items, "shelf: each in its place, with its own words")
+    let twice = MediaRow(title: old.title, items: old.items + row(10, 0)[0].items.suffix(1)); check(Set(places(twice)).count == 3, "shelf: two episodes of one show listed are two cards (\(places(twice)))")
+    check(places(MediaRow(title: "Recommended", items: old.items)) == old.items.map(\.id), "shelf: any other row by its own names")
     check(m.isPlayingOnTV(card(m), .stremio), "shelf: and thrown it is on already: nothing is sent, the ended one is not started over")
     let drawn = m.ahead; m.status = TVStatus(session: on(10, 3)); m.shelfMoves(); check(m.ahead == drawn, "shelf: nothing changes with the readings while it plays")
     reads(m, TVStatus(online: false, session: nil)); check(ep(card(m)) == 10, "shelf: the TV out of reach, still that one")

@@ -33,6 +33,20 @@ struct MediaRow: Codable, Identifiable, Hashable {
         }.joined(separator: " ")
     }
 }
+// Which card is which as a row turns. In Continue watching a show is one card whatever episode it is at, so its words turn and
+// its poster stands: each episode a card of its own, the old one faded out as the new one faded in, and the poster went dim
+// between them (films of 1231, folded 456.00 s and flat 444.25 s).
+enum ShelfPlace {
+    struct Card: Identifiable { let id: String, item: MediaItem }
+    static func cards(_ row: MediaRow) -> [Card] {
+        guard row.title == "Continue watching" else { return row.items.map { Card(id: $0.id, item: $0) } }
+        var seen = Set<String>()
+        return row.items.map { i in
+            guard let r = i.stremioRef, r.type == "series", seen.insert(r.imdb).inserted else { return Card(id: i.id, item: i) }
+            return Card(id: "show " + r.imdb, item: i)
+        }
+    }
+}
 enum MediaSource: String, CaseIterable, Identifiable {
     case mint, stremio
     var id: String { rawValue }
@@ -611,6 +625,8 @@ struct FlickCardButton: View {
             // A show he's part way through (Continue watching's tiles carry how far): its episodes asked for as the tile
             // comes on screen, so its page opens on them rather than on grey rows.
             .onAppear { if source == .stremio, item.progress != nil { NextUp.prefetch(item) } }
+            // And again when the card turns to another episode where it stands.
+            .onChange(of: item.id) { if source == .stremio, item.progress != nil { NextUp.prefetch(item) } }
     }
 }
 final class FrameBox { var rect: CGRect?; var atSwell: CGRect? }

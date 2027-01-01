@@ -38,6 +38,8 @@ def cut(text, start, optional=False):
     sys.exit('never closed: ' + start)
 def between(text, a, b):
     i = text.index(a); return text[i:text.index(b, i)]
+# What keeps a card of a row the same card as what it says turns.
+print(cut(read('TVBrowse'), 'enum ShelfPlace {'))
 flick, hand, model, page, play = read('TVFlick'), read('TVHand'), read('TVModel'), read('TVTitlePage'), read('TVPlayback')
 print('import Foundation\nimport CoreGraphics\nimport QuartzCore')
 print('extension TVModel {')

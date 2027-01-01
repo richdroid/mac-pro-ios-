@@ -4501,7 +4501,7 @@ struct ShelfRow: View, Equatable {
             else { RowHeader(title: title, route: .media(MediaRow(title: title, items: row.items), .stremio)).padding(.leading, 20) }
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 10) {
-                    ForEach(row.items) { item in FlickCardButton(item: item, source: .stremio, width: width) }
+                    ForEach(ShelfPlace.cards(row)) { c in FlickCardButton(item: c.item, source: .stremio, width: width) }
                 }
                 .padding(.horizontal, 20)
             }
