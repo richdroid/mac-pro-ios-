@@ -691,6 +691,16 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     let own = MediaItem(title: "Harbour Lights", subtitle: "S2 E9", id: link(9), kind: "series"); check(m.shelfNow(own) == own, "shelf: an episode he picked himself, from its page's list, is that episode")
     let kitsu = MediaItem(title: "Harbour Lights", subtitle: "S2 E9", id: "stremio:///detail/series/kitsu:12/kitsu:2:9", kind: "series", progress: 0.3)
     m = world(on(9, 44.9)); BrowseStore.s.rows = [MediaRow(title: "Continue watching", items: [kitsu])]; reads(m, TVStatus(session: on(10, 0))); check(m.shelf(kitsu) == kitsu && m.shelfNow(kitsu) == kitsu, "shelf: a show by another kind of id keeps the list's card")
+    // An open list laid out anew stands on the row it stood on: every row, in rooms of other sizes, and at the list's end.
+    for (start, held, h) in [(70.0, 76.0, 92.0), (260.0, 76.0, 92.0)] as [(CGFloat, CGFloat, CGFloat)] {
+        for i in 1..<24 {
+            let y = ListPlace.offset(row: i, start: start, held: held, height: h)
+            check(y <= 1 || ListPlace.row(at: y, start: start, held: held, height: h, count: 24) == i && ListPlace.row(at: y + 20, start: start, held: held, height: h, count: 24) == i, "list: row \(i) at \(y)")
+        }
+        check(ListPlace.row(at: 0, start: start, held: held, height: h, count: 24) == nil, "list: at the page's top, nothing to put back")
+        check(ListPlace.row(at: 9000, start: start, held: held, height: h, count: 24) == 23, "list: past the last, the last")
+        check(ListPlace.row(at: 500, start: start, held: held, height: h, count: 0) == nil, "list: no rows")
+    }
     BrowseStore.s.rows = []
     #if !NOCLOCK
     // A film's minute, as its page says it and as it is sent.

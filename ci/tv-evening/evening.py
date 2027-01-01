@@ -669,6 +669,12 @@ def rolled(f, name, r):  # the tab in front, tapped by a thumb that rolls that m
     c = f.find(f'^{name}$', top=.5 if POSE != 'open' else 0); c.sort(key=lambda e: max(float(e[2]), float(e[3])))
     if not c: return f.say('NOT found: tab', name)
     x, y = float(c[-1][2]), float(c[-1][3]); f.say(f'TAB {name}, the thumb rolls {r} pt'); hub('path', f'{x:.4f}', f'{y:.4f}', '0.03', f'{x + r / W * .7:.4f}', f'{y - r / H * .7:.4f}', '0.09', '0'); time.sleep(2.5)
+def refold():  # the list of episodes open while the phone is opened or folded, and back: last of its posture's parts, the phone is turned in it
+    if POSE == 'openup': return
+    get('/reset'); f = Film('41-refold'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2); f.tap('^Episodes$', rest=2.5); f.landed(); f.screen('open on his episode')
+    for to in ('open', 'closed') if POSE == 'closed' else ('closed', 'open'):
+        f.say('the phone goes', to); sh(HUB, U, 'pose', to); time.sleep(6); f.landed(); f.screen('the phone ' + to)
+    f.end()
 def closes():  # the list of episodes opened and closed: by picking one, by the one he is on, by its key; at its top and further down
     get('/reset'); f = Film('23-closes'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2)
     for why, how in (('another picked', '^10. Low Water'), ('the one he is on', '^10. Low Water'), ('its key', '^Close episodes')):
@@ -711,8 +717,8 @@ def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open a
         f.scroll(up=False, x=gap); f.scroll(up=False, x=gap); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
     f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.say('pulls the keyboard down'); x = gap or .01; f.drag(x, .45, x, .97, .5); time.sleep(1.5); f.scroll(up=False, x=gap); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
-ALL = dict(versus=versus, spots=spots, nextkey=nextkey, late=late, finger=finger, start=start, hang=hang, empty=empty, freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, resume=resume, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
-for p in PARTS or [k for k in ALL if k not in ('versus', 'start', 'freeze', 'hammer', 'first')]:
+ALL = dict(refold=refold, versus=versus, spots=spots, nextkey=nextkey, late=late, finger=finger, start=start, hang=hang, empty=empty, freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, resume=resume, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
+for p in PARTS or [k for k in ALL if k not in ('refold', 'versus', 'start', 'freeze', 'hammer', 'first')]:
     if p == 'gonemusic' and POSE != 'openup': continue  # its frames are owed once, upright
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)

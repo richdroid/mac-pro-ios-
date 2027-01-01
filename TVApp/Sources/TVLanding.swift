@@ -371,6 +371,18 @@ enum SpotRule {
     static func resumes(_ p: Double) -> Bool { p > 0.01 && p < 0.97 }
 }
 
+// Where an open list of episodes stands, when its page is laid out anew (folded, opened, turned, or by iOS in another size while the
+// app is away): a new scroll begins at its top, and the list stood at the season's first episode.
+enum ListPlace {
+    // The row under the held header. `at`: how far the page is scrolled; `start`: where the rows begin in it; `held`: the header's
+    // room. Nil: the page is at its top still, the header not held.
+    static func row(at: CGFloat, start: CGFloat, held: CGFloat, height: CGFloat, count: Int) -> Int? {
+        guard count > 0, height > 0, at > 1, at + held > start - height / 2 else { return nil }
+        return min(count - 1, max(0, Int(((at + held - start) / height).rounded())))
+    }
+    static func offset(row: Int, start: CGFloat, held: CGFloat, height: CGFloat) -> CGFloat { start + CGFloat(row) * height - held }
+}
+
 // A show's card in Continue watching, once the TV has been read on a later episode than the one it names: it says that one, as the
 // lip does. The list is written later than the TV goes on, and its card said "S2 E9" beside a lip on S2 E10; thrown, it started
 // the ended one over.

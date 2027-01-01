@@ -324,11 +324,11 @@ struct TitlePage: View {
                             VStack(spacing: 0) {
                                 header.padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 4)
                                 // The room at the sides is the list's own: the chosen row's edge runs 10 pt past the words.
-                                words { details().padding(.horizontal, 14).padding(.bottom, 24) }
+                                words(0) { details().padding(.horizontal, 14).padding(.bottom, 24) }
                             }
                             .padding(.leading, max(10, Self.pastFold - 14 - g.size.width * 0.5)).padding(.trailing, 6)
                         } else {
-                            words {
+                            words(1) {
                                 VStack(alignment: .leading, spacing: 0) {
                                     // The 20 pt that stood here are the header's own now (NoteRoom).
                                     header
@@ -369,7 +369,7 @@ struct TitlePage: View {
                         }
                         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 8)
                         .zIndex(1)
-                        words { details(beside: true).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
+                        words(2) { details(beside: true).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -378,7 +378,7 @@ struct TitlePage: View {
                             // The header keeps two lines under the title (NoteRoom): some of that is taken back here.
                             .padding(.top, 8).padding(.bottom, 10)
                             .zIndex(1)
-                        words { details().padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
+                        words(3) { details().padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
                     }
                 }
             }
@@ -526,7 +526,8 @@ struct TitlePage: View {
     var goingOver: Bool { (!choosingEpisode && carry.phase == .rest && wore.onTV && st.nextOnTV(model) != nil) || rowGoing }
     var rowGoing: Bool { st.thrownRow.map { e in model.starting.map { $0.played && isOf(e, $0) } ?? false } ?? false }
     // The page's words, under the card or beside it.
-    func words<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+    // `way`: which of the page's ways of laying out this is. Each has a scroll of its own.
+    func words<C: View>(_ way: Int, @ViewBuilder _ content: () -> C) -> some View {
         let page = content()
         return ScrollViewReader { sp in
             ScrollView { page }
@@ -534,8 +535,9 @@ struct TitlePage: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .modifier(SoftTop())
                 .modifier(ToTop(ask: topAsked))
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, h in moves.tall = h; if !choosingEpisode { moves.shut = h } }
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y.rounded() } action: { _, y in moves.at = y }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, h in laidOut(way); moves.tall = h; if !choosingEpisode { moves.shut = h } }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y.rounded() } action: { _, y in laidOut(way); moves.at = y }
+                .onAppear { laidOut(way); if moves.lost { putBack(sp, way) } }
                 .onScrollPhaseChange { _, p in
                     if p == .tracking || p == .interacting { moves.touched = Date() }
                     guard moves.on != (p != .idle) else { return }
@@ -576,6 +578,7 @@ struct TitlePage: View {
                         let from = Date(), grown = moves.shut + CGFloat(st.seasonEpisodes.count) * EpisodeFace.height * 0.9
                         repeat { try? await Task.sleep(nanoseconds: 16_000_000) } while moves.tall < grown && from.timeIntervalSinceNow > -1
                         let stood = moves.at; var asked = 0
+                        moves.start = rowsStart
                         while choosingEpisode, moves.touched < from, moves.at == stood, asked < 15 {
                             guard landOnRows(sp) else { break }
                             asked += 1
@@ -605,6 +608,45 @@ struct TitlePage: View {
                     if pick > 0 { if let e = st.seasonEpisodes.first(where: { $0.episode == pick }) { HandLog.note("the build chooses S\(e.season) E\(e.episode)"); st.choose(e) }; return }
                     if let e = st.seasonEpisodes.first(where: { $0.episode == 2 }) { sp.scrollTo(e.id, anchor: .center) }
                 }
+        }
+    }
+    // Where the rows begin in the page, while the header over them is in its own place.
+    private var rowsStart: CGFloat? {
+        guard let head = chooserRow.rect, let list = listRoom.rect, head.minY > list.minY + HeldAtTop.top + 1 else { return nil }
+        return head.maxY + 8 - list.minY + moves.at
+    }
+    // Laid out another way, with the list open: where it stood is kept from the scroll that goes, before the new one says a word.
+    private func laidOut(_ way: Int) {
+        guard moves.way != way else { return }
+        if let was = moves.way {
+            HandLog.note("the page is laid out anew, \(was) to \(way)\(choosingEpisode ? ", its list open at \(Int(moves.at))" : "")")
+            if choosingEpisode, !moves.lost {
+                moves.lost = true
+                moves.row = moves.start.flatMap { ListPlace.row(at: moves.at, start: $0, held: Self.heldRoom, height: EpisodeFace.height, count: st.seasonEpisodes.count) }
+            }
+            moves.tall = 0; moves.start = nil
+        }
+        moves.way = way
+    }
+    // And put back there, at once: the row that stood under the header, or his own episode if none did.
+    private func putBack(_ sp: ScrollViewProxy, _ way: Int) {
+        Task { @MainActor in
+            let from = Date(), rows = st.seasonEpisodes, all = CGFloat(rows.count) * EpisodeFace.height
+            repeat { try? await Task.sleep(nanoseconds: 16_000_000) } while moves.tall < all && from.timeIntervalSinceNow > -1
+            // Laid out yet another way meanwhile: that one puts it back.
+            guard moves.way == way else { return }
+            defer { moves.lost = false; moves.row = nil }
+            guard choosingEpisode, moves.touched < from, !rows.isEmpty else { return }
+            moves.start = rowsStart
+            guard let i = moves.row, let start = moves.start, let room = listRoom.rect?.height else { landOnRows(sp); return }
+            let to = ListPlace.offset(row: min(i, rows.count - 1), start: start, held: Self.heldRoom, height: EpisodeFace.height)
+            var t = Transaction(), asked = 0; t.disablesAnimations = true
+            while choosingEpisode, moves.way == way, moves.touched < from, abs(moves.at - to) > EpisodeFace.height / 2, asked < 15 {
+                withTransaction(t) { sp.scrollTo(rows[min(i, rows.count - 1)].id, anchor: UnitPoint(x: 0.5, y: min(0.9, Self.heldRoom / max(1, room - EpisodeFace.height)))) }
+                asked += 1
+                try? await Task.sleep(nanoseconds: 60_000_000)
+            }
+            HandLog.note("the list put back on row \(i + 1): asked \(asked) times, wanted \(Int(to)), at \(Int(moves.at))")
         }
     }
     // On whole rows under the held header, as the streams land: his own episode leads and the next stands under it; with room for
@@ -717,7 +759,7 @@ struct TitlePage: View {
     @State private var listLeaving = false
     // Whether the page is moving, when a finger was last on it, how high it is, now and without its episodes, and how far down
     // it stands; kept without drawing anything.
-    private final class PageMoves { var on = false, touched = Date.distantPast, tall: CGFloat = 0, shut: CGFloat = 0, at: CGFloat = 0 }
+    private final class PageMoves { var on = false, touched = Date.distantPast, tall: CGFloat = 0, shut: CGFloat = 0, at: CGFloat = 0, way: Int?, start: CGFloat?, lost = false, row: Int? }
     // Counted up to send the page to its top (ToTop).
     @State private var topAsked = 0
     // The list closes, by a pick or by its own row, and the page goes back to its top in the same move: left where the list had
