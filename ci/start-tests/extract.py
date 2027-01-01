@@ -61,7 +61,7 @@ print('}\n' + cut(flick, '@MainActor final class PlainOut', True) + 'extension S
 print(cut(flick, '    static func spot(_', True))
 for f in ['    static func best(_', '    static func takeRestart(_', '    static func progress(_', '    static func episodeLine(_', '    static func body(_']: print(cut(flick, f))
 print('}\nextension StremioStream {\n' + cut(flick, '    var over1080: Bool', True) + cut(flick, '    var tvStep: Int', True) + cut(flick, '    func sized(for', True) + '}\nextension TitleState {')
-print(cut(page, '    var cardItem: MediaItem')); print(cut(page, '    var startOver: Bool {', True)); print(cut(page, '    func resumeClock(_', True)); print(cut(page, '    static func preferred(_'))
+print(cut(page, '    var cardItem: MediaItem')); print(cut(page, '    var startOver: Bool {', True)); print(cut(page, '    private var whole: Double?', True)); print(cut(page, '    var line: String {', True)); print(cut(page, '    func resumeClock(_', True)); print(cut(page, '    static func preferred(_'))
 print(cut(page, '    static func episodeOnTV(item'))
 for f in ['    static func episode(_ id', '    private static func unlisted(_']: print(cut(page, f, True))
 print(cut(page, '    static func resumeEpisode(item'))

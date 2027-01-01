@@ -77,15 +77,25 @@ struct TitleRoute: Hashable { let id: UUID }
     var progress: Double? { ref == nil ? nil : ShelfSend.progress(cardItem) }
     // The minute a spot stands for, for "Resumes at".
     func resumeClock(_ p: Double) -> String? {
+        guard let total = whole else { return nil }
+        let s = Int(total * p)
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+    private var whole: Double? {
         var total = Double(isSeries ? (episode?.runtime ?? 0) : 0) * 60
         // A film has no runtime here, but its card says what's left ("85 min left"): the whole is that over what's left of
         // it (pre-gate on r1: a film's line said "where you left off" under "85 min left").
         // The card's own place goes with the card's own words, whatever has been read since.
         if total <= 0, !isSeries, let was = item.progress ?? progress, was < 0.99, let m = item.shownSubtitle.range(of: #"(\d+) min left"#, options: .regularExpression),
            let left = Double(item.shownSubtitle[m].split(separator: " ").first ?? "") { total = left * 60 / (1 - was) }
-        guard total > 0 else { return nil }
-        let s = Int(total * p)
-        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+        return total > 0 ? total : nil
+    }
+    // A film's line under its title. "50 min left" is the card's, from when it was listed; once the TV has been read since,
+    // the minutes go with "Resumes at" and the lip ("50 min left" stood over "Resumes at 30:04" of a hundred minutes).
+    var line: String {
+        let own = item.shownSubtitle
+        guard !isSeries, let was = item.progress, let p = progress, abs(p - was) > 0.001, let total = whole, let words = LeftRule.words(left: total * (1 - p), past: 0) else { return own }
+        return own.replacingOccurrences(of: #"\d+ min left"#, with: words, options: .regularExpression)
     }
     var stream: StremioStream? { streams.first { $0.token == chosen } }
     var seasons: [Int] { Array(Set((meta?.episodes ?? []).map(\.season))).sorted { a, b in (a == 0 ? 1000 : a) < (b == 0 ? 1000 : b) } }
@@ -1034,7 +1044,7 @@ struct TitlePage: View {
         var parts: [String] = []
         let n = st.seasons.filter { $0 > 0 }.count
         if st.isSeries, n > 0 { parts.append(n == 1 ? "1 season" : "\(n) seasons") }
-        let sub = st.item.shownSubtitle
+        let sub = st.line
         if !sub.isEmpty, !st.isSeries { parts.append(sub) }
         return parts.joined(separator: " · ")
     }

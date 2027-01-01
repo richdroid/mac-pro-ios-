@@ -645,9 +645,18 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     let ferry = MediaItem(title: "The Night Ferry", subtitle: "50 min left", id: "tt7654321", progress: 0.5), length = 6_000_000.0
     m = world(.init(playing: false, description: ["The Night Ferry"], position: 0.301 * length, duration: length, sampledAt: 0)); TVModel.current = m
     st = TitleState(ferry, StremioMeta(episodes: []), at: nil); check(st.item.progress.flatMap(st.resumeClock) == "50:00", "film: its card's own spot, half of a hundred minutes")
+    check(st.line == "70 min left", "film: on the TV at 0.301, the page says what the lip says (\(st.line))")
     goes(m, to: TVStatus(session: nil)); let says = st.progress.flatMap(st.resumeClock) ?? "nothing"
     check(says == "30:06", "film: left at 0.301, its page says that minute (\(says))")
+    check(st.line == "70 min left", "film: left there, its line goes with \"Resumes at 30:06\" (\(st.line))")
     _ = await lets(m, st.cardItem); let went = TVBridge.sends.first?.body["resume"] as? Double ?? -1; check(went == 0.301, "film: and that is what is sent (\(went))")
+    TVModel.current = world()
+    for (words, p) in [("50 min left", 0.5), ("49 min left", 0.512), ("85 min left", 0.07), ("1 min left", 0.985)] {  // nothing newer known: the card's own words, to the minute
+        let own = TitleState(MediaItem(title: "Paper Town", subtitle: words, id: "tt7654322", progress: p), StremioMeta(episodes: []), at: nil).line; check(own == words, "film: nothing newer known, its card's own words (\(own), \(words))")
+    }
+    for (words, p) in [("1997", 0.5), ("", 0.5), ("Drama", nil)] as [(String, Double?)] {
+        let own = TitleState(MediaItem(title: "Paper Town", subtitle: words, id: "tt7654322", progress: p), StremioMeta(episodes: []), at: nil).line; check(own == words, "film: a line with no minutes stands (\(own))")
+    }
     #endif
 }
 #endif
