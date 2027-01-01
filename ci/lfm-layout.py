@@ -46,10 +46,19 @@ for s, by in stills.items():
 def heads(ss, b):
     out = []
     for s, by in ss:
-        rows = collections.OrderedDict()
-        for w in by.get(b, []):
-            if not (is_meant(s, b, w) or "").startswith("the key"): rows.setdefault(w["n"], []).append(w)
-        for r in sorted(rows.values(), key=lambda r: (round(min(w["y"] for w in r), 2), r[0]["x"])):
+        # Words that stand on one line, by their middles (the reader's own lines break differently from still to still); open flat, each
+        # column's for itself.
+        rows = []
+        for w in sorted((w for w in by.get(b, []) if plain(w["t"]) and not (is_meant(s, b, w) or "").startswith("the key")), key=lambda w: w["y"] + w["h"] / 2):
+            if rows and w["y"] + w["h"] / 2 - rows[-1][0]["y"] - rows[-1][0]["h"] / 2 < 0.013: rows[-1].append(w)
+            else: rows.append([w])
+        runs = []
+        for r in rows:
+            r.sort(key=lambda w: w["x"]); runs.append([r[0]])
+            for w in r[1:]:
+                if w["x"] - runs[-1][-1]["x"] - runs[-1][-1]["w"] > 0.13: runs.append([w])
+                else: runs[-1].append(w)
+        for r in runs:
             t = " ".join(plain(w["t"]) for w in r)
             if t and all(HEAD.fullmatch(p) or re.fullmatch(r"\d+", p) for p in t.split()) and re.search("[a-z]", t) and t not in ("new",):
                 t = re.sub(r"\d+", "#", t)

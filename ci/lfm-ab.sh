@@ -195,6 +195,7 @@ ab_publish() {
 }
 
 ab_run() {
+  set +e
   mkdir -p dist/ab
   sim_setup ""
   ab_install

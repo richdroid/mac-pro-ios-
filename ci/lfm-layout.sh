@@ -126,6 +126,8 @@ lay_compare() {
 }
 
 lay_run() {
+  # (The runner's shell ends a step at the first command that fails; here a difference is an answer, to be published.)
+  set +e
   local bad=0
   LAY=$1; mkdir -p dist/lay; : > dist/layout.txt; : > dist/layout-log.txt
   swiftc -O -o /tmp/ocr ci/lfm-ocr.swift || return 1
