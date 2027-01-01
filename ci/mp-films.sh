@@ -8,6 +8,39 @@ SET=${2:-all}
 set +e
 mkdir -p dist
 exec > >(tee dist/sim.log) 2>&1
+# Nothing here may stand still for ever: a folded run on 12-31 hung before its first film and held its machine for two hours.
+# Any simctl call has 90 s (a boot or an install 5 min: one machine of 12-31 took more than 90 s to install), a touch 60; a recorder told to stop has 30, then it is ended.
+# What fails is said in dist/ERRORS.txt, whatever the caller does with the output (12-31: a check threw its own error away, and
+# emptied a good phone three times).
+R=$GH_TOKEN; unset GH_TOKEN      # for kept alone
+limited() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
+failed() { local rc=$1 e=$2; shift 2; { echo "$(date +%T) $rc: $*" | cut -c1-200; tail -4 "$e" | cut -c1-300 | sed 's/^/   /'; } >> dist/ERRORS.txt; }
+xcrun() {
+  local rc e
+  case "$*" in *recordVideo*) ;; *) e=$(mktemp /tmp/said.XXXXXX) ;; esac
+  case "$*" in
+    *recordVideo*) exec /usr/bin/xcrun "$@" 2>> dist/recorders.log ;;  # always in the background, so its number is the recorder's own
+    *"simctl boot"*|*"simctl install"*|*"simctl erase"*|*"simctl privacy"*) limited 300 /usr/bin/xcrun "$@" 2> "$e"; rc=$? ;;
+    *) limited ${LIMIT:-90} /usr/bin/xcrun "$@" 2> "$e"; rc=$? ;;
+  esac
+  [ $rc = 0 ] || failed $rc "$e" "$@"
+  cat "$e" >&2; rm -f "$e"
+  [ $rc = 142 ] && echo "$(date +%T) stood still, ended: xcrun $*" | cut -c1-200 >> dist/STUCK.txt
+  return $rc
+}
+ended() {
+  local IFS=$' \t\n' p i
+  for p in "$@"; do
+    for i in $(seq 1 60); do kill -0 $p 2>/dev/null || continue 2; sleep 0.5; done
+    echo "$(date +%T) a recorder never ended" >> dist/STUCK.txt; kill -9 $p; wait $p 2>/dev/null
+  done
+}
+# kept FILE…: a film goes up as soon as it is made, between two films, so a run that stops half way loses none.
+kept() {
+  local f; [ -n "$R" ] || return 0
+  cp dist/sim.log "sim-$POSTURE.log"
+  for f in "$@" "sim-$POSTURE.log"; do [ -s "$f" ] && { GH_TOKEN=$R limited 120 gh release upload mp-1230 "$f" --clobber || echo "$f did not go up (it is in the zip at the end)"; }; done
+}
 DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))] | (map(select(.name | test("Duo"))) + .)[0].udid')
 xcrun simctl boot "$DEVICE"
 xcrun simctl bootstatus "$DEVICE" -b
@@ -20,7 +53,15 @@ sleep 3
 # No Mac to talk to, no films (12-23: two stand-ins wanted one port, it died at the start, and 18 films showed "Can't reach the Mac").
 kill -0 $MOCK 2>/dev/null || { echo "::error::the stand-in Mac died: $(grep -m1 Error dist/mock.log)"; echo "the stand-in Mac died" >> dist/PROBLEMS.txt; exit 1; }
 git clone -q https://github.com/ChrisThoma/devicehubctl.git /tmp/dh && (cd /tmp/dh && git checkout -q 3e58be2932794e47ee533ef2b992753bfc1c7337 && swift build -c release 2>&1 | tail -1)
-D=/tmp/dh/.build/release/devicehubctl
+[ -x /tmp/dh/.build/release/devicehubctl ] || { echo "::error::no devicehubctl"; echo "devicehubctl was not built" >> dist/PROBLEMS.txt; exit 1; }
+D=/tmp/dhx; cat > $D <<X
+#!/bin/bash
+o=\$(mktemp /tmp/dho.XXXXXX)
+perl -e 'alarm 60; exec @ARGV' /tmp/dh/.build/release/devicehubctl "\$@" > \$o 2> \$o.e; rc=\$?
+[ \$rc = 0 ] || { echo "\$(date +%T) \$rc: devicehubctl \$*" | cut -c1-200; cat \$o \$o.e | tail -3 | cut -c1-300 | sed 's/^/   /'; } >> "$PWD/dist/ERRORS.txt"
+cat \$o; cat \$o.e >&2; rm -f \$o \$o.e; exit \$rc
+X
+chmod +x $D
 # 9ced2ef: DeviceHub from the selected Xcode by path (the runner's Xcode 27.3 RC DeviceHub has a bar devicehubctl can't read).
 open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20
 # Asked until it lists this device's controls (tv-app-1216's rig): up to 3 min, brought forward every 30 s, one reboot.
@@ -127,13 +168,17 @@ film() {
       if [ $rc != 0 ]; then
         { echo "touch failed in $n: $t"; echo "   on screen instead: $(onscreen)"; } | tee -a dist/PROBLEMS.txt
         xcrun simctl io "$DEVICE" screenshot --display=$d "dist/miss-$n-$k.png" > /dev/null 2>&1
+        # The jail's set: a step that finds nothing ends the film's steps and turns the run red (it ran on, and the films
+        # after the miss showed a page nobody had asked for).
+        [ "$MP_SET" = jail ] && { echo "::error::$n: nothing found for: $t"; break; }
       fi
       sleep ${GAP:-2.5}
     done )
   sleep $tail
   xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-end.png > /dev/null 2>&1
-  kill -INT $REC; wait $REC
+  kill -INT $REC; ended $REC
   xcrun simctl terminate "$DEVICE" $MAC || true
+  kept dist/macpro-$n.mp4
 }
 shot() {
   local n=$1 d=$2 wait=$3; shift 3
@@ -143,8 +188,10 @@ shot() {
   xcrun simctl terminate "$DEVICE" $MAC || true
 }
 . ci/installs-films.sh
+. ci/jail-films.sh
 posture() {
   [ "$MP_SET" = installs ] && { installfilms "$1" "$2"; return; }
+  [ "$MP_SET" = jail ] && { jailfilms "$1" "$2"; return; }
   local d=$1 x=$2 sx=$3 sy=$4 look=$5 hx=$6 hy=$7 hw=$8 lx=$9 ly=${10} ax=${11} ay=${12}
   date; echo "posture $x"
   # Polish 12-15: every tab, Settings (cold and from the gear), the metric page, the Screen, Claude's sign-in.
@@ -359,31 +406,49 @@ landfilms() {
 # running when its shot was taken: tab0-open showed the Home Screen).
 warm() { xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null; sleep 15; xcrun simctl terminate "$DEVICE" $MAC || echo "warm launch was not running" | tee -a dist/sim-notes.log; sleep 2; }
 dh_ready closed || true; sleep 5
+# The phone has to start the app before anything is filmed: up to three goes, the phone started again between them.
+awake() {
+  local i t=$SECONDS
+  for i in 1 2 3; do
+    # Started, and still there 10 s later: only an app that is running can be ended. (A picture was asked for here at first, of
+    # no display in particular: a phone with two gives none, so on 12-31 a phone that had started the app was emptied three times.)
+    LIMIT=240 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 && { sleep 10; xcrun simctl io "$DEVICE" screenshot --display=1 dist/awake-$i.png; xcrun simctl terminate "$DEVICE" $MAC; } && { echo "the phone is awake (go $i)"; return 0; }
+    [ $i = 3 ] || [ $((SECONDS - t)) -gt 1200 ] && break
+    # Its own start had gone wrong (12-31: "Data Migration Failed", and nothing could be opened): emptied, and begun again.
+    echo "the phone doesn't start the app (go $i): emptied and started again"
+    xcrun simctl shutdown "$DEVICE"; sleep 5; xcrun simctl erase "$DEVICE"; xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b | tail -2
+    xcrun simctl install "$DEVICE" "${APP:-build-sim/Build/Products/Debug-iphonesimulator/MacPro.app}"; xcrun simctl privacy "$DEVICE" grant media-library $MAC
+    open "$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app" --args -CurrentDeviceUDID "$DEVICE"; sleep 20; dh_ready closed || true
+  done
+  echo "the phone never started the app (go $i, $((SECONDS - t)) s)" | tee -a dist/PROBLEMS.txt; exit 1
+}
+awake
 # A film for Quick Look (served by the mock as IMG_3988.MOV) that opens on the app, not the Home Screen: recorded
 # once the app is up.
 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 0 > /dev/null; sleep 20
 xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=1 --force dist/qlsample.mov > /dev/null 2>&1 & QREC=$!
-sleep 5; kill -INT $QREC; wait $QREC; xcrun simctl terminate "$DEVICE" $MAC || true
+sleep 5; kill -INT $QREC; ended $QREC; xcrun simctl terminate "$DEVICE" $MAC || true
 # The run's first launch is slow to its first read: once, unfilmed, so every film is an ordinary cold start.
 xcrun simctl launch "$DEVICE" $MAC -address http://127.0.0.1:9001 -tab 5 > /dev/null; sleep 25; xcrun simctl terminate "$DEVICE" $MAC || true
 case $POSTURE in
 folded)
   [ $SET = link ] && linkfilms 1 "" ||
-  { landfilms 1 ""; [ $SET = land ]; } ||
+  { [ -n "$MP_SET" ] || landfilms 1 ""; [ $SET = land ]; } ||
   posture 1 "" 0.479 0.59 "Lease renewal.pdf" 0.25 0.55 0.33 0.66 0.07 0.2 0.25 ;;
 portrait)
   dh_ready open || true; sleep 5
   $D "$DEVICE" rotate 1 || true; sleep 5; warm
-  [ $SET = land ] || linkfilms 3 -portrait
-  [ $SET = link ] || landfilms 3 -portrait
+  [ $SET = land ] || [ -n "$MP_SET" ] || linkfilms 3 -portrait
+  [ $SET = link ] || [ -n "$MP_SET" ] || landfilms 3 -portrait
   [ $SET = link ] || [ $SET = land ] ||
   posture 3 -portrait 0.40 0.567 setlist.txt 0.30 0.42 0.23 0.594 0.05 0.2 0.2 ;;
 open)
   dh_ready open || true; sleep 5; warm
   [ $SET = link ] && linkfilms 3 -open ||
-  { landfilms 3 -open; [ $SET = land ]; } ||
+  { [ -n "$MP_SET" ] || landfilms 3 -open; [ $SET = land ]; } ||
   posture 3 -open 0.688 0.359 "Lease renewal.pdf" 0.15 0.60 0.16 0.84 0.071 0.6 0.25 ;;
 esac
+[ "$MP_SET" = jail ] && { date; [ -s dist/PROBLEMS.txt ] && exit 1; exit 0; }
 [ "$MP_SET" = installs ] && { date; exit 0; }
 # Round 5: a posture change with a row open, both displays filmed: open flat with Receipts open in Files (then
 # Everything with Remote access chosen), folded, open again.
@@ -399,7 +464,7 @@ foldfilm() {
   xcrun simctl io "$DEVICE" screenshot --display=1 dist/macpro-$n-folded.png > /dev/null 2>&1
   $D "$DEVICE" pose open; sleep 7
   xcrun simctl io "$DEVICE" screenshot --display=3 dist/macpro-$n-end.png > /dev/null 2>&1
-  kill -INT $R3 $R1; wait $R3 $R1
+  kill -INT $R3 $R1; ended $R3 $R1
   xcrun simctl terminate "$DEVICE" $MAC || true
 }
 [ $POSTURE = open ] && [ $SET = all ] && foldfilm fold-files "tap files.folder.Receipts" -tab 5 -pose files

@@ -601,11 +601,27 @@ struct StaleLine: View {
         TimelineView(.periodic(from: .now, by: 5)) { c in
             // Why, as it stands now: the Mac gone, its dashboard restarting, or only slow with this page.
             let why = Reach.shared.why
-            Label(lastRead.map { "Last read \(Self.ago($0, now: c.date)) · \(why.short)" } ?? why.words, systemImage: why.symbol)
-                .font(.footnote.weight(.medium)).foregroundStyle(.orange).monospacedDigit()
+            if let lastRead {
+                let read = "Last read \(Self.ago(lastRead, now: c.date))"
+                // Whole if it fits, a little smaller if that does it, and else the time alone: never cut.
+                ViewThatFits(in: .horizontal) {
+                    line("\(read) · \(why.short)", why.symbol).font(.footnote.weight(.medium))
+                    line("\(read) · \(why.short)", why.symbol).font(.caption2.weight(.medium))
+                    line(read, why.symbol).font(.footnote.weight(.medium))
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                // Nothing ever read: why, in the same words; the two with something to do in them keep that.
+                line(why == .stranger || why == .away ? why.words : why.short, why.symbol).font(.footnote.weight(.medium))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .transition(.opacity)
+    }
+    // Not a Label: in a List one sets its symbol in a column of its own, a word's width from the text.
+    private func line(_ text: String, _ symbol: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) { Image(systemName: symbol).accessibilityHidden(true); Text(text) }
+            .foregroundStyle(.orange).monospacedDigit()
     }
 }
 // What a stale page's own content is dimmed to.
@@ -813,6 +829,7 @@ struct PaneHeading: View {
     var body: some View {
         HStack(alignment: .center) {
             Text(title).font(.largeTitle.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
+                .notesPlace(shown ? "name" : "")
             Spacer(minLength: 8)
         }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -827,14 +844,14 @@ extension View {
     // On the section a page's name stands alone in. The list rounds a row's corners off, and at the cards' edge the name
     // stood in them: the F of Fans and the V of Version History had their heads cut, whatever room was above. So its row
     // runs the list's full width and the name is set in by the cards' own 20 pt, clear of both corners.
-    func nameRow() -> some View {
+    func nameRow(under: CGFloat = 14) -> some View {
         listSectionMargins(.horizontal, 0)
-            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 14, trailing: 20)).listRowSeparator(.hidden)
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: under, trailing: 20)).listRowSeparator(.hidden)
     }
-    // A pushed page's: 14 pt of the row under the name, and the gap to the next block, `gap` in all, gives the 14 back. A
+    // A pushed page's: 14 pt of the row under the name (`under`), and the gap to the next block, `gap` in all, gives them back. A
     // block with a heading of its own (`headed`) stands closer, as the list puts one: the heading brings its own room.
-    func pageNameRow(gap: CGFloat = 35, headed: Bool = false) -> some View {
-        nameRow().listSectionSpacing(.custom(gap - 14 - (headed ? 16 : 0)))
+    func pageNameRow(gap: CGFloat = 35, headed: Bool = false, under: CGFloat = 14) -> some View {
+        nameRow(under: under).listSectionSpacing(.custom(max(0, gap - under - (headed ? 16 : 0))))
     }
 }
 
@@ -873,7 +890,7 @@ struct ExpandChevron: View {
     let open: Bool
     var body: some View {
         Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3))
-            .rotationEffect(.degrees(open ? 180 : 0))
+            .animation(Motion.quick) { $0.rotationEffect(.degrees(open ? 180 : 0)) }
     }
 }
 
@@ -1085,6 +1102,7 @@ struct Screen<Content: View>: View {
     func paneTitle(_ side: Side) -> some View {
         HStack(alignment: .center) {
             Text(title).font(.largeTitle.weight(.bold)).lineLimit(1)
+                .notesPlace(side == .right ? "" : "name")
             Spacer(minLength: 8)
         }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1711,11 +1729,14 @@ struct Hero: View, Equatable {
     let healthBad: Int?
     // Read off the model as it draws; here so a landing in which only one of these changed still draws it.
     let fresh: Bool, route: String
+    // The Mac away, handed down by the page with everything else it says: read here only off the model, the card came and
+    // the figures dimmed while this still said "All running" and "Live", in one film of two, on 364 too (12-31).
+    let stale: Bool
     init(s: Status, model: AppModel) {
-        macos = s.macos; up = Format.span(s.uptime); alerts = s.alerts; healthBad = s.healthBad; fresh = model.gotFresh; route = model.route
+        macos = s.macos; up = Format.span(s.uptime); alerts = s.alerts; healthBad = s.healthBad; fresh = model.gotFresh; route = model.route; stale = model.stale
     }
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.macos == b.macos && a.up == b.up && a.alerts == b.alerts && a.healthBad == b.healthBad && a.fresh == b.fresh && a.route == b.route
+        a.macos == b.macos && a.up == b.up && a.alerts == b.alerts && a.healthBad == b.healthBad && a.fresh == b.fresh && a.route == b.route && a.stale == b.stale
     }
     // One hero in every posture: the big centred portrait, its name, the subtitle and the chips, as open upright shows it.
     // The 11-21 folded form (a 72 pt portrait beside the name) looked off-centre and small (Richard, 2026-11-28: "it's how
@@ -1732,7 +1753,7 @@ struct Hero: View, Equatable {
             Text("Mac Pro").font(.system(size: 28, weight: .bold)).padding(.top, 6)
             Text("Late 2013 · macOS \(macos) · up \(up)").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             // Claude's usage running out isn't the Mac being unwell: it has its banner row, and stays out of this.
-            HeroChips(alerts: alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" && ($0.dismissed != true || $0.kind == "disk") && !($0.kind == "claude" && ClaudeSignedIn.justNow) }, healthBad: healthBad, offline: model.stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
+            HeroChips(alerts: alerts?.filter { $0.id != OTAInstaller.alertID && $0.kind != "usage" && ($0.dismissed != true || $0.kind == "disk") && !($0.kind == "claude" && ClaudeSignedIn.justNow) }, healthBad: healthBad, offline: stale, fresh: model.gotFresh, route: model.route, pulse: model.pulse) {
                 model.macPage = .health
             }
             .padding(.top, 9)
@@ -1843,6 +1864,8 @@ struct QuickActions: View {
     // The display's state as the last full status said, for the Display key between live readings.
     var displayOn: Bool?
     var displayOff = false
+    // The Mac away, from the page (see Hero), and whether its screen can be asked for at all.
+    let stale: Bool, noScreen: Bool
     @State private var done: Set<String> = []
     // Sent and not answered yet: a spinner in the circle and no second press (audit 12-22: Copy waited up to 8 s in silence).
     @State private var busy: Set<String> = []
@@ -1860,7 +1883,7 @@ struct QuickActions: View {
     func button(_ id: String, _ icon: String, _ title: String, waits: Bool? = nil, _ action: @escaping () -> Void) -> some View {
         // They all need the Mac, so they wait, dimmed, while it can't be reached. The dim is in the face's own colours,
         // the same values Display uses, so the system's disabled dimming isn't stacked on top.
-        Button(action: action) { face(id, icon, title, waits: waits ?? model.stale) }.buttonStyle(FlatStyle()).disabled((waits ?? model.stale) || busy.contains(id))
+        Button(action: action) { face(id, icon, title, waits: waits ?? stale) }.buttonStyle(FlatStyle()).disabled((waits ?? stale) || busy.contains(id))
     }
     func face(_ id: String, _ icon: String, _ title: String, waits: Bool) -> some View {
         let dim = waits ? offlineDim : 1
@@ -1882,9 +1905,9 @@ struct QuickActions: View {
         HStack(alignment: .top, spacing: 4) {
             // The Mac's screen has its own connection: it stays live while the status can't be read (Richard's ruling,
             // 2026-11-11), and waits only when the Mac can't be reached or wants its code.
-            button("screen", "macwindow", "Screen", waits: model.problem != nil || model.needsSignIn) { model.openScreen() }
+            button("screen", "macwindow", "Screen", waits: noScreen) { model.openScreen() }
             // Dims itself, in its own colours, to match the other three.
-            DisplayHoldButton(statusOn: displayOn, statusOff: displayOff).disabled(model.stale)
+            DisplayHoldButton(statusOn: displayOn, statusOff: displayOff, stale: stale).disabled(stale)
             button("copy", "doc.on.doc", "Copy from Mac") {
                 fails["copy"] = nil
                 busy.insert("copy")
@@ -2059,9 +2082,9 @@ struct StatusTab: View {
         if side != .right {
             // Updates waiting are the number on the Apps tab, not a problem with the Mac.
             // The disk is told by the orange indicator only, never a banner (2026-12-17: "im sick of the disk popup in app … keep it to the orange indicator").
-            if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID && $0.kind != "disk" }), !alerts.isEmpty { AlertBanner(alerts: alerts) }
+            if let alerts = s.alerts?.filter({ $0.id != OTAInstaller.alertID && $0.kind != "disk" }), !alerts.isEmpty { AlertBanner(alerts: alerts, stale: model.stale) }
             Section { Hero(s: s, model: model).equatable().place("top") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden)
-            if showQuick { Section { QuickActions(displayOn: s.displayOn, displayOff: s.screen == "display off").place("quick") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden) }
+            if showQuick { Section { QuickActions(displayOn: s.displayOn, displayOff: s.screen == "display off", stale: model.stale, noScreen: model.problem != nil || model.needsSignIn).place("quick") }.listRowBackground(Color.clear).listRowInsets(bare).listRowSeparator(.hidden) }
         }
         if side != .left { graphics }
         if side != .right { text }
@@ -3405,7 +3428,7 @@ struct ControlTab: View {
                 }
             } header: { Text(s.macLogin ? "Login and screen" : "Log in to this Mac") } footer: {
                 // As in build 276 (Richard, 2026-11-12: "there should be plenty of info and such everywhere and functions").
-                Text(s.macLogin ? "It stays logged in after restarts." : "Used once to log in, then saved in the Mac’s keychain. Forget password removes it.")
+                if !s.macLogin { Text("Used once to log in, then saved in the Mac’s keychain. Forget password removes it.") }
             }
     }
     @ViewBuilder var passwords: some View {
@@ -3581,7 +3604,7 @@ struct SignInView: View {
         } catch APIError.signInNeeded {
             note = code.isEmpty ? "This address needs its access code." : "The Mac didn’t take that access code."
         } catch APIError.notOwner {
-            note = "The Mac answered, but didn’t recognise this iPhone’s Tailscale account. Sign in to Tailscale as the Mac’s owner."
+            note = "The Mac answered, but didn’t recognize this iPhone’s Tailscale account. Sign in to Tailscale as the Mac’s owner."
         } catch {
             note = "Can’t reach a Mac at this address. Is Tailscale on?"
         }
@@ -3669,8 +3692,11 @@ struct SeedSection: View {
     @EnvironmentObject var model: AppModel
     let seed: Status.SeedStatus
     @State private var picking = false
-    @State private var linking = false
-    @State private var link = ""
+    // Kept outside the page too: a turn or a fold makes the page anew in its other shape, and the box closed with what
+    // was typed gone (film turn-page, 12-31).
+    private enum Kept { @MainActor static var open = false; @MainActor static var link = "" }
+    @State private var linking = Kept.open
+    @State private var link = Kept.link
     @State private var uploading = false
     // The TestFlight tip, shown once until he puts it away.
     @AppStorage("tfAutoTipDone") private var autoTipDone = false
@@ -3836,6 +3862,8 @@ struct SeedSection: View {
                 Text("An app you add runs as one of your own, so add only apps from places you trust.")
             }
         }
+        .onChange(of: linking) { _, o in Kept.open = o }
+        .onChange(of: link) { _, l in Kept.link = l }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
             guard case .success(let url) = result else { return }
             Task {

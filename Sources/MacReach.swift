@@ -22,7 +22,7 @@ enum LinkState: Equatable {
         case .slow: return "The Mac is on, but this is taking it a while."
         case .busy: return "The Mac is on, but too busy to answer."
         case .restarting: return "The Mac dashboard is restarting."
-        case .stranger: return "The Mac doesn’t recognise this iPhone. Is Tailscale signed in to your account?"
+        case .stranger: return "The Mac doesn’t recognize this iPhone. Is Tailscale signed in to your account?"
         case .offline: return "This iPhone is offline."
         case .away: return Phrase.macAway
         }
@@ -33,7 +33,7 @@ enum LinkState: Equatable {
         case .live, .waiting, .slow: return "Waiting for the Mac"
         case .busy: return "The Mac is too busy to answer"
         case .restarting: return "The Mac dashboard is restarting"
-        case .stranger: return "Not recognised by the Mac"
+        case .stranger: return "Not recognized by the Mac"
         case .offline: return "This iPhone is offline"
         case .away: return Phrase.macAwayShort
         }

@@ -60,6 +60,7 @@ struct InstallKey: View {
             }
         }
         .fixedSize()
+        .findSpot("key.\(app.name)")
     }
     private func key(_ title: String, _ action: String, strong: Bool) -> some View {
         Button(title) {
@@ -129,7 +130,6 @@ struct AppleSignInSheet: View {
     // This Mac can't say how a sign-in is going (its dashboard is from before 12-23): nothing is sent to it.
     @State private var cannot = false
     @State private var flat = false
-    @State private var posture = SheetPosture()
     @State private var watch: Task<Void, Never>?
     @FocusState private var focus: Field?
     enum Field { case email, password, code }
@@ -139,7 +139,7 @@ struct AppleSignInSheet: View {
             GeometryReader { g in
                 // Open flat the sheet spans the hinge: what it says on the left, what to do on the right (as Claude's sign-in).
                 Group {
-                    if let fold = ClaudeSignInSheet.fold(g, posture) {
+                    if let fold = ClaudeSignInSheet.fold(g) {
                         HStack(spacing: 0) {
                             Form {
                                 Section { Text("Sign in to Apple").font(.title2.weight(.bold)) }
@@ -152,7 +152,7 @@ struct AppleSignInSheet: View {
                         }
                     } else { Form { about; fields } }
                 }
-                .onChange(of: g.size, initial: true) { _, s in posture.saw(s); flat = ClaudeSignInSheet.fold(g, posture) != nil }
+                .onChange(of: g.size, initial: true) { _, _ in flat = ClaudeSignInSheet.fold(g) != nil }
             }
             .navigationTitle(flat ? "" : "Sign in to Apple")
             .navigationBarTitleDisplayMode(.inline)

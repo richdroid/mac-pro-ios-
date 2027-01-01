@@ -165,13 +165,9 @@ struct MacActionsView: View {
         // CI d9c229c: a second Fix row here, and a page title that wasn't the row's).
         ConsolePage(title: "Actions", place: "macactions", away: false, lastRead: nil) {
             Section { ForEach(MPAction.check) { MPActionRow(model: model, item: $0) } } header: { Text("Check") }
-            Section { ForEach(MPAction.clean) { MPActionRow(model: model, item: $0) } } header: { Text("Free up space") } footer: {
-                Text("Each asks first and says exactly what it will remove.")
-            }
+            Section { ForEach(MPAction.clean) { MPActionRow(model: model, item: $0) } } header: { Text("Free up space") }
         } right: {
-            Section { ForEach(MPAction.ship) { MPActionRow(model: model, item: $0) } } header: { Text("TestFlight") } footer: {
-                Text("Shipping builds from the newest commit and uploads it; it asks first.")
-            }
+            Section { ForEach(MPAction.ship) { MPActionRow(model: model, item: $0) } } header: { Text("TestFlight") }
             Section { ForEach(MPAction.work) { MPActionRow(model: model, item: $0) } } header: { Text("Translator and jobs") }
             Section { ForEach(MPAction.chumby) { MPActionRow(model: model, item: $0) } } header: { Text("Chumby") }
         }

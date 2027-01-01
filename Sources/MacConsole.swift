@@ -245,12 +245,15 @@ nonisolated enum FeedCache {
     static func file(_ path: String) -> URL { dir.appendingPathComponent(path.replacingOccurrences(of: "/", with: "_") + ".json") }
     static func save(_ path: String, _ d: Data) { try? d.write(to: file(path), options: .atomic) }
     static func load(_ path: String) -> Data? { try? Data(contentsOf: file(path)) }
+    static func savedAt(_ path: String) -> Date? { (try? FileManager.default.attributesOfItem(atPath: file(path).path)[.modificationDate]) as? Date }
 }
 
 @MainActor
 final class FeedReader<T: Decodable & Equatable>: ObservableObject {
     @Published var value: T?
     @Published var lastRead: Date?
+    // When the reading kept from an earlier opening came, if the page began with one: until the Mac answers, it is that old.
+    let kept: Date?
     // The Mac hasn't answered for a while: what's shown is old, said so, and nothing acts on it.
     @Published var away = false
     // This Mac's bridge has no such feed.
@@ -274,7 +277,9 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
         self.path = path
         self.still = still
         self.firstStill = firstStill
-        if MacConsole.pose.isEmpty || seedInPose, let d = FeedCache.load(path) { value = try? JSONDecoder().decode(T.self, from: d) }
+        if MacConsole.pose.isEmpty || seedInPose, let d = FeedCache.load(path), let v = try? JSONDecoder().decode(T.self, from: d) {
+            kept = FeedCache.savedAt(path); value = v
+        } else { kept = nil }
     }
     func set(_ v: T) { value = v; lastRead = Date(); away = false }
     // Each reading is numbered: one that lands after a newer one is dropped, so a slow answer never puts an old volume
@@ -437,18 +442,34 @@ struct ConsolePage<Left: View, Right: View>: View {
     let place: String
     let away: Bool
     let lastRead: Date?
+    // FeedReader.kept: what is shown before this opening's first answer has its age said too (12-31: the line then gave
+    // the reason in other words and no time).
+    var kept: Date? = nil
     // The build's film: the row to open the page at, once it's there (the public link, for its restart).
     var startAt: String? = nil
     // Whether each pane begins with a block that has a heading (pageNameRow); one column begins as the left does.
     var headed: (Bool, Bool) = (true, true)
     @ViewBuilder let left: () -> Left
     @ViewBuilder let right: () -> Right
+    // The row's room under the name, as much as the gap to the first heading has to give (pageNameRow), so the line stands
+    // clear of the name and the blocks below stay where they are; 13 had it touching the name (12-31). With larger text
+    // the line is taller, and the room with it.
+    @ScaledMetric(relativeTo: .footnote) private var under: CGFloat = 19
+    // The one reason too long for that place, and with something to do in it (sign in to Tailscale).
+    private var ownLine: Bool { away && lastRead == nil && Reach.shared.why == .stranger }
     func list(_ side: Side) -> some View {
         ScrollViewReader { proxy in
             List {
-                Section { PaneHeading(title: title, shown: side != .right, roomAbove: false) }
-                    .pageNameRow(headed: (side == .right ? headed.1 : headed.0) && !(away && side != .right))
-                if away, side != .right { Section { StaleLine(lastRead: lastRead) } }
+                Section {
+                    PaneHeading(title: title, shown: side != .right, roomAbove: false)
+                        // In the room under the name, which is there anyway: as a block of its own it pushed the whole
+                        // page down when the Mac stopped answering, and up again when it did.
+                        .overlay(alignment: .bottomLeading) {
+                            if away, !ownLine, side != .right { StaleLine(lastRead: lastRead ?? kept).lineLimit(1).minimumScaleFactor(0.8).offset(y: under) }
+                        }
+                }
+                .pageNameRow(headed: (side == .right ? headed.1 : headed.0) && !(ownLine && side != .right), under: under)
+                if ownLine, side != .right { Section { StaleLine(lastRead: lastRead) } }
                 Group {
                     if side != .right { left() }
                     if side != .left { right() }
@@ -557,7 +578,7 @@ struct LinkRow: View {
                     Text(link.name).accessibilityIdentifier("link.\(link.id)")
                     Spacer(minLength: 8)
                     HStack(spacing: 6) { Circle().fill(color).frame(width: 8, height: 8); Text(stateWord) }.font(.footnote).foregroundStyle(.secondary)
-                    if more { Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.3)).animation(Motion.quick) { $0.rotationEffect(.degrees(open ? 180 : 0)) } }
+                    if more { ExpandChevron(open: open) }
                 }
                 if let d = link.plainDetail, d != stateWord { Text(d).font(.footnote).foregroundStyle(link.down ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 3) }
                 OpensInPlace(open) {
@@ -705,7 +726,7 @@ struct LinksView: View {
         }
     }
     var body: some View {
-        ConsolePage(title: "Connections", place: "maclinks", away: feed.away, lastRead: feed.lastRead, startAt: (film || MacConsole.pose == "linkstarting") && feed.value != nil ? "public" : nil) {
+        ConsolePage(title: "Connections", place: "maclinks", away: feed.away, lastRead: feed.lastRead, kept: feed.kept, startAt: (film || MacConsole.pose == "linkstarting") && feed.value != nil ? "public" : nil) {
             verdict
             section(groups[0].0, links(groups[0].1))
             section(groups[1].0, links(groups[1].1))
@@ -895,13 +916,21 @@ struct FanChart: View {
     }
 }
 
+extension View {
+    // Each place this row has on the screen, with the time, in Caches/film.txt: what moved after the page was up, for the
+    // build's films (-findBack YES only).
+    @ViewBuilder func notesPlace(_ name: String) -> some View {
+        if !name.isEmpty, UserDefaults.standard.bool(forKey: "findBack") {
+            onGeometryChange(for: Int.self) { Int(($0.frame(in: .global).minY * 10).rounded()) } action: { FilmTarget.note("y \(name) \(Double($0) / 10)") }
+        } else { self }
+    }
+}
 struct FansView: View {
     let model: AppModel
     @StateObject private var fans = FeedReader<FansFeed>("/api/mac/fans")
     @StateObject private var temps = FeedReader<TempsFeed>("/api/mac/temps")
     @State private var history: [Int: [TrendPoint]] = [:]
     @State private var historyRead = false
-    @State private var fanLate = false
     @State private var floorOutcome: MacActionResult?
     @State private var busy = false
     // The row tapped, while the Mac changes the fan: its spinner (0 for Automatic).
@@ -909,27 +938,32 @@ struct FansView: View {
     @State private var nextFloor: Int?
     var away: Bool { fans.away || temps.away }
 
+    // Until the Mac has given a speed (its first answer, or a minute of failed ones) the fan stands in its place all the
+    // same, as tall as it will be, the words where its speed goes. The temperatures are under it: shown first, they were
+    // pushed down the page when it came, 2 s and more after the page was up.
+    static let place = FansFeed(fans: [MacFan(index: 0, name: "Main fan", rpm: 1000, min: 1000, max: 1900, target: 1000, mode: "auto")],
+                                control: .init(state: "ready", mode: "auto", presets: posedReady.control?.presets))
+    private var shownFans: FansFeed { fans.value.map { FansFeed(stale: $0.stale, fans: $0.fans.isEmpty ? Self.place.fans : $0.fans, control: $0.control) } ?? Self.place }
+    private var noSpeed: Bool { fans.value.map { $0.fans.isEmpty || $0.stale == true } ?? true }
     @ViewBuilder var fanSections: some View {
-        if let f = fans.value {
-            if f.fans.isEmpty || f.stale == true {
-                Section("Fan") { Label("The fan’s speed can’t be read right now", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-            }
-            ForEach(f.fans) { fan in
-                Section {
-                    FanDial(fan: fan, control: f.control)
-                    if let h = history[fan.index], h.count > 2 { FanChart(points: h, fan: fan) }
-                    else if historyRead { Text("Its day fills in from now: speeds are kept each minute.").font(.footnote).foregroundStyle(.secondary) }
-                    // Its place is kept while the day is read: drawn a moment later, it pushed the speeds to choose from down
-                    // the page, out from under a finger.
-                    else { Color.clear.frame(height: FanChart.height).padding(.vertical, 6).accessibilityHidden(true) }
-                } header: { Text(f.fans.count == 1 ? "Fan" : fan.name) } footer: {
-                    if f.fans.count == 1 { Text("This Mac Pro has one fan, under the top vent; it draws air up through the core.") }
-                }
-            }
-            fanControl(f.control)
-        } else if !fans.away {
-            Section { ReadingRow("Reading the fan…", why: fans.noReading) }
+        let f = shownFans
+        ForEach(f.fans) { fan in
+            Section {
+                // The first speed comes in as it is: the unseen stand-in's 1,000 showed for a moment and rolled to it (12-31).
+                FanDial(fan: fan, control: f.control).transaction(value: noSpeed) { $0.disablesAnimations = true; $0.animation = nil }
+                    .opacity(noSpeed ? 0 : 1).accessibilityHidden(noSpeed)
+                    .overlay {
+                        if fans.value == nil { ReadingRow("Reading the fan…", why: fans.away ? "The fan’s speed hasn’t been read yet" : fans.noReading) }
+                        else if noSpeed { Label("The fan’s speed can’t be read right now", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                    }
+                if let h = history[fan.index], h.count > 2 { FanChart(points: h, fan: fan) }
+                else if historyRead, !noSpeed { Text("Its day fills in from now: speeds are kept each minute.").font(.footnote).foregroundStyle(.secondary).frame(height: FanChart.height).padding(.vertical, 6) }
+                // Its place is kept while the day is read: drawn a moment later, it pushed the speeds to choose from down
+                // the page, out from under a finger.
+                else { Color.clear.frame(height: FanChart.height).padding(.vertical, 6).accessibilityHidden(true) }
+            } header: { Text(f.fans.count == 1 ? "Fan" : fan.name) }
         }
+        fanControl(f.control)
     }
     // The slowest speed: how slow the fan may go, never how fast. A tap sets it, up or down: nothing is lost by it, the line
     // under the rows says what it does, and Automatic takes it back. (It was asked first, in a box that opened over one row
@@ -937,12 +971,13 @@ struct FansView: View {
     // On success the check moves to the tapped row, its spinner gone; only a failure is said in words (designer, 2a9957e).
     @ViewBuilder func fanControl(_ c: FansFeed.Control?) -> some View {
         if let c, c.ready {
+            let known = fans.value != nil       // else its place only: grey bars, nothing ticked, nothing to press
             Section {
-                Button { setFloor(nil) } label: { floorRow("Automatic", detail: "The Mac sets the speed", on: pending == nil && c.mode != "floor", spinning: pending == 0) }
-                    .buttonStyle(.plain).disabled(away)
+                Button { setFloor(nil) } label: { floorRow("Automatic", detail: "The Mac sets the speed", on: known && pending == nil && c.mode != "floor", spinning: pending == 0) }
+                    .buttonStyle(.plain).disabled(away || !known).redacted(reason: known ? [] : .placeholder)
                 ForEach(c.presets ?? []) { p in
                     Button { setFloor(p.rpm) } label: { floorRow(p.name, detail: "Never slower than \(p.rpm.formatted()) rpm", on: pending == nil && c.mode == "floor" && c.floor == p.rpm, spinning: pending == p.rpm) }
-                        .buttonStyle(.plain).disabled(away)
+                        .buttonStyle(.plain).disabled(away || !known).redacted(reason: known ? [] : .placeholder)
                 }
                 if c.mode == "floor", let fl = c.floor, !(c.presets ?? []).contains(where: { $0.rpm == fl }) {
                     floorRow("Raised", detail: "Never slower than \(fl.formatted()) rpm", on: pending == nil, spinning: false)
@@ -997,13 +1032,13 @@ struct FansView: View {
     static let posedReady = FansFeed(t: Date().timeIntervalSince1970 * 1000, stale: false, fans: [MacFan(index: 0, name: "Main fan", rpm: 1302, min: 1300, max: 1900, target: 1300, mode: "auto")],
                                      control: .init(state: "ready", mode: "floor", floor: 1300, factoryFloor: 790, max: 1900, presets: [.init(name: "A little cooler", rpm: 1000), .init(name: "Cooler", rpm: 1300), .init(name: "Coolest", rpm: 1600)]))
     @ViewBuilder var namedSection: some View {
-        // Below the fan, and not before it unless it's slow (2 s): read first, the temperatures jumped down as it came in above.
-        if let t = temps.value, fans.value != nil || fanLate || fans.away || fans.noReading != nil {
+        if let t = temps.value {
             Section {
                 ForEach(t.named) { n in
                     LabeledContent(n.name) {
                         Text(MacConsole.degrees(n.c)).foregroundStyle(Heat.color(n.c) == .white ? Color.primary : Heat.color(n.c)).monospacedDigit()
                     }
+                    .notesPlace(n.id == t.named.first?.id ? "temps0" : "")
                 }
                 if t.named.isEmpty { Label("The temperatures can’t be read right now", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
             } header: {
@@ -1027,7 +1062,7 @@ struct FansView: View {
         }
     }
     var body: some View {
-        ConsolePage(title: "Fans & heat", place: "macfans", away: away, lastRead: [fans.lastRead, temps.lastRead].compactMap { $0 }.min()) {
+        ConsolePage(title: "Fans & heat", place: "macfans", away: away, lastRead: [fans.lastRead, temps.lastRead].compactMap { $0 }.min(), kept: [fans.kept, temps.kept].compactMap { $0 }.min()) {
             fanSections
             namedSection
         } right: {
@@ -1045,7 +1080,6 @@ struct FansView: View {
             }
             await fans.loop(model, every: 2)
         }
-        .task { try? await Task.sleep(nanoseconds: 2_000_000_000); fanLate = true }
         // Every 2 s, as often as the Mac reads its sensors: at 3 s every other reading was missed and the figures stepped.
         .taskInFront { await temps.loop(model, every: 2) }
         .task(id: fans.value?.fans.map(\.index) ?? []) {
@@ -1290,7 +1324,7 @@ struct UpdatesView: View {
                 oclpSection
                 brewSection
             } else {
-                ConsolePage(title: "Updates", place: "macupdates", away: feed.away, lastRead: feed.lastRead) {
+                ConsolePage(title: "Updates", place: "macupdates", away: feed.away, lastRead: feed.lastRead, kept: feed.kept) {
                     macosSection
                 } right: {
                     oclpSection
@@ -1420,7 +1454,7 @@ struct StorageView: View {
         }
     }
     var body: some View {
-        ConsolePage(title: "Storage", place: "macstorage", away: feed.away, lastRead: feed.lastRead) { volumes } right: { home }
+        ConsolePage(title: "Storage", place: "macstorage", away: feed.away, lastRead: feed.lastRead, kept: feed.kept) { volumes } right: { home }
             .onReceive(model.statusStore.$status) { take($0) }
             .taskInFront {
                 await feed.loop(model, every: 20)
@@ -1552,7 +1586,7 @@ struct StartupView: View {
         }
     }
     var body: some View {
-        ConsolePage(title: "Startup items", place: "macstartup", away: feed.away, lastRead: feed.lastRead) {
+        ConsolePage(title: "Startup items", place: "macstartup", away: feed.away, lastRead: feed.lastRead, kept: feed.kept) {
             if feed.value != nil {
                 Section { rows(mine) } header: { Text(Self.stopped(mine).isEmpty ? "Yours (\(mine.count))" : "Yours (\(MacConsole.named(Self.stopped(mine).map(StartupRow.name), "stopped")))") } footer: {
                     Text("Stop lasts until the next login; Disable keeps it from starting at login. What this app reaches the Mac through, and what keeps the Mac awake, can’t be stopped from here.")

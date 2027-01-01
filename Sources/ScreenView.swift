@@ -1151,7 +1151,7 @@ struct RemoteScreenView: View {
         case .back: keys.tap(0x5b, with: [MacKey.command])
         case .forward: keys.tap(0x5d, with: [MacKey.command])
         case .desktop: keys.tap(MacKey.f11)
-        case .notifications: askMac("notification-center", orSay: "The Mac didn’t open Notification Centre")
+        case .notifications: askMac("notification-center", orSay: "The Mac didn’t open Notification Center")
         case .launchpad:
             // Launchpad (Apps on Tahoe) has no shortcut a remote key reaches, so the Mac opens it; F4 if it can't.
             let api = model.api
@@ -1226,7 +1226,7 @@ struct RemoteScreenView: View {
             ("macwindow", "Three or four fingers down", "App Exposé"),
             ("rectangle.split.3x1", "Three or four fingers sideways", "Switch spaces"),
             ("arrow.left.arrow.right", "Two fingers sideways", "Back and forward"),
-            ("bell", "Two fingers in from the right edge", "Notification Centre"),
+            ("bell", "Two fingers in from the right edge", "Notification Center"),
             ("square.grid.3x3", "Thumb and three fingers together", "Launchpad"),
             ("menubar.dock.rectangle", "Thumb and three fingers apart", "Show the desktop"),
             ("plus.magnifyingglass", "Pinch, or double-tap with two fingers", "Zoom"),
@@ -2363,7 +2363,7 @@ struct GestureClassifier {
 
 // MARK: - Two to five fingers
 // What several fingers mean, settled by how many came down and where: two scroll (mostly one axis, as on a Mac), or from
-// an edge go back, forward or to Notification Centre; three or four swipe once; four pinched in or spread out are
+// an edge go back, forward or to Notification Center; three or four swipe once; four pinched in or spread out are
 // Launchpad and the desktop. A finger that lands a moment late still counts, until the hand has really moved. Pure:
 // fingers, positions and movement in, scrolls and swipes out, so the build can run scripted hands through it.
 struct MultiFingerClassifier {
@@ -2602,7 +2602,7 @@ enum ScreenTrace {
             (o == ["swipe desktop"], "thumb and three fingers spreading: show the desktop, exactly once")
         },
         HandScript(name: "right-edge-in", hands: strokes(10, count: 2, d: CGSize(width: -9, height: 0), at: CGPoint(x: 438, y: 125))) { o in
-            (o == ["swipe notifications"], "two fingers in from the right edge: Notification Centre, exactly once, no scroll")
+            (o == ["swipe notifications"], "two fingers in from the right edge: Notification Center, exactly once, no scroll")
         },
         // Richard, 2026-11-10: scrolling and pinching got mixed up. A scroll whose fingers drift apart stays a scroll, a
         // pinch whose fingers drift sideways stays a pinch, and neither turns into the other halfway.
@@ -2866,7 +2866,7 @@ struct TouchSurface: UIViewRepresentable {
     var mode: Mode
     var macWidth: CGFloat = 0
     // Two fingers in from the left edge go back, from the right forward, only while scrolling can't carry the swipe
-    // between pages itself; with smooth scrolling, the right edge brings in Notification Centre, as on a Mac.
+    // between pages itself; with smooth scrolling, the right edge brings in Notification Center, as on a Mac.
     var edgeBack = true
     var onTap: (CGPoint) -> Void = { _ in }
     var onTwoFingerTap: (CGPoint) -> Void = { _ in }
@@ -3143,7 +3143,7 @@ struct TouchSurface: UIViewRepresentable {
 
         // MARK: Two to five fingers
         // What they mean is settled by how many came down and where: two scroll, or (from an edge) go back, forward or to
-        // Notification Centre; three or four swipe; four pinch. A finger that lands a moment late still counts, until the
+        // Notification Center; three or four swipe; four pinch. A finger that lands a moment late still counts, until the
         // hand has really moved. A thumb resting at the trackpad's edge isn't one of them.
         // The two-to-five-finger rules live in MultiFingerClassifier, pure, so the build can run them; this feeds it.
         private var multiC = MultiFingerClassifier()

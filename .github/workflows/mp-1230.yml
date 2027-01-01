@@ -1,0 +1,67 @@
+name: Mac Pro films, one list (mp-1230)
+# Branch-only: ci/jail-films.sh. One posture a run (upright on 12-31, then folded, then open flat): a machine missing for another cannot hold it up. The build before beside this one.
+on:
+  push:
+    branches: [mp-1230]
+permissions:
+  contents: write
+concurrency:
+  group: mp-1230
+  cancel-in-progress: true
+jobs:
+  films:
+    runs-on: xcode-27
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        posture: [folded]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: A place for the films, or no films
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view mp-1230 --json tagName || gh release create mp-1230 --target "$GITHUB_SHA" --prerelease --title "Films (mp-1230)" --notes "Branch-only logs and films. Not a build to install."
+          echo "$GITHUB_SHA ${{ matrix.posture }} begun" > begun-${{ matrix.posture }}.txt && for i in 1 2 3; do gh release upload mp-1230 begun-${{ matrix.posture }}.txt --clobber && exit 0; sleep 10; done; exit 1
+      - name: The build before
+        run: |
+          git fetch -q --depth 1 https://github.com/richdroid/mac-pro-ios-.git e78d162e811c0facd430acdb80a5e47d7dd0d811
+          mkdir before && git archive FETCH_HEAD | tar -x -C before
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          brew install xcodegen
+          for t in . before; do
+            (cd $t && swift ci/chumby-launch.swift ChumbyApp/Assets.xcassets && xcodegen generate \
+              && xcodebuild -project MacPro.xcodeproj -scheme MacPro -configuration Release -sdk iphonesimulator -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build) 2>&1 | tee -a dist/build.log | tail -1
+          done
+      - name: Build notes on a failure
+        if: failure()
+        run: grep -E "error:" dist/build.log | sort -u | head -40 | tee dist/build-notes.txt || true
+      - name: Films
+        timeout-minutes: 125
+        env:
+          MP_SET: jail
+          JAIL_OPEN: card
+          JAIL_FOLDED: ninth
+          APP: build-sim/Build/Products/Release-iphonesimulator/MacPro.app
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: before/build-sim/Build/Products/Release-iphonesimulator/MacPro.app
+        run: ci/mp-films.sh ${{ matrix.posture }}
+      - name: Publish
+        if: always()
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+          P: ${{ matrix.posture }}
+        run: |
+          (cd dist && zip -qr ../logs-$P.zip . -i '*.log' '*.txt'; zip -qr ../stills-$P.zip . -i '*.png'; zip -qr ../films-$P.zip . -i '*.mp4')
+          { echo "$GITHUB_SHA $P ${{ job.status }}"; ls -l *-$P.zip; } > status-$P.txt
+          for f in logs-$P.zip stills-$P.zip films-$P.zip status-$P.txt; do
+            for i in 1 2 3; do gh release upload mp-1230 "$f" --clobber && break; sleep 15; done
+          done

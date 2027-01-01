@@ -201,7 +201,7 @@ struct ScreenPanel: View {
             HStack(alignment: .top, spacing: 8) {
                 tile("Zoom In", "plus.magnifyingglass") { act(.zoomWindow) }.disabled(snapshot?.frontWindow == nil)
                 tile("New", "plus.rectangle.on.rectangle") { act(.newWindow) }
-                tile("Minimise", "minus.rectangle") { act(.minimise) }.disabled(snapshot?.frontWindow == nil)
+                tile("Minimize", "minus.rectangle") { act(.minimise) }.disabled(snapshot?.frontWindow == nil)
                 tile("Full Screen", "arrow.up.left.and.arrow.down.right") { act(.fullScreen) }.disabled(snapshot?.frontWindow == nil)
                 tile("Close", "xmark.rectangle") { act(.closeWindow) }.disabled(snapshot?.frontWindow == nil)
             }

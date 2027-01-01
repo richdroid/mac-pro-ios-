@@ -168,7 +168,7 @@ struct HistoryView: View {
     var chart: some View {
         // The line ends where the header's "Now" is: the live reading, not the last bucket's average (designer, 2026-11-11).
         let list = marks + nowMark, domain = Date().addingTimeInterval(-Double(hours) * 3600)...Date()
-        let axis = HistoryAxis.ticks(domain: domain, hours: hours, width: plotWidth, measure: HistoryChartAxis.width)
+        let axis = HistoryAxis.ticks(domain: domain, hours: hours, width: plotWidth, now: HistoryChartAxis.width("Now"), measure: HistoryChartAxis.width)
         return Chart {
             ForEach(list) { m in
                 AreaMark(x: .value("Time", m.date), y: .value(metric.title, m.value), series: .value("Run", "\(m.run)"), stacking: .unstacked)
@@ -236,6 +236,8 @@ struct HistoryView: View {
                                 .position(x: f.minX + x, y: f.maxY + 7 + HistoryChartAxis.lineHeight / 2)
                         }
                     }
+                    Text("Now").font(HistoryChartAxis.font).foregroundStyle(.secondary).fixedSize()
+                        .position(x: f.maxX - HistoryChartAxis.width("Now") / 2, y: f.maxY + 7 + HistoryChartAxis.lineHeight / 2)
                 }
             }
             .allowsHitTesting(false)
@@ -256,11 +258,13 @@ struct HistoryView: View {
             }
         }
     }
-    func stat(_ title: String, _ value: Double?, at: Date? = nil) -> some View {
+    // `timed`: a line for when it was, there from the start: without it the two rows grew as the day was read, and pushed
+    // down all that's under them.
+    func stat(_ title: String, _ value: Double?, at: Date? = nil, timed: Bool = false) -> some View {
         LabeledContent {
             VStack(alignment: .trailing, spacing: 0) {
                 Text(value.map(metric.text) ?? "–").monospacedDigit()
-                if let at { Text(at.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.secondary) }
+                if timed { Text(at?.formatted(date: .omitted, time: .shortened) ?? " ").font(.caption2).foregroundStyle(.secondary) }
             }
         } label: { Text(title) }
     }
@@ -269,9 +273,9 @@ struct HistoryView: View {
         return VStack(spacing: 0) {
             stat("Average", list.isEmpty ? nil : list.map(\.v).reduce(0, +) / Double(list.count)).padding(14)
             Divider()
-            stat("Highest", top.map { $0.peak ?? $0.v }, at: top?.date).padding(14)
+            stat("Highest", top.map { $0.peak ?? $0.v }, at: top?.date, timed: true).padding(14)
             Divider()
-            stat("Lowest", low?.v, at: low?.date).padding(14)
+            stat("Lowest", low?.v, at: low?.date, timed: true).padding(14)
         }
         .background(cardFill, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
     }
@@ -299,14 +303,15 @@ struct HistoryView: View {
                 // The name first in the left pane, carried unseen in the right so both start level (PaneHeading).
                 FoldSplit {
                     // 20 pt from the display's edge, on the tabs' title line: the pane's own 14 pt outer air plus 6 (it was
-                    // 20 more, the title at 35; designer gate, 2026-11-19).
+                    // 20 more, the title at 35; designer gate, 2026-11-19). The other pages' names have stood at 35 since,
+                    // over cards at 20: so does this one, over its chart (measured on 12-31's stills, 21 against 35).
                     // The figure moved to the right pane, where it heads the figures and the period, and gave the chart its
                     // height: open flat the right pane stood half empty under Processes (designer gate 4, 2026-11-19).
-                    VStack(spacing: 14) { PaneHeading(title: metric.title, nudge: 5); staleLine; chart.frame(maxHeight: .infinity).opacity(stale ? staleDim : 1) }
+                    VStack(spacing: 14) { PaneHeading(title: metric.title, nudge: 2, nudgeSide: -2).padding(.leading, 14); staleLine; chart.frame(maxHeight: .infinity).opacity(stale ? staleDim : 1) }
                         .padding(.leading, 6).padding(.trailing, 20).padding(.top, 4).padding(.bottom, 20)
                 } right: {
                     ScrollView {
-                        VStack(spacing: 14) { PaneHeading(title: metric.title, shown: false, nudge: 5); readout; range.place("range"); stats.place("stats"); processes.place("procs"); coverage.place("coverage") }
+                        VStack(spacing: 14) { PaneHeading(title: metric.title, shown: false, nudge: 2, nudgeSide: -2); readout; range.place("range"); stats.place("stats"); processes.place("procs"); coverage.place("coverage") }
                             .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 20)
                     }
                     .scrollsUnder()
@@ -314,7 +319,8 @@ struct HistoryView: View {
                 }
             } else {
                 ScrollView {
-                    VStack(spacing: 14) { PaneHeading(title: metric.title, nudge: 5).place("title"); staleLine; readout.place("readout"); range.place("range"); chart.frame(height: 260).opacity(stale ? staleDim : 1).place("chart"); stats.place("stats"); processes.place("procs"); coverage.place("coverage") }
+                    // On the other pages' line: 5 lower than all of them folded and open flat (12-31's stills, 55 against 50).
+                    VStack(spacing: 14) { PaneHeading(title: metric.title, nudge: 2, nudgeSide: -2).place("title"); staleLine; readout.place("readout"); range.place("range"); chart.frame(height: 260).opacity(stale ? staleDim : 1).place("chart"); stats.place("stats"); processes.place("procs"); coverage.place("coverage") }
                         // 20 pt from the display's edge like every list and tab title (16 put the title at 17).
                         .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 8)
                 }
@@ -455,6 +461,7 @@ struct DisplayHoldButton: View {
     // From the page that holds it: the status isn't watched through the model (StatusStore).
     var statusOn: Bool?
     var statusOff = false
+    var stale = false
     var reported: Bool? { display.on ?? statusOn }
     var isOn: Bool { wanted ?? reported ?? !statusOff }
     static let hold = 0.4, settle = 0.12
@@ -462,7 +469,7 @@ struct DisplayHoldButton: View {
         // Dimmed in its own colours while the Mac can't be reached: an opacity laid over it from outside didn't reach
         // the glyph, which draws in its own layer for the symbol swap. Offline it takes exactly the other three's colours,
         // white circle or not, so it doesn't look as if it still works.
-        let dim = model.stale ? offlineDim : 1, lit = isOn && !model.stale
+        let dim = stale ? offlineDim : 1, lit = isOn && !stale
         VStack(spacing: 6) {
             Image(systemName: isOn ? "sun.max.fill" : "moon")
                 .font(.system(size: 20))
@@ -525,7 +532,7 @@ struct DisplayHoldButton: View {
             withAnimation(.linear(duration: 0.3)) { fill = 0.3 / Self.hold }
         }
         // Nothing to switch while the Mac can't be reached.
-        .allowsHitTesting(!model.stale)
+        .allowsHitTesting(!stale)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Mac display")
         .accessibilityValue(isOn ? "On" : "Off")

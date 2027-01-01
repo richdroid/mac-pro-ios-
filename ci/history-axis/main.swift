@@ -44,6 +44,12 @@ check(r.dropFirst().dropLast().compactMap(\.text) == ["10:45", "11 PM", "11:15"]
 let n = run("1 h to 11:52 PM", end: at(ny, 2026, 12, 21, 23, 52), hours: 1)
 check(n.last?.label == "11:45", "the line nearest now (7 min back) keeps its label")
 
+// "Now" stands at the right end always: a time that would touch it keeps its line and gives up its label.
+for (end, h, kept) in [(at(ny, 2026, 12, 21, 23, 52), 1, ["11 PM", "11:15", "11:30"]), (at(ny, 2026, 12, 21, 23, 59), 24, ["6 AM", "12 PM", "6 PM"])] {
+    let t = HistoryAxis.ticks(domain: end.addingTimeInterval(-Double(h) * 3600)...end, hours: h, width: 330, calendar: ny, locale: us, now: 24)
+    check(t.compactMap(\.text) == kept, "\(h) h with Now: \(t.compactMap(\.text))")
+}
+
 // 6 hours: two-hourly when narrow, hourly when wide; 24 hours: 12 AM, 6 AM, 12 PM, 6 PM.
 let s = run("6 h to 12:04 AM, narrow", end: at(ny, 2026, 12, 22, 0, 4), hours: 6)
 check(round(s, every: 120), "6 h narrow on even hours")

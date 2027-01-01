@@ -89,16 +89,23 @@ struct ClaudeSignInRows: View {
     }
 }
 
-// Whether a sheet is wider than it is tall, the keyboard's height left out of it. Open upright the keyboard leaves it wider
-// than tall: the sheet went to its two halves with the first tap in a box, the box was made anew without his finger in it,
-// and the keyboard went again, so nothing could be typed (film land-apple, 12-23). A keyboard only ever takes height, so it is
-// judged by the tallest the sheet has been at this width; a new width (a fold, a turn) starts afresh, as PaneReader does.
-struct SheetPosture {
-    private var width: CGFloat = 0, tallest: CGFloat = 0
-    init() {}
-    private func height(_ s: CGSize) -> CGFloat { abs(s.width - width) > 1 ? s.height : max(tallest, s.height) }
-    func wide(_ s: CGSize) -> Bool { s.width > height(s) }
-    mutating func saw(_ s: CGSize) { tallest = height(s); width = s.width }
+// Whether a sheet has room for two halves, whatever the keyboard takes of it. Open upright the keyboard leaves it wider than
+// tall: the sheet went to its two halves with the first tap in a box, the box was made anew without his finger in it, and
+// the keyboard went again, so nothing could be typed (film land-apple, 12-23). Judged since by the tallest it had been at
+// one width, it did the same again: the keyboard takes width too there (about 75 pt, film installs-signin 12-31), which read
+// as a turn; and a phone turned upright or folded with the keyboard up gives a sheet never seen without it. So the window
+// says how the phone is held, as on the session page: it keeps its size under a keyboard.
+@MainActor enum SheetPosture {
+    static func wide(_ s: CGSize) -> Bool {
+        guard s.width > s.height else { return false }
+        #if os(iOS)
+        if let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.bounds.size {
+            SwipeLog.note("sheet \(Int(s.width))x\(Int(s.height)) in a window \(Int(w.width))x\(Int(w.height))")
+            return w.width > w.height
+        }
+        #endif
+        return true
+    }
 }
 
 struct ClaudeSignInSheet: View {
@@ -118,7 +125,6 @@ struct ClaudeSignInSheet: View {
     @State private var restarted = false
     @State private var slow = false
     @State private var flat = false
-    @State private var posture = SheetPosture()
     @FocusState private var typing: Bool
     // Whether the sheet is still up, for work that outlives it (a start still on its way to the Mac).
     private final class Up { var open = true }
@@ -133,7 +139,7 @@ struct ClaudeSignInSheet: View {
                 // Open flat the sheet spans the hinge: what it says in the left pane, what to do in the right, nothing on
                 // the fold (checklist 26, as Settings does it).
                 Group {
-                    if let fold = Self.fold(g, posture) {
+                    if let fold = Self.fold(g) {
                         HStack(spacing: 0) {
                             // The bar's centred title would sit on the hinge: the left pane carries the name instead.
                             Form {
@@ -149,7 +155,7 @@ struct ClaudeSignInSheet: View {
                         Form { info; actions }
                     }
                 }
-                .onChange(of: g.size, initial: true) { _, s in posture.saw(s); flat = Self.fold(g, posture) != nil }
+                .onChange(of: g.size, initial: true) { _, _ in flat = Self.fold(g) != nil }
             }
             .navigationTitle(flat ? "" : "Sign in to Claude")
             .navigationBarTitleDisplayMode(.inline)
@@ -177,8 +183,8 @@ struct ClaudeSignInSheet: View {
     }
 
     // Where the hinge is, in the sheet's own space, when the sheet lies across it (open flat); nil otherwise.
-    static func fold(_ g: GeometryProxy, _ posture: SheetPosture) -> CGRect? {
-        guard posture.wide(g.size) else { return nil }
+    @MainActor static func fold(_ g: GeometryProxy) -> CGRect? {
+        guard SheetPosture.wide(g.size) else { return nil }
         #if os(iOS)
         if #available(iOS 27.1, *), let c = g.reservedRegions(kind: .division, options: .includeInactive).first?.frame, c.minX > 150, c.maxX < g.size.width - 150 {
             return c.insetBy(dx: -max(0, 24 - c.width / 2), dy: 0)

@@ -79,7 +79,7 @@ struct MacNotifsView: View {
     static let how = "Each closes as it would on the Mac. Its buttons, like Allow or Turn Off, are never pressed."
     var shown: [MacNotif] { (feed.value?.notifications ?? []).filter { !gone.contains($0.id) } }
     var body: some View {
-        ConsolePage(title: "Notifications", place: "macnotifs", away: feed.away, lastRead: feed.lastRead) {
+        ConsolePage(title: "Notifications", place: "macnotifs", away: feed.away, lastRead: feed.lastRead, kept: feed.kept) {
             if let f = feed.value {
                 if !f.ok {
                     Section { Text(f.say ?? "The Mac’s notifications couldn’t be read.").foregroundStyle(.secondary) }
