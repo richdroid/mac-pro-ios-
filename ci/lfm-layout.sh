@@ -95,6 +95,14 @@ lay_sheet_fold() {
   lay_still sheetfold-0; for n in 1 2 3; do lay_at $LOUT; lay_still sheetfold-$n; done
 }
 
+lay_whole() {
+  local i k
+  for i in $(seq 1 30); do
+    sleep 8; k=$(plutil -extract 'history\.state.complete' raw "$(ab_box)/Library/Preferences/$APP.plist" 2>/dev/null)
+    { [ "$k" = true ] || [ "$k" = 1 ]; } && { echo "HISTORY $LP $LB whole after $((i * 8 + 13)) s" >> dist/lands.txt; sleep 8; return 0; }
+  done
+  echo "HISTORY $LP $LB NOT WHOLE: [$k]" >> dist/lands.txt
+}
 lay_publish() {
   rm -rf dist/layj; mkdir -p dist/layj
   local f; for f in dist/lay/*.png; do [ -f "$f" ] && sips -s format jpeg -s formatOptions 85 -Z 1200 "$f" --out dist/layj/$(basename "$f" .png).jpg > /dev/null 2>&1; done
@@ -110,8 +118,9 @@ lay_run() {
   sim_setup ""; ab_install; ab_app A
   lay_pose $LP
   [ $LP = open ] || calibrate portrait $LD || { sim_again; calibrate portrait $LD; } || { lay_publish "TOUCHES LAND WRONG, not compared"; return 1; }
-  # Each left open and alone once: a first launch makes its history file, and Charts shows Last.fm's own chart until it is there.
-  for LB in A B; do ab_app $LB; lay_open -tab 1; sleep 45; done
+  # Each left open and alone until its history has been read in full (it says so in its defaults): until then Charts shows Last.fm's own
+  # chart, without figures (runs 290 and 291 compared one with its history and one still without).
+  for LB in A B; do ab_app $LB; lay_open -tab 1; lay_whole; done
   for LB in A B; do ab_app $LB; lay_pages; done
   lay_publish "the page top to foot"
   for LB in A B; do ab_app $LB; lay_uses; done
