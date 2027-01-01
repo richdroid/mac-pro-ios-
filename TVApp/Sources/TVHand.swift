@@ -619,6 +619,8 @@ import CoreHaptics
     static func sendStream(_ model: TVModel, item: MediaItem, stream: StremioStream, list: [StremioStream], velocity: CGSize, avoid: Set<String> = [], startOver: Bool? = nil,
                            receipt given: [String: Any]?? = nil, again asked: Bool = false, thrownAt: Date = Date(), byHand: Bool = true,
                            picked: Bool = false, switching given2: Bool? = nil) {
+        // From the start: his choice on its page, else what he last chose, if it was left again at once. Settled at the throw.
+        let startOver = startOver ?? model.leftOver(item)
         // The throw's receipt: the caller's, else the one this release holds.
         let receipt = given ?? FlickAttempt.takeReceipt()
         // The same stream thrown again within two minutes of a throw of it that ended with no answer from the Mac (the

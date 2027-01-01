@@ -41,7 +41,12 @@ struct TitleRoute: Hashable { let id: UUID }
     var episodesEmpty = false
     var chosen: String?
     var failed: Set<String> = []
-    var startOver = false
+    // Start over, or "Resume instead": his choice here, until the TV has had it on and left it again (TVModel.leftOver).
+    private var chose: (over: Bool, at: Date)?
+    var startOver: Bool {
+        get { TVModel.current?.leftOver(cardItem, since: chose?.at ?? .distantPast) ?? chose?.over ?? false }
+        set { chose = (newValue, Date()) }
+    }
     var about: String?
     var note: (text: String, at: Date)?
     var showsAllStreams = false
@@ -70,6 +75,18 @@ struct TitleRoute: Hashable { let id: UUID }
         return MediaItem(title: item.title, subtitle: "S\(e.season) E\(e.episode)", art: item.art, id: NextUp.link(r.imdb, e.id), kind: "series", progress: p)
     }
     var progress: Double? { ref == nil ? nil : ShelfSend.progress(cardItem) }
+    // The minute a spot stands for, for "Resumes at".
+    func resumeClock(_ p: Double) -> String? {
+        var total = Double(isSeries ? (episode?.runtime ?? 0) : 0) * 60
+        // A film has no runtime here, but its card says what's left ("85 min left"): the whole is that over what's left of
+        // it (pre-gate on r1: a film's line said "where you left off" under "85 min left").
+        // The card's own place goes with the card's own words, whatever has been read since.
+        if total <= 0, !isSeries, let was = item.progress ?? progress, was < 0.99, let m = item.shownSubtitle.range(of: #"(\d+) min left"#, options: .regularExpression),
+           let left = Double(item.shownSubtitle[m].split(separator: " ").first ?? "") { total = left * 60 / (1 - was) }
+        guard total > 0 else { return nil }
+        let s = Int(total * p)
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
     var stream: StremioStream? { streams.first { $0.token == chosen } }
     var seasons: [Int] { Array(Set((meta?.episodes ?? []).map(\.season))).sorted { a, b in (a == 0 ? 1000 : a) < (b == 0 ? 1000 : b) } }
     var seasonEpisodes: [StremioEpisode] { (meta?.episodes ?? []).filter { $0.season == season }.sorted { $0.episode < $1.episode } }
@@ -234,7 +251,7 @@ struct TitleRoute: Hashable { let id: UUID }
     }
     private func move(to e: StremioEpisode) {
         guard e.id != episode?.id else { return }
-        episode = e; season = e.season; startOver = false
+        episode = e; season = e.season; chose = nil
         chosen = nil; failed = []; listFor = nil
         // In hand, its streams are this step's too: found a turn later, "Finding streams…" was drawn over the first of them.
         if let r = ref, let v = video, let l = StreamCache.shared.inHand(type: r.type, imdb: r.imdb, video: v) { finding = false; noStreams = false; streamsUnreachable = false; set(l); return }
@@ -832,7 +849,7 @@ struct TitlePage: View {
             if wanted {
                 if !beside { Spacer(minLength: 0) }
                 // On the "Streams" line both say it shorter: folded, the long words broke in two and "Resume instead" lost its end.
-                WordsInTurn(text: st.startOver ? (beside ? "Plays from the start" : "From the start") : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off"), alignment: beside ? .leading : .trailing) { w in
+                WordsInTurn(text: st.startOver ? (beside ? "Plays from the start" : "From the start") : "Resumes" + (st.progress.flatMap(st.resumeClock).map { " at " + $0 } ?? " where you left off"), alignment: beside ? .leading : .trailing) { w in
                     if beside { Text(w).lineLimit(2).minimumScaleFactor(0.85) }
                     else { ViewThatFits(in: .horizontal) { Text(w).lineLimit(1); Text(w).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8) } }
                 }
@@ -860,17 +877,6 @@ struct TitlePage: View {
         .padding(.horizontal, 10).frame(height: 30)
         .foregroundStyle(lit ? .black : .white)
         .background(lit ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.black.opacity(0.62)), in: Capsule())
-    }
-    func resumeClock(_ p: Double) -> String? {
-        var total = Double(st.isSeries ? (st.episode?.runtime ?? 0) : 0) * 60
-        // A film has no runtime here, but its card says what's left ("85 min left"): the whole is that over what's left of
-        // it (pre-gate on r1: a film's line said "where you left off" under "85 min left").
-        // The card's own place goes with the card's own words, whatever has been read since.
-        if total <= 0, !st.isSeries, let was = st.item.progress ?? st.progress, was < 0.99, let m = st.item.shownSubtitle.range(of: #"(\d+) min left"#, options: .regularExpression),
-           let left = Double(st.item.shownSubtitle[m].split(separator: " ").first ?? "") { total = left * 60 / (1 - was) }
-        guard total > 0 else { return nil }
-        let s = Int(total * p)
-        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
     func touchDown() {
         // In his hand the card is drawn by the window's layer, over the lip it goes toward, from the first moment: the

@@ -1344,25 +1344,34 @@ final class TVModel {
     var videoPlaying: Bool? { status?.session.map { $0.playing || between } }
     // What has gone from the TV and where it was left, the last one first: its page offers that spot, and a throw of it from
     // anywhere begins there. Both went by the card's older word: "Resumes at 15:18" under an episode played to its end.
-    struct Left { var session: TVStatus.Session, heard: Date, spot: Double, at: Date, listed: Double? }
+    // `over`: he had it start over, and left it within its first hundredth: from the start stands, the spot known before kept for
+    // "Resume instead".
+    struct Left { var session: TVStatus.Session, heard: Date, spot: Double, at: Date, listed: Double?, over = false }
     @ObservationIgnored private var lefts: [Left] = []
     // The film or episode last read on the TV, and when that was.
     @ObservationIgnored private var seenOn: (session: TVStatus.Session, heard: Date)?
+    // The last start sent from here, if it was told to begin at the start, and the spot that was known then.
+    @ObservationIgnored var sentOver: (item: MediaItem, spot: Double)?
     // Counted up when a spot changes with no new reading, so the page's words are always what would be sent.
     private var leftTurn = 0
     // (Gone within its first hundredth, a start that didn't hold: the spot known before it stands.)
     // Every reading, as it comes. The TV out of reach has nothing on that is known of: what was last read stands there too.
     private func noteLeft(_ s: TVStatus, heard: Date = Date()) {
         let on = s.online ? s.session.flatMap { $0.pkg == "com.stremio.one" ? $0 : nil } : nil
-        defer { if s.online { seenOn = on.map { ($0, heard) } } }
+        defer { if s.online { seenOn = on.map { ($0, heard) } }; listedAnew() }
         guard let was = seenOn, on.map({ Self.onWords($0) == Self.onWords(was.session) }) != true else { return }
         let began = on.flatMap { o in o.playing ? o.sampledAt.map { Date(timeIntervalSince1970: ($0 - (o.position ?? 0)) / 1000) } : nil }
-        guard let spot = ShelfSend.spot(was.session, till: SpotRule.till(heard: was.heard, was: was.session.seasonEpisode, now: on?.seasonEpisode, nowBegan: on?.isShow(was.session.showName) == true ? began : nil)), spot > 0.01 else { return }
+        guard let spot = ShelfSend.spot(was.session, till: SpotRule.till(heard: was.heard, was: was.session.seasonEpisode, now: on?.seasonEpisode, nowBegan: on?.isShow(was.session.showName) == true ? began : nil)) else { return }
+        var new = Left(session: was.session, heard: was.heard, spot: spot, at: Date(), listed: nil)
+        if spot <= 0.01 {
+            guard let o = sentOver, Self.isOf(new, o.item) else { return }
+            new.spot = o.spot; new.over = true
+        } else if let o = sentOver, Self.isOf(new, o.item) { sentOver = nil }
         // Noted already as the TV went out of reach: only what the next one tells is new.
-        if let i = lefts.firstIndex(where: { $0.heard == was.heard }) { if spot > lefts[i].spot { lefts[i].spot = spot }; return }
+        if let i = lefts.firstIndex(where: { $0.heard == was.heard }) { if spot > lefts[i].spot { lefts[i].spot = spot; lefts[i].over = false }; return }
         lefts.removeAll { Self.onWords($0.session) == Self.onWords(was.session) }
-        let new = Left(session: was.session, heard: was.heard, spot: spot, at: Date(), listed: nil)
-        lefts.insert(new, at: 0); lefts[0].listed = Self.listed(new)
+        new.listed = Self.listed(new)
+        lefts.insert(new, at: 0)
         if lefts.count > 24 { lefts.removeLast() }
         HandLog.note(String(format: "left the TV: %@ at %.3f, read %.1f s before", was.session.seasonEpisode.map { "S\($0.season) E\($0.episode)" } ?? "the film", spot, Date().timeIntervalSince(was.heard)))
     }
@@ -1375,18 +1384,20 @@ final class TVModel {
     private static func listed(_ l: Left) -> Double? {
         BrowseStore.shared(.stremio).rows.first { $0.title == "Continue watching" }?.items.first { isOf(l, $0) }?.progress
     }
-    // Continue watching has come anew.
+    // Continue watching has come anew, or its word of before may count by now.
     func listedAnew() {
         for i in lefts.indices {
-            guard let p = Self.listed(lefts[i]), p != lefts[i].listed else { continue }
-            if SpotRule.takes(listed: p, was: lefts[i].listed, left: lefts[i].spot, since: Date().timeIntervalSince(lefts[i].at)) { lefts[i].spot = p; leftTurn += 1 }
-            lefts[i].listed = p
+            guard let p = Self.listed(lefts[i]), p > 0.01 || !lefts[i].over, SpotRule.takes(listed: p, was: lefts[i].listed, left: lefts[i].spot, since: Date().timeIntervalSince(lefts[i].at)) else { continue }
+            lefts[i].spot = p; lefts[i].listed = p; lefts[i].over = false; leftTurn += 1
         }
     }
-    func leftSpot(_ item: MediaItem) -> Double? {
+    private func left(_ item: MediaItem) -> Left? {
         _ = leftTurn
-        return lefts.first { Self.isOf($0, item) }?.spot
+        return lefts.first { Self.isOf($0, item) }
     }
+    func leftSpot(_ item: MediaItem) -> Double? { left(item)?.spot }
+    // Whether it begins at its start, with nothing said of it since `asked` (his own choice on its page): nil, that choice stands.
+    func leftOver(_ item: MediaItem, since asked: Date = .distantPast) -> Bool? { left(item).flatMap { $0.at > asked ? $0.over && !isOnTV(item, .stremio) : nil } }
     private func noteBetween(_ s: TVStatus) {
         let was = status?.session, now = s.session
         let ran = !staleStatus && was?.playing == true && playHeld?.playing != false

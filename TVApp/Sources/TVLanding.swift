@@ -359,7 +359,11 @@ enum SpotRule {
     // Continue watching has come again since. It is news only where it says something else than it did as the film was left, and
     // for the first minutes only where it is further on: it is written now and then, and may still say an earlier minute of the
     // very same evening. Later on it is what knows of a film watched elsewhere.
-    static func takes(listed: Double, was: Double?, left: Double, since: TimeInterval) -> Bool { listed != was && (listed > left || since > 600) }
+    // A word refused is asked again once those minutes are over. Seen to its end, a word from its last minutes is no news at all:
+    // the list may never say more of it than that.
+    static func takes(listed: Double, was: Double?, left: Double, since: TimeInterval) -> Bool {
+        listed != was && (listed > left || since > 600) && !(left >= 0.97 && listed >= 0.9)
+    }
 }
 
 // Which of a show's episodes he has watched, from what is known on this phone: where Stremio's Continue watching says he is

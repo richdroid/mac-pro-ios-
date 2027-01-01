@@ -693,6 +693,7 @@ extension TVModel {
         // Where it starts, settled as he lets go and the same in every send of this throw.
         // (Another stream within its last minutes goes with no spot of ours: Stremio's own, never "near the end, so from the top".)
         let fromStart = ShelfSend.takeRestart(item), spot = ShelfSend.progress(item).flatMap { switching && $0 >= 0.97 ? nil : $0 }
+        sentOver = fromStart ? spot.map { (item, $0) } : nil
         let target = FlickTarget(item: item, source: .stremio)
         let lineage = target.lineage
         beginStart(.init(title: item.title, art: item.art, line: ShelfSend.episodeLine(item), switching: switching, token: first.token), target: target, flick: receipt?["id"] as? String)

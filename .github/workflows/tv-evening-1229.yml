@@ -96,8 +96,16 @@ jobs:
           esac
           case "$SAID" in *'[versus]'*)
             $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; sleep 5; STANDS=1
-            T 400 xcrun simctl install "$DEVICE" ../before/build-sim/Build/Products/Release-iphonesimulator/TV.app && T 1800 python3 ci/tv-evening/evening.py "$DEVICE" "$D" openup 3 dist versus ;;
+            T 400 xcrun simctl install "$DEVICE" ../before/build-sim/Build/Products/Release-iphonesimulator/TV.app || { echo "no build before: this one alone"; grep -E 'error:' dist/build-before.log | sort -u | head -20; }
+            T 1800 python3 ci/tv-evening/evening.py "$DEVICE" "$D" openup 3 dist versus ;;
           esac
+          # "[flat nextkey late]": those parts open flat before any other, and not again when flat's turn comes. Turned as the loop below turns.
+          FLAT=$(printf '%s' "$SAID" | sed -n 's/.*\[flat \([a-z ]*\)\].*/\1/p' | head -1)
+          if [ -n "$FLAT" ]; then
+            [ -n "$STANDS" ] || { $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; sleep 5; }
+            $D "$DEVICE" rotate 3 || true; sleep 5; $D "$DEVICE" pose closed || true; sleep 5; $D "$DEVICE" pose open || true; sleep 5; STANDS=
+            echo "== open, first"; python3 ci/tv-evening/evening.py "$DEVICE" "$D" open 3 dist $FLAT
+          fi
           for P in openup closed open; do
             case $P in
               # Turned once: a second turn laid it on its side.
@@ -106,7 +114,7 @@ jobs:
               open) $D "$DEVICE" pose open || true; d=3 ;;
             esac
             sleep 5; echo "== $P"
-            case " ${POSES:-openup closed open} " in *" $P "*) python3 ci/tv-evening/evening.py "$DEVICE" "$D" $P $d dist $PARTS ;; esac
+            case " ${POSES:-openup closed open} " in *" $P "*) GO=; for q in $PARTS; do [ $P = open ] && case " $FLAT " in *" $q "*) continue ;; esac; GO="$GO $q"; done; python3 ci/tv-evening/evening.py "$DEVICE" "$D" $P $d dist $GO ;; esac
           done
           case "$SAID" in *'[effects]'*) T 3300 bash ci/tv-evening/effects/run.sh "$DEVICE" "$PWD/dist" 10; echo "effects ended $?" ;; esac
           cp ~/Library/Logs/DiagnosticReports/TV-*.ips dist/ 2>/dev/null; for f in dist/TV-*.ips; do [ -f "$f" ] && mv "$f" "$f.txt"; done

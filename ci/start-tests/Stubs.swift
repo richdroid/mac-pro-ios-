@@ -8,6 +8,7 @@ func withAnimation<T>(_ a: Animation, _ f: () throws -> T) rethrows -> T { try f
 struct MediaItem: Hashable {
     var title: String, subtitle = "", art = "", id = "", kind = "movie", progress: Double? = nil, resume: Int? = nil, slug: String? = nil
     var isYouTube: Bool { kind == "youtube" }
+    var shownSubtitle: String { subtitle }
     var stremioRef: (type: String, imdb: String, video: String?)? {
         if id.hasPrefix("stremio:///detail/") {
             let p = id.dropFirst(18).split(separator: "/").map(String.init)
@@ -22,7 +23,7 @@ struct StremioStream: Hashable {
     var source: SourceRule.Source { SourceRule.Source(addon: name, quality: quality ?? "", file: description) }
     var isPick: Bool { token.isEmpty }
 }
-struct StremioEpisode: Hashable { let id: String, season: Int, episode: Int, name: String, thumb: String }
+struct StremioEpisode: Hashable { let id: String, season: Int, episode: Int, name: String, thumb: String; var runtime: Int? = nil }
 struct StremioMeta { var about = ""; var episodes: [StremioEpisode] }
 struct RecentFlick { var title: String, art: String, imdb: String, type: String, video: String?, episode: String?, at: Date }
 @MainActor final class RecentFlicks { static let shared = RecentFlicks(); var list: [RecentFlick] = []; func add(_ r: RecentFlick) { list.insert(r, at: 0) } }
@@ -56,13 +57,15 @@ enum FlickReceipt {
 @MainActor final class StreamCache { static let shared = StreamCache(); var none: Set<String> = []; func inHand(type: String, imdb: String, video: String) -> [StremioStream]? { none.contains(video) ? nil : [] }; func forget(type: String, imdb: String, video: String) {}; func streams(type: String, imdb: String, video: String, again: Bool) async -> [StremioStream]? { nil } }
 @MainActor enum ShelfSend { static var restart: String? }
 @MainActor final class TitleState {
-    var item: MediaItem, meta: StremioMeta?, episode: StremioEpisode?, season = 0, streams: [StremioStream] = [], failed: Set<String> = [], startOver = false, chosen: String?, ownTick: String?
+    var item: MediaItem, meta: StremioMeta?, episode: StremioEpisode?, season = 0, streams: [StremioStream] = [], failed: Set<String> = [], chose: (over: Bool, at: Date)?, chosen: String?, ownTick: String?
     var sentToken: String? { didSet { if sentToken != nil { picked = true } } }
     var sentAt = Date.distantPast, playedAt: Date?, failedAt = Date.distantPast, note: String?, picked = false, hadOn = false, thrownRow: StremioEpisode?, acts = 0
-    init(_ i: MediaItem, _ m: StremioMeta, at e: StremioEpisode) { item = i; meta = m; episode = e }
+    init(_ i: MediaItem, _ m: StremioMeta, at e: StremioEpisode?) { item = i; meta = m; episode = e }
     func findStreams() async {}
     var ref: (type: String, imdb: String, video: String?)? { item.stremioRef }
     var video: String? { episode?.id }
+    var isSeries: Bool { ref?.type == "series" }
+    var progress: Double? { ShelfSend.progress(cardItem) }
     var finding = false, noStreams = false, streamsUnreachable = false, listFor: String?, listIn: String?
     func set(_ l: [StremioStream]) { streams = l }
 }
@@ -140,7 +143,7 @@ enum TVBridge {
     var startFlick: String?, calledOff = false
     var status: TVStatus?, staleStatus = false, reachable = true, endedLost = false, startOpen = false, away = false, mirrorLive = true
     var heardAs: (imdb: String, video: String?, mark: String)?, failure: (id: UUID, at: Date)?, tvReadAt = Date.distantPast
-    var lefts: [Left] = [], seenOn: (session: TVStatus.Session, heard: Date)?, leftTurn = 0
+    var lefts: [Left] = [], seenOn: (session: TVStatus.Session, heard: Date)?, leftTurn = 0, sentOver: (item: MediaItem, spot: Double)?
     var landedToken: String?, landWait: UUID?, landingDue: Date?, playedLineage: UUID?, readFirstFor: UUID?, startEndedAt = Date.distantPast, rejoinedAt = Date.distantPast, landedAt = Date.distantPast
     var unheardEnd: (imdb: String, video: String?, token: String?, at: Date, item: MediaItem?, again: () -> Void)?
     var videoIsCurrent: Bool { status?.session != nil }

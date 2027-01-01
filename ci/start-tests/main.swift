@@ -606,7 +606,49 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     w = await thrown(m, st.cardItem); check(w == "restart", "sent: ended, and Continue watching still says its last minutes (\(w))")
     for i in m.lefts.indices { m.lefts[i].at -= 3600 }; BrowseStore.s.rows = cont(0.2)
     w = await thrown(m, st.cardItem); check(w == "resume 0.20", "sent: an hour on, watched again elsewhere: Continue watching's (\(w))")
+    // He went back on purpose with the TV's own remote, the phone asleep: a lower word, not taken while it may be an earlier save of
+    // the same evening, and asked again once it can't be. The list that brings it is the same one all along.
+    m = world(on(9, 20)); BrowseStore.s.rows = cont(0.34); st = page(m); m.status = TVStatus(session: on(9, 20, ago: 1560)); goes(m, to: TVStatus(session: nil), read: 1560)
+    m.lefts[0].at -= 120; BrowseStore.s.rows = cont(0.2)
+    w = await thrown(m, st.cardItem); check(w == "resume 0.44", "sent: Continue watching lower, two minutes after it was left: not yet (\(w))")
+    m.lefts[0].at -= 540; m.noteLeft(TVStatus(session: nil))
+    w = await thrown(m, st.cardItem); check(w == "resume 0.20", "sent: the same lower word, eleven minutes after: taken (\(w))")
+    // Its end seen by the phone, and the list's last word of it a minute before that end, for good: still its end.
+    m = world(on(9, 44.9)); BrowseStore.s.rows = cont(0.34); st = page(m); goes(m, to: TVStatus(session: nil)); BrowseStore.s.rows = cont(0.94); m.lefts[0].at -= 660; m.noteLeft(TVStatus(session: nil))
+    w = await thrown(m, st.cardItem); check(w == "restart", "sent: ended, and the list never said more than its credits (\(w))")
+    // Start over, and stopped again in its first seconds: from the start stands, on its page and from anywhere. His throw is the
+    // app's own here, as the page and the shelf make it.
+    func lets(_ m: TVModel, _ i: MediaItem, over: Bool? = nil) async -> String {
+        if let now = m.status { TVBridge.tv = now }
+        TVBridge.sends = []; TVBridge.answer = { _, say in say("got"); return ["ok": true, "token": "s0"] }
+        Thrower.sendStream(m, item: i, stream: s0, list: [s0], velocity: .zero, startOver: over); await m.shelfStart?.value
+        guard let b = TVBridge.sends.first?.body else { return "nothing sent" }
+        return b["restart"] as? Bool == true ? "restart" : (b["resume"] as? Double).map { String(format: "resume %.2f", $0 - 0.001) } ?? "no spot"
+    }
+    for known in ["the TV", "the card"] {
+        m = world(known == "the TV" ? on(9, 20) : nil); BrowseStore.s.rows = cont(0.34); st = page(m); if known == "the TV" { goes(m, to: TVStatus(session: nil)) }
+        st.startOver = true; w = await lets(m, st.cardItem, over: st.startOver); check(w == "restart", "over: Start over, its spot known from \(known) (\(w))")
+        m.status = TVStatus(session: on(9, 20 / 60)); goes(m, to: TVStatus(session: nil))
+        check(st.startOver, "over: stopped after 20 seconds, its page still says from the start (\(known))")
+        let shelf = MediaItem(title: "Harbour Lights", id: link(9), kind: "series", progress: 0.34)
+        w = await lets(m, shelf); check(w == "restart", "over: and thrown from the shelf it begins there (\(known): \(w))")
+        let fresh = page(m); check(fresh.startOver && spot(fresh) > 0.3, "over: a page opened since says so too, and can still go back to the old spot (\(known): \(spot(fresh)))")
+        fresh.startOver = false; w = await lets(m, fresh.cardItem, over: fresh.startOver); check(w == (known == "the TV" ? "resume 0.44" : "resume 0.34") || w == "resume 0.33", "over: \"Resume instead\" goes there (\(known): \(w))")
+        m.status = TVStatus(session: on(9, 30)); goes(m, to: TVStatus(session: nil))
+        w = await lets(m, shelf); check(!st.startOver && w == "resume 0.67", "over: watched on to 30 minutes and left: it resumes there, page and shelf (\(known): \(st.startOver), \(w))")
+    }
+    m = world(on(9, 20)); BrowseStore.s.rows = cont(0.34); st = page(m); goes(m, to: TVStatus(session: nil)); _ = await lets(m, st.cardItem); m.status = TVStatus(session: on(9, 0.2)); goes(m, to: TVStatus(session: nil))
+    w = await lets(m, st.cardItem); check(!st.startOver && w == "resume 0.44", "over: a start that wasn't from the start and didn't hold keeps the spot (\(st.startOver), \(w))")
     BrowseStore.s.rows = []
+    #if !NOCLOCK
+    // A film's minute, as its page says it and as it is sent.
+    let ferry = MediaItem(title: "The Night Ferry", subtitle: "50 min left", id: "tt7654321", progress: 0.5), length = 6_000_000.0
+    m = world(.init(playing: false, description: ["The Night Ferry"], position: 0.301 * length, duration: length, sampledAt: 0)); TVModel.current = m
+    st = TitleState(ferry, StremioMeta(episodes: []), at: nil); check(st.item.progress.flatMap(st.resumeClock) == "50:00", "film: its card's own spot, half of a hundred minutes")
+    goes(m, to: TVStatus(session: nil)); let says = st.progress.flatMap(st.resumeClock) ?? "nothing"
+    check(says == "30:06", "film: left at 0.301, its page says that minute (\(says))")
+    _ = await lets(m, st.cardItem); let went = TVBridge.sends.first?.body["resume"] as? Double ?? -1; check(went == 0.301, "film: and that is what is sent (\(went))")
+    #endif
 }
 #endif
 Task { @MainActor in
