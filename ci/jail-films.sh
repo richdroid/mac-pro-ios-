@@ -103,6 +103,31 @@ uprightagain() {
   turntyping turn-page 9001 "!seek 0.3 add.link;!seek 0.3 add.link.field" add.link.field -tab 1
   [ -d "$BEFORE" ] && swapin "$BEFORE" && { shot warm364$x $d 20 -tab 0; awayagain was- $d $x; PORT=9083 PRE=9 GAP=3 film was-claude-typing$x $d 4 "tap claude.code;!typing abc" -tab 2 -openLink macproapp://claude/signin -signInStage code; turntyping was-turn-apple 9142 "tap apple.signin;tap apple.email" apple.email -tab 1; } || echo "no build of 364 to compare with" | tee -a dist/PROBLEMS.txt
 }
+# The warden's round 8, in this posture: the Music card with its speaker never answering, and a page's "last read" line,
+# with the text at its usual size and at the slider's largest. The app is dark whatever the phone is set to: one still of
+# each in light says so. The line comes some 65 s after the
+# stand-in stops answering: two asks left without an answer.
+eight() {
+  local IFS=$' \t\n' d=$1 x=$2 z y
+  date; echo "round 8 $x"
+  PORT=9116 PRE=2 film music-fails$x $d 32 "" -tab 6
+  for z in large extra-extra-extra-large; do
+    y=$x; [ $z = large ] || y=$x-largest
+    xcrun simctl ui "$DEVICE" content_size $z || echo "no text size $z" | tee -a dist/PROBLEMS.txt
+    PORT=9113 shot music-notanswering$y $d 11 -tab 6
+    going; PORT=9335 PRE=2 film fans-away$y $d 95 "" -tab 5 -openLink macproapp://control/fans
+    going; PORT=9335 PRE=2 film storage-away$y $d 95 "" -tab 5 -openLink macproapp://control/storage
+  done
+  xcrun simctl ui "$DEVICE" content_size large
+  going; PORT=9335 PRE=2 film macos-away$x $d 95 "" -tab 5 -openLink macproapp://macos
+  xcrun simctl ui "$DEVICE" appearance light
+  PORT=9113 shot music-notanswering$x-light $d 11 -tab 6
+  going; PORT=9335 shot fans-away$x-light $d 104 -tab 5 -openLink macproapp://control/fans
+  xcrun simctl ui "$DEVICE" appearance dark
+  PORT=9001
+}
+# going: port 9335's Mac answers until the page is well up (26 s from here), then no more.
+going() { curl -s -m 5 http://127.0.0.1:9335/from-now; ( sleep 14; curl -s -m 5 http://127.0.0.1:9335/from-now ) > /dev/null 2>&1 & }
 jailfilms() {
   local d=$1 x=$2 F="-tab 5 -openLink macproapp://control/fans -findBack YES" H p whole=false
   # Whole open upright; folded and open flat only what the first run found or missed (12-31). Upright's whole was judged on
@@ -111,11 +136,16 @@ jailfilms() {
     [ "$JAIL_UPRIGHT" = whole ] || { uprightagain $d; return; }
     whole=true
   fi
-  # What was still owed when the rest had been judged (12-31): the link's box through two turns and two folds, and Kite's
-  # press away from home open flat, first in its own film. JAIL_OPEN=whole for all of it again.
-  [ $d = 3 ] && [ "$JAIL_OPEN" != whole ] && {
+  # Round 8's two fixes, in all three postures on one machine (12-31). JAIL_OPEN=whole for all of it again; "owed" for the
+  # link's box through two turns and two folds, and Kite's press away from home open flat.
+  [ $d = 3 ] && [ "$JAIL_OPEN" = owed ] && {
     turntyping turn-page 9001 "!seek 0.3 add.link;!seek 0.3 add.link.field" add.link.field -tab 1
     turned wide; unsent; PORT=9145 PRE=9 GAP=11 film installs-away$x 3 14 "!seekspot 0.3 key.Kite" -pretendInstaller YES -tab 1 -findBack YES
+    return
+  }
+  [ $d = 3 ] && [ "$JAIL_OPEN" != whole ] && {
+    turned wide; eight 3 -open; turned tall; eight 3 -portrait
+    $D "$DEVICE" pose closed; sleep 5; eight 1 -folded; $D "$DEVICE" pose open; sleep 5
     return
   }
   date; echo "jail films $x"

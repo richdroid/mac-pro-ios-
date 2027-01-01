@@ -37,8 +37,9 @@ enum MusicRules {
         let off = state == "off" || state == "released"
         guard airplay else { return off || lost ? ("On the Mac’s speakers", false) : nil }
         guard off || lost else { return nil }
-        // Never came, for all the Mac's tries: that, and what brings it back (`mend`), not only "isn't connected".
-        if neverCame(airplay: airplay, state: state, lost: lost, builtin: builtin) { return ("No sound: \(name == "The speaker" ? "the speaker" : name) isn’t answering", true) }
+        // Never came, for all the Mac's tries: why is the card's larger line (`notAnswering`), and what it does to him and
+        // what brings it back are the small one under it.
+        if neverCame(airplay: airplay, state: state, lost: lost, builtin: builtin) { return (mend, true) }
         if builtin == true { return ("No sound: \(name == "The speaker" ? "the speaker" : name) isn’t connected", true) }
         if lost { return ("\(name) lost its link", true) }
         // He let it go and another output plays: the speaker's own key says it was let go.
@@ -47,7 +48,14 @@ enum MusicRules {
     }
 
     static func neverCame(airplay: Bool, state: String?, lost: Bool, builtin: Bool?) -> Bool { airplay && state == "off" && !lost && builtin != false }
-    static let mend = "Unplug it for 10 seconds"
+    // The reason first and larger, what to do under it: "Unplug it for 10 seconds" stood over it, in the artist's place, an
+    // order with no reason (12-31).
+    static func notAnswering(_ speaker: String) -> String { "\(speaker == "Speaker" ? "The speaker" : speaker) isn’t answering" }
+    static let mend = "No sound. Unplug it for 10 seconds"
+
+    // Whether Keep Playing on Mac has anywhere to play. Since 12-30 the Mac never plays a song on its own speakers and
+    // refuses one that would: with the speaker gone and no other output picked, the key could only end in that refusal.
+    static func playsThere(state: String?, lost: Bool, builtin: Bool?) -> Bool { builtin == false || !(state == "off" || state == "released" || lost) }
 
     // "Playing on HK Invoke" stays on the Lock Screen for hours unless something takes it off. Once per session: when he
     // ends it, or when it is first seen to be over (also at the first look, for one left from before).

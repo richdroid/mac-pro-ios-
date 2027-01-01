@@ -601,7 +601,11 @@ struct StaleLine: View {
         TimelineView(.periodic(from: .now, by: 5)) { c in
             // Why, as it stands now: the Mac gone, its dashboard restarting, or only slow with this page.
             let why = Reach.shared.why
-            Label(lastRead.map { "Last read \(Self.ago($0, now: c.date)) · \(why.short)" } ?? why.words, systemImage: why.symbol)
+            // Not a Label: in a List one sets its symbol in a column of its own, a word's width from the text.
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: why.symbol).accessibilityHidden(true)
+                Text(lastRead.map { "Last read \(Self.ago($0, now: c.date)) · \(why.short)" } ?? why.words)
+            }
                 .font(.footnote.weight(.medium)).foregroundStyle(.orange).monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -828,14 +832,14 @@ extension View {
     // On the section a page's name stands alone in. The list rounds a row's corners off, and at the cards' edge the name
     // stood in them: the F of Fans and the V of Version History had their heads cut, whatever room was above. So its row
     // runs the list's full width and the name is set in by the cards' own 20 pt, clear of both corners.
-    func nameRow() -> some View {
+    func nameRow(under: CGFloat = 14) -> some View {
         listSectionMargins(.horizontal, 0)
-            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 14, trailing: 20)).listRowSeparator(.hidden)
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: under, trailing: 20)).listRowSeparator(.hidden)
     }
-    // A pushed page's: 14 pt of the row under the name, and the gap to the next block, `gap` in all, gives the 14 back. A
+    // A pushed page's: 14 pt of the row under the name (`under`), and the gap to the next block, `gap` in all, gives them back. A
     // block with a heading of its own (`headed`) stands closer, as the list puts one: the heading brings its own room.
-    func pageNameRow(gap: CGFloat = 35, headed: Bool = false) -> some View {
-        nameRow().listSectionSpacing(.custom(gap - 14 - (headed ? 16 : 0)))
+    func pageNameRow(gap: CGFloat = 35, headed: Bool = false, under: CGFloat = 14) -> some View {
+        nameRow(under: under).listSectionSpacing(.custom(max(0, gap - under - (headed ? 16 : 0))))
     }
 }
 

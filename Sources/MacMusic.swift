@@ -838,9 +838,11 @@ struct MacMusicSection: View {
         if let t = s?.song?.title, !t.isEmpty { return t }
         return store.phase == "connecting" || store.phase == "starting" ? "Starting on the Mac" : "Mac Pro"
     }
+    // The session's speaker never came: the artist's place says so, and the line under it what to do.
+    private var unanswered: Bool { session && MusicRules.neverCame(airplay: s?.airplay == true, state: s?.speakerState, lost: s?.speakerLost == true, builtin: store.builtin) }
     private var cardSubtitle: String {
         if !session { return subtitle }
-        if MusicRules.neverCame(airplay: s?.airplay == true, state: s?.speakerState, lost: s?.speakerLost == true, builtin: store.builtin) { return MusicRules.mend }
+        if unanswered { return MusicRules.notAnswering(speakerName) }
         if let a = s?.song?.artist, !a.isEmpty { return a }
         if let who = s?.sender { return "From \(who)" }
         return "AirPlay"
@@ -975,14 +977,19 @@ struct MacMusicSection: View {
                     .opacity(store.skipping != nil ? 0.4 : 1)
                     .animation(Motion.fade, value: store.skipping)
                 VStack(alignment: .leading, spacing: 2) {
-                Text(cardSubtitle).font(.body).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
+                // Whole beside the cover at every text size, its mark made smaller with it: what is wrong is never cut.
+                (unanswered ? Text("\(Text(Image(systemName: "exclamationmark.circle.fill")).foregroundStyle(.orange)) \(cardSubtitle)") : Text(cardSubtitle))
+                    .foregroundStyle(.white.opacity(unanswered ? 0.95 : 0.68)).lineLimit(1).minimumScaleFactor(unanswered ? 0.6 : 1)
+                    .accessibilityLabel(cardSubtitle)
+                    .font(.body)
                     .opacity(store.skipping != nil ? 0.4 : 1)
                     .animation(Motion.fade, value: store.skipping)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if l.warn { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange) }
+                    // One mark for one fault: on the line above when that one names it.
+                    if l.warn, !unanswered { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange) }
                     // One line, always: a two-line answer pushed the bar, the keys, the capsule and the speaker row down 10 pt
                     // and back (gate A 12-21 round 2, the handback's failure). Its words are kept short to fit.
-                    Text(l.text).foregroundStyle(.white.opacity(l.warn ? 0.9 : 0.6)).lineLimit(1).minimumScaleFactor(0.75).contentTransition(.opacity)
+                    Text(l.text).foregroundStyle(.white.opacity(l.warn ? 0.9 : 0.6)).lineLimit(1).minimumScaleFactor(unanswered ? 0.6 : 0.75).contentTransition(.opacity)
                 }
                 .font(.footnote)
                 .frame(minHeight: 18, alignment: .top)
@@ -1091,7 +1098,8 @@ struct MacMusicSection: View {
     // The card's one big key, in a slot that is always there (gate 12-22: the card kept its height whatever played):
     // with nothing playing, Choose Mac Pro opens AirPlay's picker (the card's one AirPlay glyph then); while the phone
     // plays or AirPlay paused (a FaceTime call), Keep Playing on Mac (12-11); while the Mac plays, Back to iPhone.
-    private var keepOffered: Bool { session && !store.onMac && (s?.canTakeover == true || (s?.airplay == true && s?.song?.title?.isEmpty == false)) }
+    // Not with the speaker gone: the Mac would refuse it (MusicRules.playsThere).
+    private var keepOffered: Bool { session && !store.onMac && MusicRules.playsThere(state: s?.speakerState, lost: s?.speakerLost == true, builtin: store.builtin) && (s?.canTakeover == true || (s?.airplay == true && s?.song?.title?.isEmpty == false)) }
     private var handoverShown: Bool { store.onMac || keepOffered || store.busy("takeover") }
     @ViewBuilder private var handover: some View {
         Group {

@@ -443,6 +443,10 @@ struct ConsolePage<Left: View, Right: View>: View {
     var headed: (Bool, Bool) = (true, true)
     @ViewBuilder let left: () -> Left
     @ViewBuilder let right: () -> Right
+    // The row's room under the name, as much as the gap to the first heading has to give (pageNameRow), so the line stands
+    // clear of the name and the blocks below stay where they are; 13 had it touching the name (12-31). With larger text
+    // the line is taller, and the room with it.
+    @ScaledMetric(relativeTo: .footnote) private var under: CGFloat = 19
     // The one reason too long for that place, and with something to do in it (sign in to Tailscale).
     private var ownLine: Bool { away && lastRead == nil && Reach.shared.why == .stranger }
     func list(_ side: Side) -> some View {
@@ -453,10 +457,10 @@ struct ConsolePage<Left: View, Right: View>: View {
                         // In the room under the name, which is there anyway: as a block of its own it pushed the whole
                         // page down when the Mac stopped answering, and up again when it did.
                         .overlay(alignment: .bottomLeading) {
-                            if away, !ownLine, side != .right { StaleLine(lastRead: lastRead).lineLimit(1).minimumScaleFactor(0.8).offset(y: 13) }
+                            if away, !ownLine, side != .right { StaleLine(lastRead: lastRead).lineLimit(1).minimumScaleFactor(0.8).offset(y: under) }
                         }
                 }
-                .pageNameRow(headed: (side == .right ? headed.1 : headed.0) && !(ownLine && side != .right))
+                .pageNameRow(headed: (side == .right ? headed.1 : headed.0) && !(ownLine && side != .right), under: under)
                 if ownLine, side != .right { Section { StaleLine(lastRead: lastRead) } }
                 Group {
                     if side != .right { left() }
