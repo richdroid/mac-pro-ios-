@@ -156,6 +156,8 @@ ab_charts() {
     ab_wants home && { STEPS="fling:9 aim=tile-charts,0.25,0.7:2 tap=$back:5 aim=tile-charts,0.25,0.7:4 shot:4" film charts-home-$b$i$s $d 30 -hub home; }
     # (A tap the machine held for most of a second is a hold, and Start was being arranged: run 288, two takes of six.)
     ab_wants home && { ab_void charts-home-$b$i$s 2 hub; }
+    # Start arranged, and the tile he chose pressed again and again: run 288 had one frame of 1.8 s there, unexplained.
+    [ -n "${AB_ONLY:-}" ] && STEPS="hold=0.13,0.65:9 tap=0.13,0.65:4 tap=0.13,0.65:4 tap=0.13,0.65:4 tap=0.13,0.65:4 shot:3" film charts-arrange-$b$i$s $d 30 -hub home
     done
     { cat dist/void.txt 2>/dev/null; python3 ci/lfm-ab-charts.py dist; } > ab-results.txt; ab_charts_publish
     [ $i = 1 ] && [ "$(wc -l < dist/void.txt 2>/dev/null || echo 0)" -ge 2 ] && { echo "::error::NOT MEASURED ON: two takes of the first round void"; return 1; }
