@@ -57,39 +57,80 @@ films_recorder() {
   xcrun simctl terminate "$DEVICE" $APP || true
 }
 
+# The system's sheet by the app's own log ($1, or the running app's): up from when it is hung until the app says it has closed.
+share_up() {
+  local f=$1
+  [ -n "$f" ] || f="$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null)/Library/Caches/launch-log.txt"
+  grep -hE "share sheet (hangs at|closed)|share [a-z]+ sheet up at" "$f" 2>/dev/null | tail -1 | grep -qv "sheet closed"
+}
+# The finger, for the sharing films: with the sheet up it presses only the places beside it. (A press meant for the key under it fell on
+# "Reminders" in runs 291 and 292, and the films after it showed its question.)
+share_touch() {
+  if [ "$2" = touch ] && share_up; then
+    case "$3 $4" in "0.05 0.5"|"0.5 0.04"|"0.3 0.04"|"0.88 0.9") ;; *) echo "SHARE HELD BACK: a press at $3 $4, the sheet is up" >> dist/lands.txt; return 0;; esac
+  fi
+  $SHARE_HAND "$@"
+}
+# One film, and what the app's log says came of it. Something chosen in the sheet, or a sheet that never closed: said, and the simulator
+# started again, so the next film begins clean.
+share_film() {
+  local f=dist/launch-$1.txt; rm -f "$f"
+  film "$@"
+  [ -f "$f" ] || return 0
+  echo "SHARE $1: $(share_said "$f")" >> dist/lands.txt
+  share_said "$f" | grep -q WRONG && { stopped || sim_again; }
+  return 0
+}
+share_said() {
+  local n u c w=""
+  n=$(grep -cE "share [a-z]+ pressed" "$1"); u=$(grep -cE "share [a-z]+ sheet up at" "$1"); c=$(grep -c "share sheet closed: nothing chosen" "$1")
+  grep "share sheet closed" "$1" | grep -qv "nothing chosen" && w="WRONG: something in the sheet was chosen, "
+  share_up "$1" && w="${w}WRONG: the sheet never closed, or something opened from it, "
+  [ "$u" = 0 ] && w="${w}WRONG: no sheet came, "
+  echo "${w}pressed $n, up $u, closed $c"
+}
 # Sharing: the ranked chart and the collage, each at one press. The system's sheet is let go by a tap above it, then another kind is
 # shared. A picture that takes a second and a half (the dots), one that never comes ("retry", then "share" again), one that takes too
 # long. $1: the posture's end of the name, $2 the display, $3 a place outside the sheet.
 films_share() {
-  STEPS="aim=share-chart:8 shot:3 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-ranked$1 $2 28 -tab 1
-  if [ "$1" = -open ]; then STEPS="aim=share-collage:8 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 18 -tab 1
+  # ([pages only]: what an earlier run's open flat films missed. Nothing of the other postures again.)
+  [ -n "$JUST" ] && [ "$1" != -open ] && git log -1 --format=%B 2>/dev/null | grep -qF '[pages only]' && return 0
+  # (The sheet's "Reminders" asks for the contacts when it is opened, and its question lies over every film after it: answered beforehand.)
+  xcrun simctl privacy "$DEVICE" grant contacts com.apple.reminders > /dev/null 2>&1
+  local hand=$D; SHARE_HAND=$D; D=share_touch
+  STEPS="aim=share-chart:8 shot:3 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" share_film share-ranked$1 $2 28 -tab 1
+  if [ "$1" = -open ]; then STEPS="aim=share-collage:8 shot:3 tap=$3:1 shot:2" share_film share-collage$1 $2 18 -tab 1
   else local to="slow:7 slow:2 slow:2 slow:2"; [ "$1" = -portrait ] && to="slow:7 slow:2"
-    STEPS="$to shot:2 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 32 -tab 1; fi
+    STEPS="$to shot:2 aim=share-collage:1 shot:3 tap=$3:1 shot:2" share_film share-collage$1 $2 32 -tab 1; fi
   # (Open flat one press: the second fell on the sheet, on "Reminders", whose question about contacts then lay over every film after it.)
   local again="aim=share-chart:0 "; [ "$1" = -open ] && again=
-  STEPS="aim=share-chart:8 ${again}shot:3 tap=$3:1 shot:2" film share-not-ready$1 $2 24 -tab 1 -shareSlow 3.5
-  STEPS="aim=share-chart:8 shot:1 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-fails$1 $2 24 -tab 1 -shareFail 1
+  STEPS="aim=share-chart:8 ${again}shot:3 tap=$3:1 shot:2" share_film share-not-ready$1 $2 24 -tab 1 -shareSlow 3.5
+  STEPS="aim=share-chart:8 shot:1 aim=share-chart:1 shot:3 tap=$3:1 shot:2" share_film share-fails$1 $2 24 -tab 1 -shareFail 1
   # A week of the list and days of his own, each shared from its chart. (Past the stretches the list is weeks alone, wherever it stops;
   # open flat they are the hub's last section.)
   local w="fling:7 fling:1 shot:2 tap=0.4,0.6:1"; [ "$1" = -open ] && w="side:7 side:2 shot:2 tap=0.7,0.5:1"
-  STEPS="$w shot:3 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-week$1 $2 32 -tab 1 -pose weeks
-  STEPS="aim=share-chart:9 shot:3 tap=$3:1 shot:2" film share-days$1 $2 22 -tab 1 -pose range
+  STEPS="$w shot:3 aim=share-chart:1 shot:3 tap=$3:1 shot:2" share_film share-week$1 $2 32 -tab 1 -pose weeks
+  STEPS="aim=share-chart:9 shot:3 tap=$3:1 shot:2" share_film share-days$1 $2 22 -tab 1 -pose range
   # The phone turned or folded with the sheet up: the sheet by its key again, let go, and the key pressed once more.
   case "$1" in
     -portrait)
-      STEPS="aim=share-chart:8 shot:3 landscape:1 shot:6 tap=0.05,0.5:1 shot:2 aim=share-chart:1 shot:3 portrait:1 shot:6 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-turn$1 $2 60 -tab 1
-      STEPS="aim=share-chart:8 shot:3 closed:1 open:6 shot:6 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-shut$1 $2 46 -tab 1;;
-    -open) STEPS="aim=share-collage:8 shot:3 portrait:1 shot:6 tap=0.5,0.04:1 shot:2 landscape:1 shot:6 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-turn$1 $2 46 -tab 1;;
-    *) STEPS="aim=share-chart:8 shot:3 open:1 closed:6 shot:6 tap=0.88,0.9:1 shot:2 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-shut$1 $2 46 -tab 1;;
+      STEPS="aim=share-chart:8 shot:3 landscape:1 shot:6 tap=0.05,0.5:1 shot:2 aim=share-chart:1 shot:3 portrait:1 shot:6 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" share_film share-turn$1 $2 60 -tab 1
+      STEPS="aim=share-chart:8 shot:3 closed:1 open:6 shot:6 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" share_film share-shut$1 $2 46 -tab 1;;
+    -open) STEPS="aim=share-collage:8 shot:3 portrait:1 shot:6 tap=0.5,0.04:1 shot:2 landscape:1 shot:6 aim=share-collage:1 shot:3 tap=$3:1 shot:2" share_film share-turn$1 $2 46 -tab 1;;
+    *) STEPS="aim=share-chart:8 shot:3 open:1 closed:6 shot:6 tap=0.88,0.9:1 shot:2 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" share_film share-shut$1 $2 46 -tab 1;;
   esac
+  D=$hand
 }
 # Charts opened over and over (runs 288 and 291: a page left on its empty ranks with its chart there), each time a still and what the app's
 # own log says of the page in front: "shows what came", or "LEFT BEHIND". Twenty launches straight onto it; ten told of nothing as a chart
 # comes (-netOnly), which show how often SwiftUI's own word is missed and that the look after it mends it; opened from Start; a stretch
 # changed and a kind chosen while the chart is on its way; the app away when it comes. $1: the posture.
 films_charts_opens() {
-  case ",$JUST," in *,charts-opens,*) ;; *) return 0;; esac
+  # (opens-loading: only the three with a stretch changed and a kind chosen while the chart is on its way.)
+  case ",$JUST," in *,charts-opens,*|*,opens-loading,*) ;; *) return 0;; esac
   stopped && return 0
+  git log -1 --format=%B 2>/dev/null | grep -qF '[pages only]' && [ $1 != open ] && return 0
+  local full=1; case ",$JUST," in *,charts-opens,*) ;; *) full=;; esac
   . ci/lfm-layout.sh
   local c i n=0 w; LB=B LAY=$1 LP=$1; lay_pose $1
   c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null)
@@ -104,16 +145,16 @@ films_charts_opens() {
     xcrun simctl io "$DEVICE" screenshot --display=$LD $w > /dev/null 2>&1; sips -Z 700 $w > /dev/null 2>&1
     echo "OPENS $LP $(printf %02d $n) $1: $(grep -h "page " "$c/Library/Caches/launch-log.txt" 2>/dev/null | cut -d' ' -f4- | sort | uniq -c | sed 's/^ *//' | tr '\n' ';')" >> dist/lands.txt
   }
-  for i in $(seq 1 20); do opens_go -tab 1 -kind $((i % 3)); opens_read straight; done
-  for i in $(seq 1 10); do opens_go -tab 1 -kind $((i % 3)) -netOnly YES; opens_read control; done
-  for i in 1 2 3; do opens_go -hub home; sleep 9; [ $LP = folded ] && lay_drag 0.5 0.8 0.5 0.3 0.3; LAY_WAIT=1 lay_aim tile-charts,0.25,0.7; opens_read from-start; done
+  [ -n "$full" ] && for i in $(seq 1 20); do opens_go -tab 1 -kind $((i % 3)); opens_read straight; done
+  [ -n "$full" ] && for i in $(seq 1 10); do opens_go -tab 1 -kind $((i % 3)) -netOnly YES; opens_read control; done
+  [ -n "$full" ] && for i in 1 2 3; do opens_go -hub home; sleep 9; [ $LP = folded ] && lay_drag 0.5 0.8 0.5 0.3 0.3; LAY_WAIT=1 lay_aim tile-charts,0.25,0.7; opens_read from-start; done
   for i in 1 2 3; do
     opens_go -tab 1 -chartSlow 8; opens_ready hub-charts; sleep 1
     if [ $LP = open ]; then LAY_WAIT=1 lay_aim stretch,0.2,0.27; w=$(aim_at opens-stretch stretch-first,0.2,0.33); LAY_WAIT=1 lay_at ${w% *} $(echo "${w#* }" | awk '{print $1 + 80 / 669}')
     else lay_drag 0.8 0.6 0.2 0.6 0.25; fi
     LAY_WAIT=1 lay_at ${KX%% *} $KY; sleep 9; opens_read while-loading
   done
-  for i in 1 2 3; do
+  [ -n "$full" ] && for i in 1 2 3; do
     opens_go -tab 1 -chartSlow 8; opens_ready hub-charts
     xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 12; xcrun simctl launch "$DEVICE" $APP > /dev/null 2>&1; sleep 4; opens_read away
   done

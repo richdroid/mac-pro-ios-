@@ -120,7 +120,7 @@ lay_whole() {
     sleep 3; k=$(plutil -extract 'history\.state.complete' raw "$(ab_box)/Library/Preferences/$APP.plist" 2>/dev/null)
     { [ "$k" = true ] || [ "$k" = 1 ]; } && { echo "HISTORY $LP $LB whole after $((i * 3 + 13)) s" >> dist/lands.txt; sleep 8; return 0; }
   done
-  echo "HISTORY $LP $LB NOT WHOLE: [$k]" >> dist/lands.txt
+  echo "HISTORY $LP $LB NOT WHOLE: [$k]" >> dist/lands.txt; return 1
 }
 lay_publish() {
   rm -rf dist/layj; mkdir -p dist/layj
@@ -143,11 +143,15 @@ lay_run() {
   # say how long a first read takes in each, left on Charts.)
   for LB in A B; do ab_app $LB; xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1; xcrun simctl uninstall "$DEVICE" $APP; done
   ab_install
-  for LB in $([ $LP = folded ] && echo B A || echo A B); do ab_app $LB; lay_open -tab 1; lay_whole; done
-  if [ $LAY = open ]; then LB=B; ab_app B; lay_names; lay_publish "the stretch's names"; fi
+  for LB in $([ $LP = folded ] && echo B A || echo A B); do
+    ab_app $LB; lay_open -tab 1
+    # (Neither is judged until both have read their history: a page without it is another page.)
+    lay_whole || { crash_reports; lay_publish "HISTORY NOT READ by $LB, nothing compared"; return 1; }
+  done
+  if [ $LAY = open ] && ! git log -1 --format=%B 2>/dev/null | grep -qF '[pages only]'; then LB=B; ab_app B; lay_names; lay_publish "the stretch's names"; fi
   for LB in A B; do ab_app $LB; lay_pages; done
   lay_publish "the page top to foot"
-  case "$MSG" in *"[pages only]"*) crash_reports; lay_publish "done, the pages alone"; return 0;; esac
+  git log -1 --format=%B 2>/dev/null | grep -qF '[pages only]' && { crash_reports; lay_publish "done, the pages alone"; return 0; }
   for LB in A B; do ab_app $LB; lay_uses; done
   lay_publish "and used"
   if [ $LAY = folded ]; then LP=turns; for LB in A B; do ab_app $LB; lay_turns; done; LP=$LAY; fi
