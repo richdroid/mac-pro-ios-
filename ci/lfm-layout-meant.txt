@@ -1,0 +1,8 @@
+# What is meant to stand otherwise than in the build before (commit b7b239bf), each with its reason: STILL, which build has the word, WORD, why.
+folded.*	B	share	the key that shares the ranked chart, after "report"
+upright.*	B	share	the key that shares the ranked chart, after "report"; the collage's own, on its heading
+upright.*	AB	any|time|report	moved left by the width of "share", on the same row
+open.*	B	share	the key that shares the ranked chart, after "any time"
+open.*	AB	any|time	moved left: the stretch gave "share" its room
+turns.*	AB	any|time|report	as in the posture it stands in
+turns.*	B	share	as in the posture it stands in

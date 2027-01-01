@@ -256,7 +256,9 @@ jobs:
           MSG: ${{ github.event.head_commit.message }}
         run: |
           set -- $(printf '%s' "$MSG" | sed -n 's/.*\[ab \([0-9]*\) \([0-9]*\)\].*/\1 \2/p' | head -1)
-          echo "a=${1:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"; echo "b=${2:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+          # [first in RUN]: the build before, as that run kept it ([before SHA]), against this run's own.
+          f=$(printf '%s' "$MSG" | sed -n 's/.*\[first in \([0-9]*\)\].*/\1/p' | head -1)
+          echo "a=${1:-${f:-$GITHUB_RUN_ID}}" >> "$GITHUB_OUTPUT"; echo "b=${2:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           name: ${{ contains(github.event.head_commit.message, '[then ab]') && 'lastfm-sim-before' || 'lastfm-sim' }}
@@ -284,6 +286,52 @@ jobs:
           . ci/lfm-films.sh
           . ci/lfm-ab.sh
           ab_run
+  # A commit tagged [layout]: this build's pages against the build before's ([before SHA], or [first in RUN] as that run kept it), still
+  # beside still on one machine (ci/lfm-layout.sh). Red when anything stands otherwise than ci/lfm-layout-meant.txt says.
+  layout:
+    needs: build
+    if: ${{ !cancelled() && contains(github.event.head_commit.message, '[layout]') && needs.build.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        posture: ${{ fromJSON(needs.build.outputs.postures) }}
+    name: layout ${{ matrix.posture }}
+    runs-on: xcode-27
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The run that kept the build before
+        id: first
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          f=$(printf '%s' "$MSG" | sed -n 's/.*\[first in \([0-9]*\)\].*/\1/p' | head -1)
+          echo "id=${f:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: lastfm-sim-before
+          path: build-A
+          run-id: ${{ steps.first.outputs.id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: lastfm-sim
+          path: build-B
+      - name: Compare
+        timeout-minutes: 135
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POSTURE: ${{ matrix.posture }}
+        run: |
+          mkdir -p dist
+          exec > >(tee dist/films.log) 2>&1
+          . ci/lfm-sim.sh
+          . ci/lfm-films.sh
+          . ci/lfm-ab.sh
+          . ci/lfm-layout.sh
+          lay_run "$POSTURE"
   shots:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' && !contains(github.event.head_commit.message, '[films only]') }}
