@@ -166,7 +166,7 @@ def lock():  # locked mid-film and back; the TV put to sleep and woken; the netw
 NEXT = 'Harbour Lights'  # the show Continue watching has first
 ROWS_TOP, ROWS_END = dict(openup=(.68, .92), closed=(.74, 1.03), open=(.38, .97))[POSE]  # where an episode's row can be pressed: under the seasons, over the tab bar
 def nudge(f, up=False):  # a slow finger beside the rows: down a list by a row or two, never past it; or back up
-    x = dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; f.say('a little', 'up' if up else 'down'); hub('path', x, '.6' if up else '.72', '-1', x, '.72' if up else '.6', '.8', '1'); time.sleep(1.2)
+    x = dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; f.say('a little', 'up' if up else 'down'); a = dict(openup=.66, closed=.74, open=.6)[POSE]; hub('path', x, *((a, '-1', x, a + .12) if up else ('.72', '-1', x, '.6')), '.8', '1'); time.sleep(1.2)  # up from inside the rows: folded, .6 is still the card over them
 def row(f, rx):  # a row's still: its left end, wherever its middle is
     k = dict(top=.25, foot=.9 if POSE != 'open' else .97); e = f.wait(rx, 5, note=False, **k)
     for _ in range(3):  # under the fold of the page: brought up by a slow finger beside the rows
@@ -494,14 +494,26 @@ def versus():  # what a start costs, cold, ten each in turn on this machine: the
     def say(*a): print('versus', *a, flush=True); log.write(' '.join(map(str, a)) + '\n'); log.flush()
     notes = ['-handLog', 'YES', '-flickFeel', 'YES', '-swipeLog', 'YES']
     kinds = [('before', 'local.macpro.TVB', notes), ('this', APP, notes), ('this, no notes', APP, [])]
-    for a in {k[1] for k in kinds}: boxes[a] = sh('xcrun', 'simctl', 'get_app_container', U, a, 'data').stdout.strip() + '/Library/Caches/'
+    def calm(*a, t=180):  # right after an install the machine can keep simctl waiting for minutes: said, and never the end of the whole part
+        try: return sh(*a, t=t).stdout.strip()
+        except subprocess.TimeoutExpired: say('NO answer in', t, 's:', *a[2:4]); return ''
+    def settle(most=900):  # the phone still busy with its first hours: until three looks in a row find half the machine idle (its load stays in the twenties and up all through a run)
+        t, good, idle = time.time(), 0, []
+        while good < 3 and time.time() < t + most:
+            time.sleep(8)
+            try: idle.append(float(re.findall(r'([\d.]+)% idle', sh('top', '-l', '2', '-n', '0', '-s', '2').stdout)[-1]))
+            except (subprocess.TimeoutExpired, IndexError): idle.append(0)
+            good = good + 1 if idle[-1] >= 50 else 0
+        say(f'waited {time.time() - t:.0f} s for the machine, idle {idle[-8:]} %, load {os.getloadavg()[0]:.1f}', '' if good == 3 else '| NOT at rest')
+    settle()
+    for a in {k[1] for k in kinds}: boxes[a] = calm('xcrun', 'simctl', 'get_app_container', U, a, 'data') + '/Library/Caches/'
     kinds = [k for k in kinds if boxes[k[1]].startswith('/Library') is False]
     if len(kinds) < 3: say('NO build before on this phone: this one alone')
     def one(app, more):
         get('/reset'); box = boxes[app]
         for n in ('beat.txt', 'eyes-ask.txt', 'stacks.txt'):
             if os.path.exists(box + n): os.remove(box + n)
-        t0 = time.time(); pid = sh('xcrun', 'simctl', 'launch', U, app, '-address', BASE, '-tab', '3', '-beat', 'YES', *more).stdout.strip().split(' ')[-1]; seen, n = None, 0
+        t0 = time.time(); pid = calm('xcrun', 'simctl', 'launch', U, app, '-address', BASE, '-tab', '3', '-beat', 'YES', *more).split(' ')[-1]; seen, n = None, 0
         while time.time() < t0 + 40 and not seen:
             n += 1; k = f'v{int(t0)}{n}'
             with open(box + 'eyes-ask.tmp', 'w') as h: h.write(k + ' \n')
@@ -510,15 +522,19 @@ def versus():  # what a start costs, cold, ten each in turn on this machine: the
             if os.path.exists(box + f'eyes-{k}.txt') and NEXT in open(box + f'eyes-{k}.txt').read(): seen = time.time()
             time.sleep(.1)
         time.sleep(max(0, t0 + 14 - time.time()))
-        b = open(box + 'beat.txt').read() if os.path.exists(box + 'beat.txt') else ''; m = re.search(r'began (\S+), here (\S+)', b); sh('xcrun', 'simctl', 'terminate', U, app)
+        b = open(box + 'beat.txt').read() if os.path.exists(box + 'beat.txt') else ''; m = re.search(r'began (\S+), here (\S+)', b)
+        if pid.isdigit(): sh('kill', '-9', pid)  # its own process on this machine: no waiting for simctl
+        else: calm('xcrun', 'simctl', 'terminate', U, app)
         for x in os.listdir(box):
             if re.match(r'eyes-v', x): os.remove(box + x)
-        if not m or not seen: return None
+        if not m or not seen or not pid.isdigit(): return None
         began, here = float(m[1]), float(m[2]); use = [(float(a) - began, float(c)) for a, c in re.findall(r'(?m)^(\S+) main \S+ s ago, used \S+ of (\S+)$', b)]
         stood = [float(c) for a, c in re.findall(r'(?m)^stood (\S+) for (\S+)$', b) if float(a) < began + 10]
         return dict(cpu=min(use, key=lambda u: abs(u[0] - 10))[1] if use else None, page=round(seen - began, 2), stand=max(stood, default=0), here=round(here - began, 2), load=round(os.getloadavg()[0], 1))
     for name, app, more in kinds[:-1]: say('once first, not counted:', name, one(app, more)); time.sleep(5)
-    for i in range(10):
+    settle(300)
+    for i in range(14):  # ten each that were read; up to four rounds more for those that weren't
+        if i >= 10 and all(sum(x is not None for x in rows[k[0]]) >= 10 for k in kinds): break
         for j in range(len(kinds)):  # each goes first as often
             name, app, more = kinds[(i + j) % len(kinds)]; time.sleep(6); r = one(app, more); rows.setdefault(name, []).append(r); say(i + 1, name, r)
     for name in rows:

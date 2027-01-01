@@ -97,7 +97,7 @@ jobs:
           case "$SAID" in *'[versus]'*)
             $D "$DEVICE" pose open || true; sleep 5; $D "$DEVICE" rotate 1 || true; sleep 5; STANDS=1
             T 400 xcrun simctl install "$DEVICE" ../before/build-sim/Build/Products/Release-iphonesimulator/TV.app || { echo "no build before: this one alone"; grep -E 'error:' dist/build-before.log | sort -u | head -20; }
-            T 1800 python3 ci/tv-evening/evening.py "$DEVICE" "$D" openup 3 dist versus ;;
+            T 3600 python3 ci/tv-evening/evening.py "$DEVICE" "$D" openup 3 dist versus ;;
           esac
           # "[flat nextkey late]": those parts open flat before any other, and not again when flat's turn comes. Turned as the loop below turns.
           FLAT=$(printf '%s' "$SAID" | sed -n 's/.*\[flat \([a-z ]*\)\].*/\1/p' | head -1)
