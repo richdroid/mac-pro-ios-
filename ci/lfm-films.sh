@@ -65,7 +65,9 @@ films_share() {
   if [ "$1" = -open ]; then STEPS="aim=share-collage:8 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 18 -tab 1
   else local to="slow:7 slow:2 slow:2 slow:2"; [ "$1" = -portrait ] && to="slow:7 slow:2"
     STEPS="$to shot:2 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 32 -tab 1; fi
-  STEPS="aim=share-chart:8 aim=share-chart:0 shot:3 tap=$3:1 shot:2" film share-not-ready$1 $2 24 -tab 1 -shareSlow 3.5
+  # (Open flat one press: the second fell on the sheet, on "Reminders", whose question about contacts then lay over every film after it.)
+  local again="aim=share-chart:0 "; [ "$1" = -open ] && again=
+  STEPS="aim=share-chart:8 ${again}shot:3 tap=$3:1 shot:2" film share-not-ready$1 $2 24 -tab 1 -shareSlow 3.5
   STEPS="aim=share-chart:8 shot:1 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-fails$1 $2 24 -tab 1 -shareFail 1
   # A week of the list and days of his own, each shared from its chart. (Past the stretches the list is weeks alone, wherever it stops;
   # open flat they are the hub's last section.)
@@ -107,7 +109,7 @@ films_charts_opens() {
   for i in 1 2 3; do opens_go -hub home; sleep 9; [ $LP = folded ] && lay_drag 0.5 0.8 0.5 0.3 0.3; LAY_WAIT=1 lay_aim tile-charts,0.25,0.7; opens_read from-start; done
   for i in 1 2 3; do
     opens_go -tab 1 -chartSlow 8; opens_ready hub-charts; sleep 1
-    if [ $LP = open ]; then LAY_WAIT=1 lay_aim stretch,0.2,0.27; w=$(aim_at opens-stretch stretch-first,0.2,0.33); LAY_WAIT=1 lay_at ${w% *} $(echo "${w#* }" | awk '{print $1 + 40 / 669}')
+    if [ $LP = open ]; then LAY_WAIT=1 lay_aim stretch,0.2,0.27; w=$(aim_at opens-stretch stretch-first,0.2,0.33); LAY_WAIT=1 lay_at ${w% *} $(echo "${w#* }" | awk '{print $1 + 80 / 669}')
     else lay_drag 0.8 0.6 0.2 0.6 0.25; fi
     LAY_WAIT=1 lay_at ${KX%% *} $KY; sleep 9; opens_read while-loading
   done
