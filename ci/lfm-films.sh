@@ -65,7 +65,20 @@ films_share() {
   if [ "$1" = -open ]; then STEPS="aim=share-collage:8 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 18 -tab 1
   else STEPS="fling:7 move=0.5,0.78,0.5,0.48:2 shot:2 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 24 -tab 1; fi
   STEPS="aim=share-chart:8 aim=share-chart:0 shot:3 tap=$3:1 shot:2" film share-not-ready$1 $2 22 -tab 1 -shareSlow 1.5
-  STEPS="aim=share-chart:8 shot:1 shot:7 aim=share-chart:1 shot:2" film share-fails$1 $2 28 -tab 1 -shareFail YES
+  STEPS="aim=share-chart:8 shot:1 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-fails$1 $2 24 -tab 1 -shareFail 1
+  # A week of the list and days of his own, each shared from its chart. (Past the stretches the list is weeks alone, wherever it stops;
+  # open flat they are the hub's last section.)
+  local w="fling:7 fling:1 shot:2 tap=0.4,0.6:1"; [ "$1" = -open ] && w="side:7 side:2 shot:2 tap=0.7,0.5:1"
+  STEPS="$w shot:3 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-week$1 $2 32 -tab 1 -pose weeks
+  STEPS="aim=share-chart:9 shot:3 tap=$3:1 shot:2" film share-days$1 $2 22 -tab 1 -pose range
+  # The phone turned or folded with the sheet up: the sheet by its key again, let go, and the key pressed once more.
+  case "$1" in
+    -portrait)
+      STEPS="aim=share-chart:8 shot:3 landscape:1 shot:6 tap=0.05,0.5:1 shot:2 aim=share-chart:1 shot:3 portrait:1 shot:6 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-turn$1 $2 60 -tab 1
+      STEPS="aim=share-chart:8 shot:3 closed:1 open:6 shot:6 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-shut$1 $2 46 -tab 1;;
+    -open) STEPS="aim=share-collage:8 shot:3 portrait:1 shot:6 tap=0.5,0.04:1 shot:2 landscape:1 shot:6 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-turn$1 $2 46 -tab 1;;
+    *) STEPS="aim=share-chart:8 shot:3 open:1 closed:6 shot:6 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-shut$1 $2 46 -tab 1;;
+  esac
 }
 # The pictures themselves, made by the same press, taken out of the app: what they are, their size, and the sheet over them.
 films_share_files() {
@@ -89,9 +102,11 @@ films_share_files() {
   share_file three -tab 1 -kind 1 -shareRows 3; share_file one -tab 1 -kind 2 -shareRows 1; share_file long -tab 1 -kind 1 -shareLong YES
   share_file bare -tab 1 -kind 1 -mockNoArt YES; share_file days -tab 1 -kind 1 -pose range
   share_save save 0.329,0.824 "0.615 0.625"
+  share_save refused 0.329,0.824 "0.385 0.625" again
 }
 # "Save Image" pressed in the sheet, never asked before: the system asks, with the app's own words, and is allowed. The app must still be
-# running and the picture in the phone's photos. $1 name, $2 where the action stands in the sheet, $3 where "Allow" is.
+# running and the picture in the phone's photos. $1 name, $2 where the action stands in the sheet, $3 where "Allow" (or "Don't Allow")
+# is, $4 "again": then shared and saved once more, which the system doesn't ask about: what the app says.
 share_save() {
   local c m n p
   m=$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Media/DCIM
@@ -104,6 +119,13 @@ share_save() {
   # Its question answered with "Allow", so the picture is saved and the question stands over no later film.
   $D "$DEVICE" touch $3 0.05 || echo "tap failed"; sleep 5
   xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-after.png
+  if [ -n "${4:-}" ]; then
+    $D "$DEVICE" touch $(aim_at share-$1 share-chart) 0.05 || echo "tap failed"; sleep 6
+    xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-again.png
+    $D "$DEVICE" touch ${2%,*} ${2#*,} 0.05 || echo "tap failed"
+    for m in 1 2 3 4; do sleep 1; xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-told$m.png; done
+    m=$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Media/DCIM
+  fi
   kill -0 $p 2>/dev/null && c="still running" || c="CLOSED"
   echo "SHARE SAVE $1: app $c, photos before $((n)) after $(($(find "$m" -type f 2>/dev/null | wc -l)))" >> dist/lands.txt
   xcrun simctl terminate "$DEVICE" $APP || true

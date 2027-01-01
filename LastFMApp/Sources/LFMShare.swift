@@ -3,6 +3,7 @@ import CoreGraphics
 #if canImport(UIKit)
 import UIKit
 import LinkPresentation
+import Photos
 import UniformTypeIdentifiers
 #endif
 
@@ -14,6 +15,8 @@ import UniformTypeIdentifiers
 // the top; a second press does nothing; a picture that fails, or isn't made in 5 s, turns the word to "retry" for 6 s.
 @MainActor @Observable final class ChartShare {
     static let chart = ChartShare("chart"), collage = ChartShare("collage")
+    // The keys there are, for the sheet to hang by after the page was laid out again (ShareSheet.Hung).
+    @ObservationIgnored let keys = NSHashTable<FrameBox>.weakObjects()
     enum Phase { case idle, working, failed }
     private(set) var phase = Phase.idle
     private(set) var slow = false
@@ -43,7 +46,7 @@ import UniformTypeIdentifiers
             LaunchLog.mark(String(format: "share %@ made in %.0f ms, %d bytes", name, (CACurrentMediaTime() - began) * 1000,
                                   (try? FileManager.default.attributesOfItem(atPath: picture.file.path)[.size] as? Int) ?? 0))
             // Up: the key is let go, the dots go.
-            let up = ShareSheet.show(picture, from: box) { [weak self] in
+            let up = ShareSheet.show(picture, from: box, or: keys) { [weak self] in
                 guard let self, self.turn == me else { return }
                 self.phase = .idle; self.slow = false
                 LaunchLog.mark(String(format: "share %@ sheet up at %.0f ms", self.name, (CACurrentMediaTime() - began) * 1000))
@@ -93,6 +96,7 @@ private struct ShareWord: View {
         }
         .buttonStyle(Look(phase: share.phase, height: height, side: height < 44 ? 12 : side, ready: ready))
         .background(FrameProbe(box: box).allowsHitTesting(false).accessibilityHidden(true))
+        .onAppear { share.keys.add(box) }
         .accessibilityLabel(share.phase == .failed ? "Share, try again" : share.phase == .working ? "Share, getting the picture ready" : "Share")
     }
     private struct Look: ButtonStyle {
@@ -192,9 +196,9 @@ private struct CollageAim: ViewModifier {
 #if canImport(UIKit)
 // The pictures, as files other apps take: made off the main thread, one of each kept, in a folder of their own.
 enum SharePicture {
-    // (-shareSlow N, -shareFail YES: the films' picture that takes N seconds, or never comes. Nothing on his phone sets them.)
+    // (-shareSlow N, -shareFail N: the films' picture that takes N seconds, or doesn't come the first N times. Nothing on his phone sets them.)
     private static let slow = LaunchLog.on ? UserDefaults.standard.double(forKey: "shareSlow") : 0
-    private static let fails = LaunchLog.on && UserDefaults.standard.bool(forKey: "shareFail")
+    @MainActor private static var fails = LaunchLog.on ? UserDefaults.standard.integer(forKey: "shareFail") : 0
 
     // The sheet's name line, "Top albums · 7 days", and the file's.
     private static func title(_ k: Kind, _ stretch: String) -> String { "Top \(k.noun) · \(stretch)" }
@@ -210,9 +214,10 @@ enum SharePicture {
         let url = dir.appendingPathComponent(clean + "." + type)
         do { try data.write(to: url, options: .atomic); return url } catch { return nil }
     }
-    private static func posed() async -> Bool {
+    @MainActor private static func posed() async -> Bool {
         if slow > 0 { try? await Task.sleep(nanoseconds: UInt64(slow * 1_000_000_000)) }
-        return !fails
+        if fails > 0 { fails -= 1; return false }
+        return true
     }
     // The covers, those that haven't come waited for two seconds together and no longer.
     private static func covers(_ refs: [ArtRef], px: Int, wait: Double) async -> [CGImage?] {
@@ -256,7 +261,8 @@ enum SharePicture {
             let g = ctx.cgContext
             UIColor(red: 16 / 255, green: 16 / 255, blue: 16 / 255, alpha: 1).setFill(); g.fill(CGRect(origin: .zero, size: size))
             g.interpolationQuality = .high
-            line("ROTATION", Z.uiFont(11, weight: 0), UIColor(white: 1, alpha: 0.7)).draw(at: CGPoint(x: side, y: 24))
+            // (Headed as Start is: its title's word, white, lowercase.)
+            line("last.fm", Z.uiFont(13, weight: 0), white).draw(at: CGPoint(x: side, y: 22))
             // (A light face's own side bearing at 40 pt: its first stroke stands on the margin.)
             line("top \(kind.noun)", light, white).draw(at: CGPoint(x: side - 2, y: 32))
             cut(stretch.lowercased(), 20, 20, soft, W - side * 2).draw(at: CGPoint(x: side, y: 81))
@@ -282,8 +288,8 @@ enum SharePicture {
                 if kind == .artists { name.draw(at: CGPoint(x: nameX, y: mid - 1 - ns.height / 2)) }
                 else {
                     let by = cut(e.artist, 10, 10, soft, room), bs = by.size()
-                    let top = mid - 1 - (ns.height + bs.height - 3) / 2
-                    name.draw(at: CGPoint(x: nameX, y: top)); by.draw(at: CGPoint(x: nameX, y: top + ns.height - 3))
+                    let close = 1.5 as CGFloat, top = mid - 1 - (ns.height + bs.height - close) / 2
+                    name.draw(at: CGPoint(x: nameX, y: top)); by.draw(at: CGPoint(x: nameX, y: top + ns.height - close))
                 }
                 let tint = ArtStore.shared.palette(e.art)?.vivid ?? Palette.from(name: e.artist + e.album).vivid
                 UIColor(red: tint.r, green: tint.g, blue: tint.b, alpha: 1).setFill()
@@ -338,6 +344,44 @@ enum SharePicture {
 // Image" is among its actions.
 @MainActor enum ShareSheet {
     private static weak var up: UIActivityViewController?
+    private static var hung: Hung?
+    // Where the sheet hangs: at the key it was asked from, or at the same key of the page as it was laid out again, or in the middle.
+    private final class Hung: NSObject, UIPopoverPresentationControllerDelegate {
+        weak var over: UIView?
+        weak var sheet: UIActivityViewController?
+        let box: FrameBox, keys: NSHashTable<FrameBox>
+        private var task: Task<Void, Never>?
+        init(over: UIView, by box: FrameBox, or keys: NSHashTable<FrameBox>, sheet: UIActivityViewController) { self.over = over; self.box = box; self.keys = keys; self.sheet = sheet }
+        private func key() -> CGRect? {
+            guard let over, let win = over.window else { return nil }
+            for b in [box] + keys.allObjects {
+                guard let v = b.view, v.window === win else { continue }
+                let r = v.convert(v.bounds, to: over)
+                if r.width > 10, r.height > 10, over.bounds.contains(CGPoint(x: r.midX, y: r.midY)) { return r }
+            }
+            return nil
+        }
+        func place() -> CGRect {
+            if let k = key() { return k }
+            let b = over?.bounds ?? .zero
+            return CGRect(x: b.midX, y: b.midY, width: 1, height: 1)
+        }
+        var said: String { key().map { "the key, \(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "the middle" }
+        func popoverPresentationController(_ p: UIPopoverPresentationController, willRepositionPopoverTo rect: UnsafeMutablePointer<CGRect>, in view: AutoreleasingUnsafeMutablePointer<UIView>) {
+            if let over { view.pointee = over }
+            rect.pointee = place()
+            // The page is laid out for the new shape only when the turn is over (PostureFreeze): hung again once its key is there.
+            task?.cancel()
+            task = Task { @MainActor [weak self, weak p] in
+                for _ in 0..<12 {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    guard !Task.isCancelled, let self, let p, self.sheet?.presentingViewController != nil else { return }
+                    let r = self.place()
+                    if r != p.sourceRect { p.sourceRect = r; p.containerView?.setNeedsLayout(); LaunchLog.mark("share sheet hangs again at \(self.said)") }
+                }
+            }
+        }
+    }
     private static func front() -> UIViewController? {
         let w = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         var c = w?.rootViewController
@@ -346,13 +390,27 @@ enum SharePicture {
     }
     // None up already, and nothing on its way in or out over which UIKit would drop a new one.
     static var free: Bool { up == nil || up?.presentingViewController == nil }
-    static func show(_ m: ChartShare.Made, from box: FrameBox, _ shown: @escaping () -> Void) -> Bool {
+    static func show(_ m: ChartShare.Made, from box: FrameBox, or keys: NSHashTable<FrameBox>, _ shown: @escaping () -> Void) -> Bool {
         guard let c = front(), c.viewIfLoaded?.window != nil else { return false }
         let s = UIActivityViewController(activityItems: [Item(m)], applicationActivities: nil)
-        // Where the window is wide the system shows it as a popover, which must know what it stands by.
+        // Where the window is wide the system shows it as a popover, which must know what it stands by (it ends the app that doesn't say).
+        // It hangs in the page's own view, which is there as long as the sheet is, at the key's place; never in the key's, which is
+        // made anew when the phone is folded or turned under the sheet.
+        let h = Hung(over: c.view, by: box, or: keys, sheet: s)
         if let pop = s.popoverPresentationController {
-            if let v = box.view, v.window != nil { pop.sourceView = v; pop.sourceRect = v.bounds }
-            else { pop.sourceView = c.view; pop.sourceRect = CGRect(x: c.view.bounds.midX, y: c.view.bounds.midY, width: 1, height: 1); pop.permittedArrowDirections = [] }
+            pop.sourceView = c.view
+            pop.sourceRect = h.place()
+            pop.delegate = h
+            LaunchLog.mark("share sheet hangs at \(h.said)")
+        } else { LaunchLog.mark("share sheet: no popover here") }
+        hung = h
+        s.completionWithItemsHandler = { type, done, _, error in
+            LaunchLog.mark("share sheet closed: \(type?.rawValue ?? "nothing chosen"), done \(done)\(error == nil ? "" : ", an error")")
+            guard type == .saveToCameraRoll else { return }
+            let may = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+            // (Refused once, iOS doesn't ask again: "Save Image" did nothing and said nothing.)
+            if may == .denied || may == .restricted { PressNote.show("The picture wasn’t saved. Allow photos for Rotation in the iPhone’s settings.") }
+            else if !done { PressNote.show("The picture wasn’t saved. Try again.") }
         }
         up = s
         c.present(s, animated: true, completion: shown)
