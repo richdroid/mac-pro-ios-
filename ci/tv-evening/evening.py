@@ -672,7 +672,8 @@ def closes():  # the list of episodes opened and closed: by picking one, by the 
     get('/reset'); f = Film('23-closes'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2)
     for why, how in (('another picked', '^10. Low Water'), ('the one he is on', '^10. Low Water'), ('its key', '^Close episodes')):
         f.tap('^Episodes$', rest=2.5); f.screen('open'); f.tap(how, rest=2.5, **({} if 'Close' in how else dict(foot=ROWS_END))); f.screen('closed by ' + why)
-    f.tap('^Episodes$', rest=2); nudge(f); nudge(f); nudge(f); f.screen('further down it'); held_key(f, '^Close episodes'); f.screen('closed from there'); f.end()
+    f.tap('^Episodes$', rest=2); nudge(f); nudge(f); nudge(f); f.screen('further down it'); held_key(f, '^Close episodes'); f.screen('closed from there'); f.say('the list left open, the phone put away')
+    f.tap('^Episodes$', rest=2.5); f.landed(); f.screen('open on his episode'); leave(f, 60); f.launch(3, fresh=False); time.sleep(3); f.landed(); f.screen('back a minute later: still on his episode?'); f.end()
 def seasons():  # a long season to its end, and another season from there; the same on the Remote
     get('/reset'); f = Film('24-seasons'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2); get('/set?play=S2E9'); time.sleep(5); f.tap('^Episodes$', rest=2.5)
     for i in range(5): nudge(f)
@@ -711,6 +712,7 @@ def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open a
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
 ALL = dict(versus=versus, spots=spots, nextkey=nextkey, late=late, finger=finger, start=start, hang=hang, empty=empty, freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, resume=resume, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
 for p in PARTS or [k for k in ALL if k not in ('versus', 'start', 'freeze', 'hammer', 'first')]:
+    if p == 'gonemusic' and POSE != 'openup': continue  # its frames are owed once, upright
     try: wipe(); ALL[p]()
     except Exception as e: import traceback; traceback.print_exc(); print('PART', p, 'broke:', repr(e), flush=True); subprocess.run(['pkill', '-INT', '-f', f'simctl io {U} recordVideo']); time.sleep(3)
     try: open(f'{OUT}/{p}-{POSE}-tv.log', 'w').write(open('/tmp/tv-evening.log').read())
