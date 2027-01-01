@@ -140,8 +140,27 @@ eight() {
 }
 # going: port 9335's Mac answers until the page is well up (26 s from here), then no more.
 going() { curl -s -m 5 http://127.0.0.1:9335/from-now; ( sleep 14; curl -s -m 5 http://127.0.0.1:9335/from-now ) > /dev/null 2>&1 & }
+# The warden's round 9, folded and held upright: the card playing, tried again and given up in one film; the line on four
+# pages; Apps; Status beside 364's. Usual text first, then the largest.
+ninth() {
+  local IFS=$' \t\n' d=$1 z y p
+  date; echo "round 9"
+  for z in large extra-extra-extra-large; do
+    y=-held; [ $z = large ] || y=-held-largest
+    xcrun simctl ui "$DEVICE" content_size $z || echo "no text size $z" | tee -a dist/PROBLEMS.txt
+    PORT=9117 PRE=2 film music-drops$y $d 40 "" -tab 6
+    for p in control/fans control/storage control/startup macos; do going; PORT=9335 PRE=2 film away-${p#control/}$y $d 110 "" -tab 5 -openLink macproapp://$p; done
+    curl -s -m 5 http://127.0.0.1:9144/from-now
+    unsent; PORT=9144 PRE=12 film update-press$y $d 8 "!seekspot 0.3 key.Lantern" -pretendInstaller YES -tab 1 -findBack YES
+    PORT=9001 PRE=12 film link-box$y $d 3 "!seek 0.3 add.link;!seek 0.3 add.link.field;!typing abc" -tab 1
+  done
+  xcrun simctl ui "$DEVICE" content_size large
+  PORT=9001 shot status-held $d 12 -tab 0
+  [ -d "$BEFORE" ] && swapin "$BEFORE" && { shot warm364-held $d 20 -tab 0; shot was-status-held $d 12 -tab 0; } || echo "no build of 364 to compare with" | tee -a dist/PROBLEMS.txt
+}
 jailfilms() {
   local d=$1 x=$2 F="-tab 5 -openLink macproapp://control/fans -findBack YES" H p whole=false
+  [ $d = 1 ] && [ "$JAIL_FOLDED" = ninth ] && { ninth 1; return; }
   # Whole open upright; folded and open flat only what the first run found or missed (12-31). Upright's whole was judged on
   # 66b5bfe0; since then only what it found or missed (JAIL_UPRIGHT=whole for all of it again).
   if [ "$x" = -portrait ]; then

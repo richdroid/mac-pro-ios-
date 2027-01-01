@@ -17,6 +17,7 @@
 //   9113  AirPlay to a speaker that never connected, the Mac's own speakers chosen: no sound
 //   9114, 9115  the speaker connecting, and being tried again, for as long as the app looks
 //   9116  a session's speaker as it went on 12-30: connecting, tried again from 10 s, given up at 18 s
+//   9117  the same after it had played: connected, tried again from 12 s, given up at 20 s
 // Nothing listens on 9199: the Mac truly out of reach.
 const http = require('http');
 module.exports = (ordinary, upgrade) => {
@@ -93,13 +94,13 @@ module.exports = (ordinary, upgrade) => {
     }
     if (port === 9113 && p === '/api/mac/music/session' && !post) return send(200, session(t, { speakerConnected: false, speakerState: 'off', speakerSay: 'HK Invoke didn’t connect.' }));
     if (port > 9113 && p === '/api/mac/music/session' && !post) {
-      const step = port === 9114 ? 'connecting' : port === 9115 ? 'retrying' : t < 10 ? 'connecting' : t < 18 ? 'retrying' : 'off';
-      return send(200, session(t, { phase: step === 'off' ? 'airplay' : 'connecting', speakerConnected: false, speakerState: step, speakerSay: step === 'off' ? 'HK Invoke didn’t connect.' : '' }));
+      const step = port === 9117 ? (t < 12 ? 'connected' : t < 20 ? 'retrying' : 'off') : port === 9114 ? 'connecting' : port === 9115 ? 'retrying' : t < 10 ? 'connecting' : t < 18 ? 'retrying' : 'off';
+      return send(200, session(t, { phase: step === 'off' || step === 'connected' ? 'airplay' : 'connecting', speakerConnected: step === 'connected', speakerState: step, speakerSay: step === 'off' ? 'HK Invoke didn’t connect.' : '' }));
     }
     if (post && p === '/api/mac/music/control') { const j = await read(q); console.log('mac music control', j.cmd, 'on', port); return send(200, { ok: true, say: 'Done.' }, 400); }
     return false;
   };
-  for (const port of [9101, 9102, 9103, 9104, 9105, 9106, 9107, 9108, 9109, 9110, 9111, 9112, 9113, 9114, 9115, 9116]) {
+  for (const port of [9101, 9102, 9103, 9104, 9105, 9106, 9107, 9108, 9109, 9110, 9111, 9112, 9113, 9114, 9115, 9116, 9117]) {
     http.createServer(async (q, s) => { if (!(await scene(q, s, port))) ordinary(q, s); }).listen(port, '127.0.0.1').on('upgrade', upgrade);
   }
 };

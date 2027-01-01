@@ -601,15 +601,27 @@ struct StaleLine: View {
         TimelineView(.periodic(from: .now, by: 5)) { c in
             // Why, as it stands now: the Mac gone, its dashboard restarting, or only slow with this page.
             let why = Reach.shared.why
-            // Not a Label: in a List one sets its symbol in a column of its own, a word's width from the text.
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Image(systemName: why.symbol).accessibilityHidden(true)
-                Text(lastRead.map { "Last read \(Self.ago($0, now: c.date)) · \(why.short)" } ?? why.words)
-            }
-                .font(.footnote.weight(.medium)).foregroundStyle(.orange).monospacedDigit()
+            if let lastRead {
+                let read = "Last read \(Self.ago(lastRead, now: c.date))"
+                // Whole if it fits, a little smaller if that does it, and else the time alone: never cut.
+                ViewThatFits(in: .horizontal) {
+                    line("\(read) · \(why.short)", why.symbol).font(.footnote.weight(.medium))
+                    line("\(read) · \(why.short)", why.symbol).font(.caption2.weight(.medium))
+                    line(read, why.symbol).font(.footnote.weight(.medium))
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                // Nothing ever read: why, in the same words; the two with something to do in them keep that.
+                line(why == .stranger || why == .away ? why.words : why.short, why.symbol).font(.footnote.weight(.medium))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .transition(.opacity)
+    }
+    // Not a Label: in a List one sets its symbol in a column of its own, a word's width from the text.
+    private func line(_ text: String, _ symbol: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) { Image(systemName: symbol).accessibilityHidden(true); Text(text) }
+            .foregroundStyle(.orange).monospacedDigit()
     }
 }
 // What a stale page's own content is dimmed to.

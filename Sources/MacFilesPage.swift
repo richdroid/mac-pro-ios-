@@ -47,6 +47,8 @@ final class MacFilesStore: ObservableObject {
     // Each folder as last read, so going back into one is instant. Each place's top is also kept on disk.
     @Published private(set) var lists: [String: MacFolderList] = [:]
     @Published private(set) var readAt: [String: Date] = [:]
+    // When the lists kept from an earlier opening came (FeedReader.kept).
+    private(set) var keptAt: [String: Date] = [:]
     @Published private(set) var away: Set<String> = []
     @Published private(set) var failed: [String: String] = [:]
     // A file being fetched: its key and how far (0…1, nil before the first bytes).
@@ -70,7 +72,7 @@ final class MacFilesStore: ObservableObject {
     init() {
         guard MacConsole.pose.isEmpty else { return }
         for p in MacFolder.places.map(\.id) {
-            if let d = FeedCache.load(Self.diskKey(p)), let l = try? JSONDecoder().decode(MacFolderList.self, from: d) { lists[p] = l }
+            if let d = FeedCache.load(Self.diskKey(p)), let l = try? JSONDecoder().decode(MacFolderList.self, from: d) { lists[p] = l; keptAt[p] = FeedCache.savedAt(Self.diskKey(p)) }
         }
     }
 
@@ -609,7 +611,7 @@ struct MacFilesView: View {
     }
 
     var body: some View {
-        ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key], headed: (!panes, !panes)) { if panes { leftPane } } right: { filesPane }
+        ConsolePage(title: folder.name, place: "macfiles:" + key, away: store.away.contains(key), lastRead: store.readAt[key], kept: store.keptAt[key], headed: (!panes, !panes)) { if panes { leftPane } } right: { filesPane }
             // Quick Look over the page, as Files does: its own Done, and Share to save to the iPhone.
             .modifier(LookCover(look: $look, thumb: lookThumb, onMac: lookEntry.map { le in { openOnMac(le.1, in: le.0) } }))
             .taskInFront(id: key) {

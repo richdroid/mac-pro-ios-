@@ -245,12 +245,15 @@ nonisolated enum FeedCache {
     static func file(_ path: String) -> URL { dir.appendingPathComponent(path.replacingOccurrences(of: "/", with: "_") + ".json") }
     static func save(_ path: String, _ d: Data) { try? d.write(to: file(path), options: .atomic) }
     static func load(_ path: String) -> Data? { try? Data(contentsOf: file(path)) }
+    static func savedAt(_ path: String) -> Date? { (try? FileManager.default.attributesOfItem(atPath: file(path).path)[.modificationDate]) as? Date }
 }
 
 @MainActor
 final class FeedReader<T: Decodable & Equatable>: ObservableObject {
     @Published var value: T?
     @Published var lastRead: Date?
+    // When the reading kept from an earlier opening came, if the page began with one: until the Mac answers, it is that old.
+    let kept: Date?
     // The Mac hasn't answered for a while: what's shown is old, said so, and nothing acts on it.
     @Published var away = false
     // This Mac's bridge has no such feed.
@@ -274,7 +277,9 @@ final class FeedReader<T: Decodable & Equatable>: ObservableObject {
         self.path = path
         self.still = still
         self.firstStill = firstStill
-        if MacConsole.pose.isEmpty || seedInPose, let d = FeedCache.load(path) { value = try? JSONDecoder().decode(T.self, from: d) }
+        if MacConsole.pose.isEmpty || seedInPose, let d = FeedCache.load(path), let v = try? JSONDecoder().decode(T.self, from: d) {
+            kept = FeedCache.savedAt(path); value = v
+        } else { kept = nil }
     }
     func set(_ v: T) { value = v; lastRead = Date(); away = false }
     // Each reading is numbered: one that lands after a newer one is dropped, so a slow answer never puts an old volume
@@ -437,6 +442,9 @@ struct ConsolePage<Left: View, Right: View>: View {
     let place: String
     let away: Bool
     let lastRead: Date?
+    // FeedReader.kept: what is shown before this opening's first answer has its age said too (12-31: the line then gave
+    // the reason in other words and no time).
+    var kept: Date? = nil
     // The build's film: the row to open the page at, once it's there (the public link, for its restart).
     var startAt: String? = nil
     // Whether each pane begins with a block that has a heading (pageNameRow); one column begins as the left does.
@@ -457,7 +465,7 @@ struct ConsolePage<Left: View, Right: View>: View {
                         // In the room under the name, which is there anyway: as a block of its own it pushed the whole
                         // page down when the Mac stopped answering, and up again when it did.
                         .overlay(alignment: .bottomLeading) {
-                            if away, !ownLine, side != .right { StaleLine(lastRead: lastRead).lineLimit(1).minimumScaleFactor(0.8).offset(y: under) }
+                            if away, !ownLine, side != .right { StaleLine(lastRead: lastRead ?? kept).lineLimit(1).minimumScaleFactor(0.8).offset(y: under) }
                         }
                 }
                 .pageNameRow(headed: (side == .right ? headed.1 : headed.0) && !(ownLine && side != .right), under: under)
@@ -718,7 +726,7 @@ struct LinksView: View {
         }
     }
     var body: some View {
-        ConsolePage(title: "Connections", place: "maclinks", away: feed.away, lastRead: feed.lastRead, startAt: (film || MacConsole.pose == "linkstarting") && feed.value != nil ? "public" : nil) {
+        ConsolePage(title: "Connections", place: "maclinks", away: feed.away, lastRead: feed.lastRead, kept: feed.kept, startAt: (film || MacConsole.pose == "linkstarting") && feed.value != nil ? "public" : nil) {
             verdict
             section(groups[0].0, links(groups[0].1))
             section(groups[1].0, links(groups[1].1))
@@ -1054,7 +1062,7 @@ struct FansView: View {
         }
     }
     var body: some View {
-        ConsolePage(title: "Fans & heat", place: "macfans", away: away, lastRead: [fans.lastRead, temps.lastRead].compactMap { $0 }.min()) {
+        ConsolePage(title: "Fans & heat", place: "macfans", away: away, lastRead: [fans.lastRead, temps.lastRead].compactMap { $0 }.min(), kept: [fans.kept, temps.kept].compactMap { $0 }.min()) {
             fanSections
             namedSection
         } right: {
@@ -1316,7 +1324,7 @@ struct UpdatesView: View {
                 oclpSection
                 brewSection
             } else {
-                ConsolePage(title: "Updates", place: "macupdates", away: feed.away, lastRead: feed.lastRead) {
+                ConsolePage(title: "Updates", place: "macupdates", away: feed.away, lastRead: feed.lastRead, kept: feed.kept) {
                     macosSection
                 } right: {
                     oclpSection
@@ -1446,7 +1454,7 @@ struct StorageView: View {
         }
     }
     var body: some View {
-        ConsolePage(title: "Storage", place: "macstorage", away: feed.away, lastRead: feed.lastRead) { volumes } right: { home }
+        ConsolePage(title: "Storage", place: "macstorage", away: feed.away, lastRead: feed.lastRead, kept: feed.kept) { volumes } right: { home }
             .onReceive(model.statusStore.$status) { take($0) }
             .taskInFront {
                 await feed.loop(model, every: 20)
@@ -1578,7 +1586,7 @@ struct StartupView: View {
         }
     }
     var body: some View {
-        ConsolePage(title: "Startup items", place: "macstartup", away: feed.away, lastRead: feed.lastRead) {
+        ConsolePage(title: "Startup items", place: "macstartup", away: feed.away, lastRead: feed.lastRead, kept: feed.kept) {
             if feed.value != nil {
                 Section { rows(mine) } header: { Text(Self.stopped(mine).isEmpty ? "Yours (\(mine.count))" : "Yours (\(MacConsole.named(Self.stopped(mine).map(StartupRow.name), "stopped")))") } footer: {
                     Text("Stop lasts until the next login; Disable keeps it from starting at login. What this app reaches the Mac through, and what keeps the Mac awake, can’t be stopped from here.")
