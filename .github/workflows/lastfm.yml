@@ -238,6 +238,12 @@ jobs:
   ab:
     needs: build
     if: ${{ !cancelled() && (contains(github.event.head_commit.message, '[ab ') || (contains(github.event.head_commit.message, '[then ab]') && needs.build.result == 'success')) }}
+    # Charts' path ([charts path]): folded and upright, each on a machine of its own with both builds on it.
+    strategy:
+      fail-fast: false
+      matrix:
+        charts: ${{ fromJSON(contains(github.event.head_commit.message, '[charts path]') && (contains(github.event.head_commit.message, '[only upright]') && '["upright"]' || contains(github.event.head_commit.message, '[only folded]') && '["folded"]' || '["folded","upright"]') || '[""]') }}
+    name: ab ${{ matrix.charts }}
     runs-on: xcode-27
     timeout-minutes: 170
     steps:
@@ -269,7 +275,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AB: ${{ steps.two.outputs.a }} ${{ steps.two.outputs.b }}
           BACK_FIRST: ${{ contains(github.event.head_commit.message, '[back and first]') }}
-          CHARTS: ${{ contains(github.event.head_commit.message, '[charts path]') && (contains(github.event.head_commit.message, '[only upright]') && 'upright' || 'folded') || '' }}
+          CHARTS: ${{ matrix.charts }}
         run: |
           set +e
           mkdir -p dist

@@ -152,11 +152,11 @@ ab_charts() {
   ab_charts_publish
 }
 ab_charts_publish() {
-  { echo "$GITHUB_SHA ab run $GITHUB_RUN_NUMBER $AB charts $CHARTS"; cat ab-results.txt; } > ab.txt
+  { echo "$GITHUB_SHA ab run $GITHUB_RUN_NUMBER $AB charts $CHARTS"; cat ab-results.txt; } > ab-$CHARTS.txt
   local b f
   for b in A B; do for f in dist/stalls-charts-*-$b[0-9]*.txt; do [ -f "$f" ] && [ ! -f "dist/stacks-$(basename "$f" .txt | sed 's/^stalls-//').txt" ] && perl -e 'alarm shift; exec @ARGV' 300 python3 ci/lfm-stall-stacks.py ab-$b/LastFM.app "$f" > "dist/stacks-$(basename "$f" .txt | sed 's/^stalls-//').txt" 2>&1; done; done
-  (cd dist && zip -qr ../ab-logs.zip films.log lands.txt launch-*.txt hitches-*.txt stalls-*.txt stacks-*.txt lfm-ab-ready-*.png 2>/dev/null)
-  release; upload ab.txt ab-logs.zip
+  (cd dist && zip -qr ../ab-logs-$CHARTS.zip films.log lands.txt launch-*.txt hitches-*.txt stalls-*.txt stacks-*.txt lfm-ab-ready-*.png 2>/dev/null)
+  release; upload ab-$CHARTS.txt ab-logs-$CHARTS.zip
 }
 ab_publish() {
   { echo "$GITHUB_SHA ab run $GITHUB_RUN_NUMBER $AB"; cat dist/ab/places.txt; cat ab-results.txt 2>/dev/null; } > ab.txt
@@ -171,8 +171,8 @@ ab_run() {
   if [ -n "$CHARTS" ]; then
     export SIM_ROOT=$(xcrun simctl list runtimes -j 2>/dev/null | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; print(r[-1]["bundlePath"]+"/Contents/Resources/RuntimeRoot" if r else "")' 2>/dev/null)
     ab_charts $CHARTS; crash_reports
-    (cd dist && zip -q0 ../films-ab.zip *.mp4 && zip -qr ../films-ab.zip crash crashed.txt 2>/dev/null)
-    upload films-ab.zip
+    (cd dist && zip -q0 ../films-ab-$CHARTS.zip *.mp4 && zip -qr ../films-ab-$CHARTS.zip crash crashed.txt 2>/dev/null)
+    upload films-ab-$CHARTS.zip
     return
   fi
   if [ "$BACK_FIRST" = true ]; then
