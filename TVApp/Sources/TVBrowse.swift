@@ -60,7 +60,7 @@ final class BrowseStore: ObservableObject {
     // A different list to ask for than the app's own, like films or shows to pick from, and a genre to narrow it.
     let base: String?
     @Published var genre = ""
-    @Published var rows: [MediaRow] = [] { didSet { if source == .stremio, base == nil { WatchedMarks.shared.listed(rows); TVModel.current?.listedAnew() } } }
+    @Published var rows: [MediaRow] = [] { didSet { if source == .stremio, base == nil { WatchedMarks.shared.listed(rows); TVModel.current?.listedAnew(); TVModel.current?.shelfMoves() } } }
     @Published var query = ""
     @Published var loading = false
     @Published var failed = false
@@ -466,7 +466,7 @@ struct MediaList: View {
     let source: MediaSource
     var body: some View {
         RowList(title: row.title) {
-            ForEach(row.items) { item in
+            ForEach(model.shelf(row).items) { item in
                 FlickRowBox(item: item, source: source, width: 50, label: { place in AnyView(
                     HStack(spacing: 12) {
                         Art(url: URL(string: item.art)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
@@ -522,7 +522,7 @@ struct BrowseColumn: View {
                         RowHeader(title: row.title, route: .media(row, store.source)).padding(.leading, 20)
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 10) {
-                                ForEach(row.items) { item in FlickCardButton(item: item, source: store.source, width: store.source.cardWidth) }
+                                ForEach(model.shelf(row).items) { item in FlickCardButton(item: item, source: store.source, width: store.source.cardWidth) }
                             }
                             .padding(.horizontal, 20)
                         }

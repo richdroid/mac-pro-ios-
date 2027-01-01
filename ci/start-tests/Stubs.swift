@@ -30,7 +30,7 @@ struct RecentFlick { var title: String, art: String, imdb: String, type: String,
 enum MediaSource { case stremio, mint }
 struct FlickTarget { let item: MediaItem; let source: MediaSource; var lineage = UUID(); var send: (String, [String: Any])?, lands: String?, sent: (() -> Void)?; init(item: MediaItem, source: MediaSource) { self.item = item; self.source = source } }
 struct MediaRow { var title: String, items: [MediaItem] }
-@MainActor final class BrowseStore { static let s = BrowseStore(); static func shared(_ m: MediaSource) -> BrowseStore { s }; var rows: [MediaRow] = [] { didSet { TVModel.current?.listedAnew() } } }
+@MainActor final class BrowseStore { static let s = BrowseStore(); static func shared(_ m: MediaSource) -> BrowseStore { s }; var rows: [MediaRow] = [] { didSet { TVModel.current?.listedAnew(); TVModel.current?.shelfMoves() } } }
 @MainActor final class NextUp {
     struct Series: Equatable { let imdb: String, title: String, art: String, current: String }
     static let shared = NextUp()
@@ -119,6 +119,10 @@ enum TVBridge {
 }
 
 // What he feels: each landing and each failure, in order.
+@MainActor final class Hand {
+    static let shared = Hand(); var lifted: String?, swelling: String?
+    func free() async { while lifted != nil || swelling != nil { try? await Task.sleep(nanoseconds: 10_000_000) } }
+}
 @MainActor enum HandFeel { static var felt: [String] = []; static func landing(_ w: String) { felt.append("landed") }; static func failed(_ w: String) { felt.append("failed") } }
 
 // The model's own state. Everything a start goes through is the app's own (extract.py); here is what lies around it: no
@@ -143,6 +147,7 @@ enum TVBridge {
     var startFlick: String?, calledOff = false
     var status: TVStatus?, staleStatus = false, reachable = true, endedLost = false, startOpen = false, away = false, mirrorLive = true
     var heardAs: (imdb: String, video: String?, mark: String)?, failure: (id: UUID, at: Date)?, tvReadAt = Date.distantPast
+    var ahead: [String: Ahead] = [:], aheadAt: [String: Date] = [:], aheadOn: String?, aheadWaits: Task<Void, Never>?
     var lefts: [Left] = [], seenOn: (session: TVStatus.Session, heard: Date)?, leftTurn = 0, sentOver: (item: MediaItem, spot: Double)?
     var landedToken: String?, landWait: UUID?, landingDue: Date?, playedLineage: UUID?, readFirstFor: UUID?, startEndedAt = Date.distantPast, rejoinedAt = Date.distantPast, landedAt = Date.distantPast
     var unheardEnd: (imdb: String, video: String?, token: String?, at: Date, item: MediaItem?, again: () -> Void)?

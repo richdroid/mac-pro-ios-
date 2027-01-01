@@ -51,6 +51,8 @@ for f in ['    func isOnTV(_', '    func isOn(imdb', '    func isPlayingOnTV(_',
 for f in ['    func isOtherStream(_', '    private func settleFailure(_', '    private func failureStands()', '    func hasPlayed(_', '    func startForgotten()', '    private func wordsGo(_', '    func startSent()', '    private func startSentNow()']: print(cut(model, f, True))
 # Where what has gone from the TV was left, for its open page.
 for f in ['    static func onWords(_', '    struct Left {', '    private func noteLeft(_', '    private static func isOf(_', '    private static func listed(_', '    func listedAnew()', '    private func left(_', '    func leftSpot(_', '    func leftOver(_']: print(cut(model, f, True))
+# The Continue watching card of a show the TV has gone on with.
+for f in ['    struct Ahead: Equatable {', '    private static func number(_', '    private static var continuing: [MediaItem] {', '    func shelf(_ i', '    func shelf(_ r', '    func shelfMoves()', '    func shelfNow(_', '    private func aheads()']: print(cut(model, f, True))
 if 'func isEpisodeBefore(' in model: print(cut(model, '    private func isEpisodeBefore('))
 print(cut(model, '    var beforeNamed: Bool', True))
 # What a reading does to a start (in the middle of publish).

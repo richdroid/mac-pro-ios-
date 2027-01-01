@@ -402,7 +402,20 @@ def follows():  # the show's page while the TV goes on by itself: left alone, it
     leavepage(f); get('/reset'); f.wait('^TV: Home', 12); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2); get('/set?play=S2E9'); time.sleep(5)
     at = row(f, '^720p')
     if at: f.touch(['', '', *at]); time.sleep(2)
-    f.screen('opened afresh, another stream ticked'); over('S2 E10', 'another stream ticked'); time.sleep(13); f.screen('still S2 E9, 720p ticked?'); f.end()
+    f.screen('opened afresh, another stream ticked'); over('S2 E10', 'another stream ticked'); time.sleep(13); f.screen('still S2 E9, 720p ticked?')
+    # Watch itself while the TV goes on, the list kept from answering: the card in Continue watching and the lip, in one step.
+    leavepage(f); get('/reset'); f.scroll(); f.wait('^TV: Home', 14); get('/set?play=S2E9'); time.sleep(7); get('/set?late=1'); f.screen('Watch, S2 E9 on'); SHELF = '^Harbour Lights, S2 E|^TV: Harbour'
+    def shelf(): return next(iter(f.find('^Harbour Lights, S2 E', top=.2)), None)
+    def sent(n, why): f.say('SENT', why, '|', asked()[n:] or ['nothing'])
+    over('S2 E10', 'Watch open'); follow(f, SHELF, 15, .05); f.screen('the card on S2 E10?'); e, n = shelf(), len(asked())
+    if e: f.flick(e[2], e[3]); time.sleep(3); f.screen('thrown: already on'); sent(n, 'the card of what is on | wanted nothing')
+    time.sleep(5); e = shelf(); over('S2 E11', 'its card in his hand'); time.sleep(3)
+    if e: w = threading.Thread(target=lambda: hub('path', e[2], e[3], '9', e[2], f'{float(e[3]) + .012:.4f}', '.4', '1')); f.say('takes the card'); w.start(); follow(f, SHELF, 9, .05); w.join(); f.say('put back'); follow(f, SHELF, 4, .05); f.screen('its place on S2 E11?')
+    time.sleep(4); e, n = shelf(), len(asked()); over('S2 E12', 'its card in his hand, then thrown'); time.sleep(3)
+    if e: f.flick(e[2], e[3], hold=9); time.sleep(3); f.screen('thrown after the TV went on: already on'); sent(n, 'taken on S2 E11, thrown with S2 E12 on | wanted nothing')
+    time.sleep(5); get('/set?play=S2E12&at=0.4'); time.sleep(7); get('/set?leaves=1'); f.say('left part-way'); time.sleep(8); f.screen('the card on S2 E12, and how far'); e, n = shelf(), len(asked())
+    if e: f.flick(e[2], e[3]); time.sleep(8); sent(n, 'the card of what was left | wanted S2 E12 from 0.4 on')
+    get('/set?late=0'); time.sleep(6); f.screen('the list answers again'); f.end()
 def resume():  # a page open while the TV leaves what it plays part-way: "Resumes at" comes and nothing moves; what is then sent; an episode without one; a film
     get('/reset'); f = Film('35-resume'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=4, top=.2)
     def at(why): f.screen(why); f.say('ROWS', *(f'"{e[0][:14]}" {e[3]}' for e in f.find('^(Episodes|Streams|1080p|720p|4K)', top=.1)), '| resume:', *([f'"{e[0]}" {e[2]} {e[3]}' for e in f.find('^(Resumes|Start over|Plays from|From the start|Resume)')] or ['none']), '| its line:', *(f'"{e[0]}"' for e in f.find(r'^\d+ min left')))

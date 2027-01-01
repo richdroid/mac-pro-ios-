@@ -1111,7 +1111,7 @@ private struct SearchSuggestions: View {
     @Environment(TVModel.self) var model
     @ObservedObject private var home = BrowseStore.shared(.stremio)
     @ObservedObject private var flicks = RecentFlicks.shared
-    var continuing: [MediaItem] { Array((home.rows.first { $0.title == "Continue watching" }?.items ?? []).prefix(5)) }
+    var continuing: [MediaItem] { (home.rows.first { $0.title == "Continue watching" }?.items ?? []).prefix(5).map { model.shelf($0) } }
     var flicked: [MediaItem] {
         let skip = Set(continuing.compactMap { $0.stremioRef?.imdb })
         return Array(flicks.list.filter { !skip.contains($0.imdb) }.prefix(4).map(\.item))

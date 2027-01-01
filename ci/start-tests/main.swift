@@ -653,6 +653,35 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     }
     m = world(on(9, 20)); BrowseStore.s.rows = cont(0.34); st = page(m); goes(m, to: TVStatus(session: nil)); _ = await lets(m, st.cardItem); m.status = TVStatus(session: on(9, 0.2)); goes(m, to: TVStatus(session: nil))
     w = await lets(m, st.cardItem); check(!st.startOver && w == "resume 0.44", "over: a start that wasn't from the start and didn't hold keeps the spot (\(st.startOver), \(w))")
+    // The shelf goes with the TV: the card, the lip and the throw say one episode.
+    func row(_ n: Int, _ p: Double) -> [MediaRow] { [MediaRow(title: "Continue watching", items: [MediaItem(title: "The Night Ferry", subtitle: "50 min left", id: "tt7654321", progress: 0.5), MediaItem(title: "Harbour Lights", subtitle: "S2 E\(n)", id: link(n), kind: "series", progress: p)])] }
+    func card(_ m: TVModel) -> MediaItem { m.shelf(BrowseStore.s.rows[0]).items[1] }
+    func ep(_ i: MediaItem) -> Int { i.stremioRef?.video.flatMap(EpisodeRule.number)?.episode ?? 0 }
+    func reads(_ m: TVModel, _ s: TVStatus) { goes(m, to: s); m.shelfMoves() }
+    func shelved(_ p: Double = 0.34, _ n: Int = 9) -> TVModel { let m = world(on(9, 44.9)); BrowseStore.s.rows = row(n, p); m.shelfMoves(); return m }
+    m = shelved(); check(card(m) == BrowseStore.s.rows[0].items[1], "shelf: on the episode it names, the list's own card")
+    reads(m, TVStatus(session: on(10, 0))); check(card(m).subtitle == "S2 E10" && ep(card(m)) == 10 && card(m).progress == nil, "shelf: gone on to the next by itself, it says that one in the same reading (\(card(m)))")
+    check(m.shelf(BrowseStore.s.rows[0]).items[0] == BrowseStore.s.rows[0].items[0], "shelf: the others stand")
+    check(m.isPlayingOnTV(card(m), .stremio), "shelf: and thrown it is on already: nothing is sent, the ended one is not started over")
+    let drawn = m.ahead; m.status = TVStatus(session: on(10, 3)); m.shelfMoves(); check(m.ahead == drawn, "shelf: nothing changes with the readings while it plays")
+    reads(m, TVStatus(online: false, session: nil)); check(ep(card(m)) == 10, "shelf: the TV out of reach, still that one")
+    m = shelved(); reads(m, TVStatus(session: on(10, 0))); m.status = TVStatus(session: on(10, 20)); reads(m, TVStatus(session: nil))
+    check(ep(card(m)) == 10 && abs((card(m).progress ?? 0) - 20 / 45) < 0.001, "shelf: left part-way, it says so and how far (\(card(m)))")
+    w = await lets(m, card(m)); check(w == "resume 0.44", "shelf: and a throw goes on there (\(w))")
+    BrowseStore.s.rows = row(9, 0.99); check(ep(card(m)) == 10, "shelf: the list a moment later, still on the ended one: no news")
+    m.aheadAt["tt1234567"]? -= 660; BrowseStore.s.rows = row(9, 0.995); check(ep(card(m)) == 10, "shelf: nor eleven minutes after, its last minutes")
+    BrowseStore.s.rows = row(9, 0.3); check(ep(card(m)) == 9, "shelf: gone back to it elsewhere: the list's")
+    m = shelved(); reads(m, TVStatus(session: on(10, 0))); reads(m, TVStatus(session: nil)); BrowseStore.s.rows = row(9, 0.3); check(ep(card(m)) == 10, "shelf: an older save of the same evening: not yet")
+    BrowseStore.s.rows = row(10, 0.02); check(card(m) == BrowseStore.s.rows[0].items[1], "shelf: the list has caught up: its own card")
+    BrowseStore.s.rows = row(9, 0.3); check(ep(card(m)) == 9, "shelf: and what it says after that stands")
+    m = shelved(); reads(m, TVStatus(session: on(10, 0))); reads(m, TVStatus(session: .init(playing: true, description: ["The Night Ferry"], position: 1, duration: 6_000_000, sampledAt: 0))); check(ep(card(m)) == 10, "shelf: a film on since, still the episode it got to")
+    m = shelved(); reads(m, TVStatus(session: on(10, 0))); reads(m, TVStatus(session: on(9, 1))); check(ep(card(m)) == 9, "shelf: the one before put on again: the list's own")
+    m = shelved(0.34, 11); reads(m, TVStatus(session: on(10, 0))); check(ep(card(m)) == 11, "shelf: an earlier one put on: the list stands")
+    m = world(on(10, 5)); BrowseStore.s.rows = []; m.shelfMoves(); BrowseStore.s.rows = row(9, 0.98); check(ep(card(m)) == 10 && (card(m).progress ?? 0) > 0.1, "shelf: opened with the TV on a later one, the list coming after the reading (\(card(m)))")
+    m = shelved(); let took = card(m); Hand.shared.lifted = "card"; reads(m, TVStatus(session: on(10, 0))); check(card(m) == took, "shelf: in his hand, it stays the one he took")
+    check(ep(m.shelfNow(took)) == 10 && m.isPlayingOnTV(m.shelfNow(took), .stremio), "shelf: let go upward, it is on already: the ended one is not started over")
+    Hand.shared.lifted = nil; try? await Task.sleep(nanoseconds: 60_000_000); check(ep(card(m)) == 10, "shelf: put back, its place says what is on")
+    let own = MediaItem(title: "Harbour Lights", subtitle: "S2 E9", id: link(9), kind: "series"); check(m.shelfNow(own) == own, "shelf: an episode he picked himself, from its page's list, is that episode")
     BrowseStore.s.rows = []
     #if !NOCLOCK
     // A film's minute, as its page says it and as it is sent.

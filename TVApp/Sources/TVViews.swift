@@ -4337,7 +4337,7 @@ struct DiscoverColumn: View {
     // different list that then swaps.
     var continuing: MediaRow? {
         guard store.query.isEmpty else { return nil }
-        return home.rows.first { $0.title == Self.continueTitle && !$0.items.isEmpty }
+        return home.rows.first { $0.title == Self.continueTitle && !$0.items.isEmpty }.map { model.shelf($0) }
     }
     // What's in Continue watching isn't shown again further down. A row left with fewer than four isn't shown alone, and
     // never under another row's name, which would then say something false ("Top rated" over a friend's pick): what's

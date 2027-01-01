@@ -1019,7 +1019,7 @@ struct Liftable: ViewModifier {
             .modifier(HiddenWhileLifted(id: hides ? liftID : ""))
             .gesture(LiftRecognizer(quickUp: quickUp, touched: { FlickAttempt.touched(item.title, how: wide ? "row" : "shelf") }, swell: { swell($0) },
                                     missed: { FlickAttempt.missed("moved first", moved: $0) }, began: { began($0) }, moved: { moved($0, $1) }, ended: { ended($0) }))
-            .accessibilityAction(named: "Play on the TV") { send(CGSize(width: 0, height: -2000)) }
+            .accessibilityAction(named: "Play on the TV") { send(CGSize(width: 0, height: -2000), thrown) }
             // Gone while in the hand: the scrolls it held still move again, and nothing is left floating at the finger.
             .onDisappear {
                 guard Hand.shared.lifted?.id == liftID else { return }
@@ -1080,7 +1080,9 @@ struct Liftable: ViewModifier {
         // safe area and draws in the window's frame).
         HandLog.note(String(format: "pickup finger=%.1f,%.1f card=%.1f,%.1f", finger.x, finger.y, r.midX, r.midY))
     }
-    func send(_ v: CGSize) {
+    // A card of Continue watching the TV has gone on from while it was in his hand throws what its place says by now.
+    var thrown: MediaItem { onThrow == nil ? model.shelfNow(item) : item }
+    func send(_ v: CGSize, _ item: MediaItem) {
         if let onThrow { onThrow(v) }
         else if model.isPlayingOnTV(item, source) { HandLog.note("send already-on") }
         else if source == .stremio, !item.isYouTube, item.stremioRef != nil { Thrower.sendBest(model, item: item, velocity: v) }
@@ -1093,7 +1095,7 @@ struct Liftable: ViewModifier {
     func ended(_ given: CGSize) {
         let c = Hand.shared.liftCarry
         guard c.phase == .held, Hand.shared.lifted?.id == liftID else { return }
-        let v = Carry.released(given)
+        let v = Carry.released(given), item = thrown
         // The tap iOS may report with this release is this release, not a second action.
         ShelfHand.shared.handledAt = Date()
         // The shelf's own card comes back into its place with a fade, never a cut (gate on 339958b).
@@ -1126,7 +1128,7 @@ struct Liftable: ViewModifier {
             FlickAttempt.lastFlight = plan.off; FlickAttempt.lastHome = max(plan.off, plan.dur - ThrowRules.lastFrame)
             FlickAttempt.released("thrown", v: v); step("attempt")
             model.takeOff(flight: plan.dur); step("takeoff")
-            send(v); step("send")
+            send(v, item); step("send")
             FlickClock.current.mark("sent-in-release")
             let tint = ImageStore.shared.cachedBand(URL(string: item.art)); step("tint")
             // The build's proof of B-02 ("-flickVanish YES"): the landing never reported (as when the card's view goes

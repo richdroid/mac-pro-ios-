@@ -371,6 +371,17 @@ enum SpotRule {
     static func resumes(_ p: Double) -> Bool { p > 0.01 && p < 0.97 }
 }
 
+// A show's card in Continue watching, once the TV has been read on a later episode than the one it names: it says that one, as the
+// lip does. The list is written later than the TV goes on, and its card said "S2 E9" beside a lip on S2 E10; thrown, it started
+// the ended one over.
+enum AheadRule {
+    // `changed`: the list has said something else of the show since. For ten minutes it may be an earlier save of the same
+    // evening, and a word from an episode's last minutes never says he went back to it.
+    static func listWins(listed: EpisodeRule.Number, progress: Double?, changed: Bool, ahead: EpisodeRule.Number, since: TimeInterval) -> Bool {
+        listed >= ahead || (changed && since > 600 && (progress ?? 0) < 0.9)
+    }
+}
+
 // Which of a show's episodes he has watched, from what is known on this phone: where Stremio's Continue watching says he is
 // (everything before it), and what the TV was seen to play. An episode passed over by a throw, or by a change seen on the TV
 // as it was made, was not watched, and nor was the one left part-way for it: a throw of E11 ticked E10, which he had never

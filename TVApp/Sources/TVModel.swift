@@ -1400,6 +1400,63 @@ final class TVModel {
     func leftSpot(_ item: MediaItem) -> Double? { left(item)?.spot }
     // Whether it begins at its start, with nothing said of it since `asked` (his own choice on its page): nil, that choice stands.
     func leftOver(_ item: MediaItem, since asked: Date = .distantPast) -> Bool? { left(item).flatMap { $0.at > asked ? $0.over && !isOnTV(item, .stremio) : nil } }
+    // The Continue watching cards the TV is ahead of, by show: what each says instead, and the list's own as it stood (AheadRule).
+    // Changed only as an episode does, so nothing that draws a shelf is redrawn with the readings.
+    struct Ahead: Equatable { var card: MediaItem, over: MediaItem }
+    private(set) var ahead: [String: Ahead] = [:]
+    // When each was last read on the TV, and the one that is on.
+    @ObservationIgnored private var aheadAt: [String: Date] = [:]
+    @ObservationIgnored private var aheadOn: String?
+    @ObservationIgnored private var aheadWaits: Task<Void, Never>?
+    private static func number(_ i: MediaItem) -> EpisodeRule.Number? { i.stremioRef.flatMap { $0.type == "series" ? $0.video.flatMap(EpisodeRule.number) : nil } }
+    private static var continuing: [MediaItem] { BrowseStore.shared(.stremio).rows.first { $0.title == "Continue watching" }?.items ?? [] }
+    // A card of Continue watching as it is shown.
+    func shelf(_ i: MediaItem) -> MediaItem {
+        guard !ahead.isEmpty, let r = i.stremioRef, let a = ahead[r.imdb], let n = Self.number(a.card), let l = Self.number(i), n > l else { return i }
+        return a.card
+    }
+    func shelf(_ r: MediaRow) -> MediaRow { ahead.isEmpty || r.title != "Continue watching" ? r : MediaRow(title: r.title, items: r.items.map { shelf($0) }) }
+    // With each reading as it is put on screen, and with each new list.
+    func shelfMoves() {
+        let now = aheads()
+        guard now.cards != ahead else { aheadOn = now.on; return }
+        // A card in his hand stays the one he took: its place turns once he has let go (and its throw goes by what is on: shelfNow).
+        guard Hand.shared.lifted == nil, Hand.shared.swelling == nil else {
+            if aheadWaits == nil { aheadWaits = Task { [weak self] in await Hand.shared.free(); self?.aheadWaits = nil; self?.shelfMoves() } }
+            return
+        }
+        for (k, a) in now.cards where ahead[k]?.card.id != a.card.id { HandLog.note("the shelf says \(a.card.subtitle), the list \(a.over.subtitle)") }
+        ahead = now.cards; aheadOn = now.on
+    }
+    // What a card of the list throws: what it says by now, also when it is still in his hand as it was.
+    func shelfNow(_ i: MediaItem) -> MediaItem {
+        guard let r = i.stremioRef, r.type == "series", Self.continuing.contains(i), let a = aheads().cards[r.imdb] else { return i }
+        return a.card
+    }
+    private func aheads() -> (cards: [String: Ahead], on: String?) {
+        guard !staleStatus, let s = status, s.online, !(ahead.isEmpty && s.session?.seasonEpisode == nil) else { return (ahead, aheadOn) }
+        let sess = s.session.flatMap { $0.pkg == "com.stremio.one" ? $0 : nil }, list = Self.continuing
+        guard !list.isEmpty else { return (ahead, aheadOn) }
+        var out: [String: Ahead] = [:], on: String?
+        for i in list {
+            guard let r = i.stremioRef, out[r.imdb] == nil, let l = Self.number(i) else { continue }
+            if let sess, sess.isShow(i.title), let n = sess.seasonEpisode {
+                // On it, or on one before it: the list's own card.
+                guard n > l else { continue }
+                on = r.imdb; aheadAt[r.imdb] = Date()
+                if let a = ahead[r.imdb], Self.number(a.card).map({ $0 == n }) == true { out[r.imdb] = a; continue }
+                var c = MediaItem(title: i.title, subtitle: "S\(n.season) E\(n.episode)", art: i.art, id: NextUp.link(r.imdb, "\(r.imdb):\(n.season):\(n.episode)"), kind: i.kind, slug: i.slug)
+                c.progress = ShelfSend.progress(c).flatMap { SpotRule.resumes($0) ? $0 : nil }
+                out[r.imdb] = Ahead(card: c, over: i)
+            } else if var a = ahead[r.imdb], let n = Self.number(a.card) {
+                if AheadRule.listWins(listed: l, progress: i.progress, changed: i != a.over, ahead: n, since: aheadAt[r.imdb].map { Date().timeIntervalSince($0) } ?? .infinity) { continue }
+                // Gone from the TV: how far it got, once.
+                if aheadOn == r.imdb { a.card.progress = ShelfSend.progress(a.card) }
+                out[r.imdb] = a
+            }
+        }
+        return (out, on)
+    }
     private func noteBetween(_ s: TVStatus) {
         let was = status?.session, now = s.session
         let ran = !staleStatus && was?.playing == true && playHeld?.playing != false
@@ -2173,6 +2230,8 @@ final class TVModel {
             // cover, and reached its end colour with the picture a quarter in (gate B on r18, B3: remote-cycle upright
             // 12.865 s; log "wall cleared" 6.908, "picture kept art.png -> screen" 7.096).
             if staleStatus { staleStatus = false; firstLanded = true }
+            // Continue watching says it in this same step.
+            shelfMoves()
             Stillness.moved()
             // The wall turns with the picture, in this same frame and on its curve, when its picture is in hand (the turn
             // above waited for it); a film's colour kept after its flick gives way in the same change, never a step later.

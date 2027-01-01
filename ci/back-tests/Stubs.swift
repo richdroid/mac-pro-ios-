@@ -28,7 +28,7 @@ struct StremioStream: Equatable { let token: String }
     func inHand(type: String, imdb: String, video: String) -> [StremioStream]? { kept }
     func streams(type: String, imdb: String, video: String, again: Bool) async -> [StremioStream]? { asks.append(again); await pause(0.02); return answer }
 }
-@MainActor final class TVModel { static weak var current: TVModel?; func listedAnew() {}; static let unreachedWord = "Can’t reach the TV"; static let unreachableAfter: TimeInterval = 25 }
+@MainActor final class TVModel { static weak var current: TVModel?; func listedAnew() {}; func shelfMoves() {}; static let unreachedWord = "Can’t reach the TV"; static let unreachableAfter: TimeInterval = 25 }
 @MainActor final class TitleState {
     var note: (text: String, at: Date)?, isSeries = true, meta: Int? = 1, episodesFailed = false, episodesEmpty = false
     var noStreams = false, streamsUnreachable = false, finding = false, streams: [StremioStream] = [], video: String? = "tt1:2:9"
