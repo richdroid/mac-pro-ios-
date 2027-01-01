@@ -219,6 +219,8 @@ for d in [ThrowRules.flightMin, 0.25, 0.35, ThrowRules.flightMax] {
 // A throw that failed with "Try again" on the lip: the page says nothing to do beside it.
 check(FailWords.page(unreached: false, tailscaleMissing: false) == nil && FailWords.page(unreached: true, tailscaleMissing: false) == nil && FailWords.page(unreached: false, tailscaleMissing: true) == nil,
       "one failure, one instruction: the lip's")
+check(FailWords.unreached(missing: true, saidAt: nil, heardAt: 50) && FailWords.unreached(missing: false, saidAt: 60, heardAt: 50), "a press refused by a TV that is gone, or said to be a moment ago: the same words as before")
+check(!FailWords.unreached(missing: false, saidAt: nil, heardAt: 50) && !FailWords.unreached(missing: false, saidAt: 40, heardAt: 50), "a TV heard from since, or never missed: it refused, and that is what is said")
 if let w = FailWords.page(unreached: true, tailscaleMissing: true) { check(!["flick", "again", "check", "try"].contains { w.lowercased().contains($0) }, "the page's one word beside it is a fact, not another thing to do (\(w))") } else { check(false, "Tailscale missing is said") }
 // A thrown row is the card from its first frame, in the card's own shape: taller than the row was, at least half its size, never over it.
 for (row, card) in [(CGSize(width: 387, height: 60), CGSize(width: 169, height: 254)), (CGSize(width: 340, height: 60), CGSize(width: 187, height: 280)), (CGSize(width: 600, height: 60), CGSize(width: 260, height: 390)),
@@ -360,6 +362,112 @@ do {
     check(ticks(e, 1) == [1, 2, 3], "all but done counts")
     let back = try? JSONDecoder().decode(WatchedRecord.self, from: JSONEncoder().encode(r))
     check(back == r, "kept and read back the same")
+}
+// The two ways a tick could be wrong or missing, as he lives them.
+do {
+    let k = WatchedRecord.key
+    func ticks(_ r: WatchedRecord) -> [Int] { (1...16).filter { r.seen(2, $0) } }
+    var away = WatchedRecord()
+    away.list(k(2, 9), progress: 0.34); away.list(k(2, 12), progress: 0.12)
+    check(ticks(away) == Array(1...11), "three episodes watched at the TV with the phone away: E9 to E11 ticked, E12 not")
+    var next = WatchedRecord()
+    next.list(k(2, 9), progress: 0.34); next.go(to: k(2, 9), jumped: true)
+    next.go(to: k(2, 10), jumped: true); next.list(k(2, 9), progress: 0.4); next.list(k(2, 10), progress: 0.01)
+    check(ticks(next) == Array(1...8), "Next episode pressed ten minutes into one: not ticked")
+}
+// The TV off, or gone, and he throws or presses all the same (OutRule).
+do {
+    typealias R = OutRule
+    var said: Double?, t = 0.0
+    while t < 12 { if said == nil, R.start(elapsed: t, known: true, heard: false) == .out { said = t }; t += 0.1 }
+    check((said ?? 99) < 2, "a throw at a TV known to be out: said within 2 s of his letting go")
+    check(R.start(elapsed: 1.9, known: false, heard: false) == .reaching, "not known: \"Reaching the TV…\" within 2 s")
+    check(R.start(elapsed: 7.9, known: false, heard: false) == .reaching && R.start(elapsed: 8, known: false, heard: false) == .out, "not known: 8 s of silence is a failure")
+    check([0, 1.5, 9, 60].allSatisfy { R.start(elapsed: $0, known: true, heard: true) == .wait && R.start(elapsed: $0, known: false, heard: true) == .wait }, "heard from: the start is the TV's own")
+    // A press, walked in twentieths of a second as the app does it: readings asked one after the other, each `takes` long, one
+    // already on its way at the press. When it is said, if ever; nil: the TV was heard from first.
+    func told(takes: Double, inFlight: Double, comes: String) -> Double? {
+        var t = 0.0, quietFrom = 0.0, against = false, asked = -inFlight
+        while t < 30 {
+            if t >= asked + takes, comes != "nothing" {
+                if comes == "online" { if asked > 0 { return nil }; quietFrom = t } else if asked > 0 { against = true }
+                asked = max(t, 0.3)
+            }
+            if R.pressLost(since: t, quiet: t - quietFrom, against: against) { return t }
+            t += 0.05
+        }
+        return nil
+    }
+    for takes in [0.05, 0.4, 1.3, 2.5, 3.3, 3.6] {
+        for part in stride(from: 0.0, through: 1, by: 0.1) {
+            check(told(takes: takes, inFlight: takes * part, comes: "online") == nil, "a well TV whose readings take \(takes) s is never said not to answer (\(part))")
+        }
+    }
+    for comes in ["failed", "off"] {
+        let s = told(takes: 0.1, inFlight: 0, comes: comes) ?? 99
+        check(s >= R.press - 0.01 && s < 2, "a reading since the press that \(comes == "off" ? "says the TV is off" : "failed"): said within 2 s")
+    }
+    let hush = told(takes: 99, inFlight: 0.5, comes: "nothing") ?? 99
+    check(hush >= 4 && hush < 4.2, "no word of any kind: said at 4 s, not before")
+    check(!R.pressLost(since: 1, quiet: 1, against: true), "never inside the first second and a half")
+    check(!R.doubted(missed: false, offline: false, asking: nil) && !R.doubted(missed: false, offline: false, asking: 0.6), "a TV that answers is not in doubt")
+    check(R.doubted(missed: true, offline: false, asking: nil) && R.doubted(missed: false, offline: true, asking: nil) && R.doubted(missed: false, offline: false, asking: 2), "a missed reading, an offline one or one not back: in doubt")
+}
+// The next episode's source: the one playing (SourceRule).
+do {
+    typealias S = SourceRule.Source
+    let now = S(addon: "A", quality: "1080p", hdr: "", file: "Sample.Show.S02E12.1080p.WEB-DL.x264-GRP.mkv")
+    let same = S(addon: "A", quality: "1080p", hdr: "", file: "Sample.Show.S02E13.1080p.WEB-DL.x264-GRP.mkv")
+    let other = S(addon: "A", quality: "1080p", hdr: "", file: "Sample.Show.S02E13.1080p.BluRay.x265-ZZZ.mkv")
+    let big = S(addon: "A", quality: "4K", hdr: "HDR", file: "Sample.Show.S02E13.2160p.WEB-DL.HDR-GRP.mkv")
+    let elsewhere = S(addon: "B", quality: "1080p", hdr: "", file: same.file)
+    check(SourceRule.pick(now, from: [big, other, elsewhere, same]) == 3, "the same release from the same add-on first")
+    check(SourceRule.pick(now, from: [big, other, elsewhere]) == 2, "then the same release from another")
+    check(SourceRule.pick(now, from: [big, other]) == 1, "then the same add-on at the same size")
+    check(SourceRule.pick(now, from: [big]) == nil && SourceRule.pick(now, from: []) == nil, "else none: the best is taken")
+    check(SourceRule.pick(now, from: [other, other]) == 0, "the first of equals")
+    check(SourceRule.pick(S(file: "no size in it"), from: [S(file: "nor here"), big]) == nil, "a file that names no release is like no other")
+}
+// How long is left (LeftRule): never seconds.
+do {
+    typealias L = LeftRule
+    check(L.words(left: 2460, past: 0) == "41 min left" && L.words(left: 61, past: 0) == "2 min left", "minutes, rounded up as the cards'")
+    check([60, 59, 12, 1, 0.4].allSatisfy { L.words(left: $0, past: 0) == "1 min left" }, "the last minute stays the last minute")
+    check(L.words(left: 0, past: 6) == "1 min left" && L.words(left: 0, past: 20) == nil, "ended: it stands until the next line, and not for ever")
+    check(stride(from: 0.0, through: 7200, by: 0.5).allSatisfy { !(L.words(left: $0, past: 0) ?? "").contains(":") }, "no clock at any moment")
+}
+// An episode's end, the next about to come on by itself (EndRule): not a pause.
+do {
+    let e = EndRule.between
+    check(e(true, false, 2_700_000, 2_700_000) && e(true, false, 2_699_000, 2_700_000), "stopped at its end: its keys stand")
+    check(!e(true, false, 2_690_000, 2_700_000), "paused ten seconds from the end: a pause")
+    check(!e(true, true, 2_700_000, 2_700_000) && !e(false, false, 6_000_000, 6_000_000) && !e(true, false, 0, 0), "playing, a film, or no length known: as the TV says")
+}
+// The TV's own screen (ScreenRule): never fetched under the cover of a TV that is out, and there when it comes back.
+do {
+    let runs = ScreenRule.runs, waits = ScreenRule.waits
+    check(runs(true, false, false, false), "a well TV on its home screen: live")
+    check(!runs(true, false, true, false) && !runs(true, true, false, false), "the TV out, or a film's poster up: not fetched")
+    check(runs(true, false, true, true) && runs(true, true, true, true), "the TV back and its reading waiting: started before the page turns")
+    check([true, false].allSatisfy { a in [true, false].allSatisfy { b in [true, false].allSatisfy { c in !runs(false, a, b, c) } } }, "the picture hidden by him: never")
+    check(waits(true, false, true, true, false), "back on the home screen it left: waits for the first picture")
+    check(!waits(true, false, true, true, true), "that picture in hand: lands")
+    check(!waits(true, false, true, false, false), "a well TV, home to home: nothing waits")
+    check(waits(true, false, false, false, false), "a film to the home screen: waits, as before")
+    check(!waits(false, false, true, true, false) && !waits(true, true, true, true, false), "back on a film, or asleep: no screen to wait for")
+    // How long, and what for.
+    let seen = ScreenRule.seen, most = ScreenRule.hold(opening: false, back: true)
+    check(most == 1.2 && ScreenRule.hold(opening: true, back: true) == 1.2 && ScreenRule.hold(opening: true, back: false) == 0.6, "1.2 s at most, 0.6 s on opening unless the TV is back with it")
+    check(seen(true, 0, most) == .present && seen(true, 9, most) == .present, "the live screen in hand: at once, no waiting out the time")
+    check([0, 0.6, 1.19].allSatisfy { seen(false, $0, most) == .wait } && seen(false, 1.2, most) == .kept, "none by then: the kept picture, never a longer wait")
+    check(ScreenRule.look(out: true) <= 0.2 && ScreenRule.look(out: false) == 1, "out of reach it is looked for more often than a TV that is there")
+}
+// The page goes along with the TV once his hand is off it, never under it.
+for open in [false, true] { for held in [false, true] { for moving in [false, true] {
+    check(FollowRule.may(listOpen: open, held: held, moving: moving) == !(open || held || moving), "follow: list \(open), card \(held), moving \(moving)")
+} } }
+for (x, y, want) in [(0.0, 80.0, LipPull.callOff), (10, 40, .callOff), (0, 37, .callOff), (0, 36, .nothing), (6, 14, .press), (17, 17, .press), (-12, -8, .press), (0, -80, .nothing), (90, 40, .nothing), (60, 0, .nothing)] {
+    check(LipPull.of(CGSize(width: x, height: y)) == want, "a finger on the lip, \(x) across and \(y) down: \(want)")
 }
 print("\(passed) checks passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

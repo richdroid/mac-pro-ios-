@@ -60,6 +60,9 @@ enum LandRule {
 // know, as a fact: Tailscale, when this phone has no way onto the Mac's network now.
 enum FailWords {
     static func page(unreached: Bool, tailscaleMissing: Bool) -> String? { unreached && tailscaleMissing ? "This phone isn’t on Tailscale." : nil }
+    // Something refused: by the TV, or only because it isn't there. It isn't while a reading says so or fails, or once that has
+    // been said and nothing has been heard of it since: one state, one wording, not a second one for the next press.
+    static func unreached(missing: Bool, saidAt: Double?, heardAt: Double) -> Bool { missing || (saidAt ?? -.infinity) > heardAt }
 }
 // What may still be sent for a throw after its first send. The first leaves in the release, and is him. Anything after it
 // (the line lost, a list gone stale, the Mac asked how it went) is the phone's own doing, and only while the throw is
@@ -89,6 +92,15 @@ enum AgainRule {
         if playsNow, !(switching && endedBeforeAct) { return .land }
         return endedBeforeAct ? .sendAsNew : .end
     }
+}
+
+// A video or a link goes with one answer at its end, and the Mac holds it while it looks for the TV. Thrown or asked for again
+// in that time it is not sent a second time: both would be opened, the second over the first, from its start.
+enum PlainRule {
+    // The Mac gives a send up after some 25 s; one older than this is a line that will never answer.
+    static let limit = 30.0
+    // `same`: the one still out is this very video.
+    static func joins(same: Bool, age: Double) -> Bool { same && age >= 0 && age <= limit }
 }
 
 // Which episode the TV has on. The reading's own season and episode, when it has them, and nothing else: the show's list is
@@ -169,6 +181,12 @@ enum LostWords {
     }
 }
 
+// What a finger that moved on the lip meant while a start is under way: pulled down, the start is called off; a thumb that only
+// rolled pressed it; anything else, let go of, is nothing.
+enum LipPull {
+    case callOff, press, nothing
+    static func of(_ t: CGSize) -> LipPull { t.height > 36 && t.height > abs(t.width) ? .callOff : hypot(t.width, t.height) < 30 ? .press : .nothing }
+}
 // A start called off by him (the lip pulled down, Stop held). The card is not moved to be moved back: where it rests it
 // stays, and only one that is gone, with nothing bringing it back, comes back in its place. What the chip says is said in
 // the step it is called off. Once the TV has been told to play it, the stop is behind that and the film may still come
@@ -222,6 +240,158 @@ enum ReachRule {
     // Back after this long with no word, the reading in hand is the one kept from last time, as on a fresh launch.
     static let keptAfter: TimeInterval = 600
     static func readsAsKept(sinceHeard: TimeInterval) -> Bool { sinceHeard >= keptAfter }
+}
+
+// The TV off, or gone from the network, and he throws or presses all the same: what is said, and when. Told by one thing alone,
+// whether the TV has been heard from since he let go (a step of the start, or a reading asked for after it); a yes from the Mac
+// says nothing about the TV behind it.
+enum OutRule {
+    // Known to be out of reach as he let go: a moment for it to be back after all, and it is said. Not known: "Reaching the
+    // TV…" where "Sending…" stood, and only a long silence is said to be one.
+    static let sayKnown = 1.4, reaching = 1.8, giveUp = 8.0
+    enum Step: Equatable { case wait, reaching, out }
+    static func start(elapsed: Double, known: Bool, heard: Bool) -> Step {
+        if heard { return .wait }
+        if elapsed >= (known ? sayKnown : giveUp) { return .out }
+        return elapsed >= reaching ? .reaching : .wait
+    }
+    // A step of a start that needs the TV itself: the Mac's own ("got", "start") and the phone's ("reaching") say nothing of it,
+    // and waking is a TV that has been asked and hasn't come on yet.
+    static func tookIt(_ phase: String) -> Bool { ["awake", "opening", "sent", "player", "playing"].contains(phase) }
+    // A press nothing has been heard after. Told at `press` only on word against it since: a reading asked for after the press
+    // that failed, or one that says the TV isn't there. A reading merely still out is a slow one far more often than a TV that
+    // has gone: nothing is said and nothing taken back until `silence`, counted
+    // from the last sign of the TV, which is the press or an older reading that has come back since with the TV on it.
+    static let press = 1.75, silence = 4.0
+    static func pressLost(since: Double, quiet: Double, against: Bool) -> Bool { since >= press && (against || quiet >= silence) }
+    // A press: whether the play key may show it at once. Not while the TV is in doubt: a reading missed, one that says the TV
+    // isn't there, or one still not back after this long.
+    static let slow = 1.5
+    static func doubted(missed: Bool, offline: Bool, asking: Double?) -> Bool { missed || offline || (asking ?? 0) > slow }
+}
+
+// The TV's own screen on the Remote: when it is fetched and drawn, and when a reading waits for its first picture.
+enum ScreenRule {
+    // Not under a film's poster, and not while the TV is out: the picture is covered then, and it was decoded and drawn under
+    // the cover all the while. `returning`: a reading that has the TV back is waiting for it.
+    static func runs(on: Bool, film: Bool, out: Bool, returning: Bool) -> Bool { on && (returning || (!film && !out)) }
+    // A reading that turns the picture to the TV's screen, from a poster or from the cover of a TV that was out, lands with the
+    // screen's first picture in hand. Never for a TV that is asleep or on another input: there is none to wait for.
+    static func waits(screen: Bool, black: Bool, fromScreen: Bool, out: Bool, showing: Bool) -> Bool {
+        screen && !black && (!fromScreen || out) && !showing
+    }
+    // The most a reading is held for its picture, counted from the first one that wanted it: a ceiling, never a wait. Opening, every
+    // page waits on that reading, so it is held for less; not when it is the one that has the TV back.
+    static func hold(opening: Bool, back: Bool) -> Double { opening && !back ? 0.6 : 1.2 }
+    // What there is to show of the TV back from out of reach: its live screen, or once the time is up the last picture kept of it,
+    // marked as old; never black, never nothing. Not a still of now: that takes the Mac over two seconds, on the live screen's own Wi-Fi.
+    enum Seen: Equatable { case wait, present, kept }
+    static func seen(live: Bool, spent: Double, most: Double) -> Seen { live ? .present : spent >= most ? .kept : .wait }
+    // How soon the Remote in front looks again: with the TV out, soon, so what he sees come back is the TV and not the next look at it.
+    // On the other pages it is their words and keys that wait for it.
+    static func look(out: Bool, remote: Bool = true) -> Double { !out || !remote ? 1 : 0.2 }
+}
+
+// The source an episode played from, found again in the next one's list: the same release from the same add-on, else the
+// same add-on at the same size, else none (the best is taken, as for any episode).
+enum SourceRule {
+    struct Source: Codable, Equatable {
+        var addon = "", quality = "", hdr = "", file = ""
+        // What two episodes of one release share: the file's name from its size on ("1080p.WEB-DL.x264-GRP").
+        var release: String {
+            for line in file.split(separator: "\n") {
+                if let r = line.range(of: #"(?i)(2160|1440|1080|720|576|480)p.*$"#, options: .regularExpression) {
+                    let s = line[r].lowercased().trimmingCharacters(in: .whitespaces)
+                    // The size alone names no release.
+                    if s.count > 6 { return s }
+                }
+            }
+            return ""
+        }
+    }
+    static func closeness(_ now: Source, _ it: Source) -> Int {
+        let same = !now.addon.isEmpty && now.addon == it.addon
+        if !now.release.isEmpty, now.release == it.release { return same ? 4 : 3 }
+        guard same, !now.quality.isEmpty, now.quality == it.quality else { return 0 }
+        return now.hdr == it.hdr ? 2 : 1
+    }
+    // The place in the list, nil when nothing there is the same source. The first of equals.
+    static func pick(_ now: Source, from list: [Source]) -> Int? {
+        let near = list.enumerated().map { ($0.offset, closeness(now, $0.element)) }.filter { $0.1 > 0 }
+        return near.max { ($0.1, -$0.0) < ($1.1, -$1.0) }?.0
+    }
+}
+
+// How long is left, for the lip. Never a count of seconds: under a minute it is the last minute, and it stands until the next
+// thing's line takes its place. `past`: seconds since the end; with nothing after it by then, no time is said.
+enum LeftRule {
+    static let stands = 15.0
+    static func words(left: Double, past: Double) -> String? {
+        guard left > 0 || past < stands else { return nil }
+        return "\(max(1, Int((left / 60).rounded(.up)))) min left"
+    }
+}
+
+// Whether a show's page goes over to the episode the TV has gone on to. One he chose leads until it has been on (`played`): then
+// the page goes on with the TV, as it does when he has chosen nothing. Never from under a throw on its way, nor once he has
+// ticked another stream for the episode he is looking at.
+enum FollowRule {
+    // Not under his hand: the list of episodes open, the card held, the page moving under a finger. Done once he has let go.
+    static func may(listOpen: Bool, held: Bool, moving: Bool) -> Bool { !listOpen && !held && !moving }
+    static func follows(picked: Bool, played: Bool, throwing: Bool, ticked: Bool) -> Bool { !throwing && !ticked && (!picked || played) }
+}
+
+// An episode stopped at its very end, with another to come: not a pause.
+enum EndRule {
+    static func between(episode: Bool, playing: Bool, at: Double, length: Double) -> Bool { episode && !playing && length > 0 && at >= length - 1500 }
+}
+
+// Where a film or an episode that has gone from the TV was left: what was last read of it, and no further. A reading is not
+// counted on to the moment its end was noticed: with the phone away while it played and the TV stopped meanwhile, that was
+// hours, and a third in was taken for played to its end.
+enum SpotRule {
+    typealias Number = (season: Int, episode: Int)
+    // Until when it is known to have run. The next episode on by itself says when this one ended: then, however long ago it was read.
+    static func till(heard: Date, was: Number?, now: Number?, nowBegan: Date?) -> Date {
+        guard let was, let now, let nowBegan, now == (was.season, was.episode + 1) || now == (was.season + 1, 1) else { return heard }
+        return max(heard, nowBegan)
+    }
+    // Continue watching has come again since. It is news only where it says something else than it did as the film was left, and
+    // for the first minutes only where it is further on: it is written now and then, and may still say an earlier minute of the
+    // very same evening. Later on it is what knows of a film watched elsewhere.
+    // A word refused is asked again once those minutes are over. Not so a word from the last minutes of what was seen to its end:
+    // the list may never say more of it than that.
+    // `refused`: that word, the first one seen after the end, whenever it came. After the ten minutes another one is news: he went
+    // back to the ending on purpose.
+    static func takes(listed: Double, was: Double?, refused: Double?, left: Double, since: TimeInterval) -> Bool {
+        listed != was && (credits(listed, left) ? since > 600 && refused != nil && listed != refused : listed > left || since > 600)
+    }
+    static func credits(_ listed: Double, _ left: Double) -> Bool { left >= 0.97 && listed >= 0.9 }
+    // Whether it goes on from there: said on its page and sent, both by this. Under it is from the top, and from 97 % on over again.
+    static func resumes(_ p: Double) -> Bool { p > 0.01 && p < 0.97 }
+}
+
+// Where an open list of episodes stands, when its page is laid out anew (folded, opened, turned, or by iOS in another size while the
+// app is away): a new scroll begins at its top, and the list stood at the season's first episode.
+enum ListPlace {
+    // The row under the held header. `at`: how far the page is scrolled; `start`: where the rows begin in it; `held`: the header's
+    // room. Nil: the page is at its top still, the header not held.
+    static func row(at: CGFloat, start: CGFloat, held: CGFloat, height: CGFloat, count: Int) -> Int? {
+        guard count > 0, height > 0, at > 1, at + held > start - height / 2 else { return nil }
+        return min(count - 1, max(0, Int(((at + held - start) / height).rounded())))
+    }
+    static func offset(row: Int, start: CGFloat, held: CGFloat, height: CGFloat) -> CGFloat { start + CGFloat(row) * height - held }
+}
+
+// A show's card in Continue watching, once the TV has been read on a later episode than the one it names: it says that one, as the
+// lip does. The list is written later than the TV goes on, and its card said "S2 E9" beside a lip on S2 E10; thrown, it started
+// the ended one over.
+enum AheadRule {
+    // `changed`: the list has said something else of the show since. For ten minutes it may be an earlier save of the same
+    // evening, and a word from an episode's last minutes never says he went back to it.
+    static func listWins(listed: EpisodeRule.Number, progress: Double?, changed: Bool, ahead: EpisodeRule.Number, since: TimeInterval) -> Bool {
+        listed >= ahead || (changed && since > 600 && (progress ?? 0) < 0.9)
+    }
 }
 
 // Which of a show's episodes he has watched, from what is known on this phone: where Stremio's Continue watching says he is

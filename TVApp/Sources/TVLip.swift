@@ -23,7 +23,9 @@ struct TVNow: Equatable {
         // The Mac has said that this throw plays, and the TV's reading hasn't the name yet: it plays, by its own name, from
         // the moment the landing is felt (LandRule), and never by what the reading still says was on before.
         if let st = model.starting, st.landed, !st.failed {
-            return TVNow(kind: .video, title: st.title, line: "Playing", art: st.art, playing: true)
+            // Its own line from here on, the one the reading will have: "Playing" stood for 0.4 s, too short to be read. A film
+            // has none, and keeps its last step until its time is there.
+            return TVNow(kind: .video, title: st.title, line: st.line ?? "Loading…", art: st.art, playing: true)
         }
         // The player has answered and the TV hasn't said so yet: still starting, never "Home" for a moment in between
         // (gate on b97a5e7).
@@ -31,11 +33,19 @@ struct TVNow: Equatable {
             // "Loading…", the start's last word, held until the TV names it (12-15: "Starting…" here was a step back).
             return TVNow(kind: .starting, title: st.title, line: "Loading…", art: st.art, playing: nil)
         }
+        return standing(model)
+    }
+    // What the TV has on, a throw on its way apart.
+    @MainActor static func standing(_ model: TVModel) -> TVNow {
+        // Out of reach: what was on as it went, and that it can't be reached, whichever way that was found out. No key: none would land.
+        if TVModel.tvOut(model) {
+            guard var was = model.outNow else { return TVNow(kind: .away, title: TVModel.unreachedWord, line: nil, art: nil, playing: nil) }
+            was.line = TVModel.unreachedWord; was.playing = nil
+            return was
+        }
         guard let s = model.status else { return TVNow(kind: .unknown, title: "TV", line: nil, art: nil, playing: nil) }
         // What the phone last knew stands until a reading says otherwise: never "Connecting…" over a known state (9.7).
         // Its play key waits for a fresh reading, as the Remote's does, so the two never disagree (gate 3, folded rfilm).
-        // The Mac answers and the TV doesn't: said here as the Remote's picture says it, not the app last in front.
-        if !model.staleStatus, !s.online { return TVNow(kind: .away, title: "Can’t reach the TV", line: nil, art: nil, playing: nil) }
         // Power pressed by the Remote's name: what was asked for, until the TV agrees (TVModel.powerAsk).
         if let p = model.powerAsk, let w = p.words { return TVNow(kind: p.want == .here ? .away : .home, title: w, line: nil, art: nil, playing: nil) }
         // One black TV, one name and one glyph, whichever way it went black (the box asleep, or the television off over
@@ -53,7 +63,7 @@ struct TVNow: Equatable {
         }
         if model.videoIsCurrent, let p = s.session, !p.showName.isEmpty {
             return TVNow(kind: .video, title: p.showName, line: p.seasonEpisode.map { "S\($0.season) E\($0.episode)" } ?? p.channel,
-                         art: cover(p, model), playing: model.staleStatus ? nil : p.playing)
+                         art: cover(p, model), playing: model.staleStatus ? nil : model.videoPlaying)
         }
         // Opening on a kept song that was on, before the TV's first answer: its name and artist over its kept cover, as a
         // kept episode has its words, never the cover under a blank home face (gate A on r18, note 5). The picture shows the
@@ -75,6 +85,8 @@ struct TVNow: Equatable {
     // (Richard: "Should be cover of movie"; r37: Stremio's logo beside "Sample Series · S1 E2" while the Remote under it
     // showed the episode).
     @MainActor static func cover(_ s: TVStatus.Session, _ model: TVModel) -> String? {
+        // Thrown from here: the picture it was sent under, for as long as that very episode is on. It changed as the TV named it.
+        if let t = model.thrownArt, TVStatus.Session.sameName(t.title, s.showName), t.line == s.seasonEpisode.map({ "S\($0.season) E\($0.episode)" }) { return t.art }
         if let p = model.poster(for: s) { return p }
         if s.pkg == "com.stremio.one", let u = MirrorView.showPicture(s, NextUp.shared.series) { return u }
         return model.picture(for: s)
@@ -125,7 +137,7 @@ struct Lip: View {
         let _ = behind
         HStack(spacing: 12) {
             // Music on goes to Music's player, anything else to the Remote (12-16: the Music tab is back).
-            Button { let to = now.kind == .music ? 2 : 0; if model.tab != to { model.tick(); model.tab = to } else if page { model.tick(); pagePush.pop() } } label: {
+            Button { open(now) } label: {
                 HStack(spacing: 12) {
                     picture(landed?.art ?? now.art, kind: now.kind)
                     // One set of words at a time, changed in place: crossfaded, "Heat" was drawn over "Home" and
@@ -138,7 +150,7 @@ struct Lip: View {
                     if let note = model.toast {
                         Text(note).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.8)
                             .fixedSize(horizontal: false, vertical: true).id(note).transition(.wordsTurn)
-                    } else if now.kind == .music, landed == nil, model.reachable {
+                    } else if now.kind == .music, landed == nil, !TVModel.tvOut(model) {
                         // A song's name and artist, turned as one with its cover, the Music page's and the wall: the cover changed two frames
                         // before the names, and the two names printed over each other (gate A on r31, 3).
                         TurnInPlace(id: now.title + "\u{1}" + (now.line ?? ""), alignment: .leading) {
@@ -159,8 +171,8 @@ struct Lip: View {
                             Text("Already on the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.accent).lineLimit(1)
                                 .transition(.barTurn)
                         }
-                        else if !model.reachable, landed == nil, !starting {
-                            Text("Can’t reach the TV").font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
+                        else if now.line == TVModel.unreachedWord, landed == nil, !starting {
+                            Text(TVModel.unreachedWord).font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.away).lineLimit(1)
                                 .transition(.barTurn)
                         }
                         // One view for every one of these words, whose words alone change: a start's steps, "Playing" as it lands,
@@ -178,7 +190,7 @@ struct Lip: View {
                     // And for a moment after the start is let go, so the clock replaces "Loading…" as a cut, never drawn
                     // over its fading words (gates on 7893778).
                     .transaction { if starting || landed != nil || model.starting != nil || Date().timeIntervalSince(model.startEndedAt) < 1 { $0.animation = nil } }
-                    .animation(.easeOut(duration: 0.3), value: model.reachable)
+                    .animation(.easeOut(duration: 0.3), value: TVModel.tvOut(model))
                     .transition(.wordsTurn)
                     }
                     }
@@ -190,18 +202,24 @@ struct Lip: View {
             .buttonStyle(.plain)
             .accessibilityLabel("TV: \(now.title)" + (now.line.map { ", \($0)" } ?? "") + (model.toast.map { ". \($0)" } ?? ""))
             .accessibilityHint("Opens the remote")
-            // While it says Starting…, pulling down on it calls the start off (brief 3.4).
-            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { v in
-                guard now.kind == .starting else { return }
+            // While it says Starting…, pulling down on it calls the start off (brief 3.4). The pull is the whole of that touch: the
+            // key under it was pressed by the same finger, the Remote opened over the start called off, and open flat it opened
+            // first, the pull was lost and the film played (r22, three postures). A thumb that only rolled is still a press.
+            .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onChanged { v in
                 pull = max(0, min(28, v.translation.height * 0.5))
             }.onEnded { v in
-                if now.kind == .starting, v.translation.height > 36 {
+                switch LipPull.of(v.translation) {
+                case .callOff:
                     Haptic.fire(.tick); HandLog.note("lip pulled: start called off")
                     // As holding the play key does it: the TV told to stop what it was bringing up, then the start dropped.
                     model.stopStart()
+                case .press: open(now)
+                case .nothing: break
                 }
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { pull = 0 }
-            })
+                letGo()
+            }, including: now.kind == .starting ? .all : .subviews)
+            // The start over with the finger still on it: nothing to pull at any more.
+            .onChange(of: now.kind) { _, k in if k != .starting, pull > 0 { letGo() } }
             trailing(now)
         }
         // A failure's words, picture and key come and go in one step: as it cleared, the lip said "Home" beside the film's
@@ -225,6 +243,11 @@ struct Lip: View {
             if t == tab, let r = place.rect, r.width > 40 { Hand.shared.lipFrame = r }
         }
     }
+    private func open(_ now: TVNow) {
+        let to = now.kind == .music ? 2 : 0
+        if model.tab != to { model.tick(); model.tab = to } else if page { model.tick(); pagePush.pop() }
+    }
+    private func letGo() { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { pull = 0 } }
     @ViewBuilder func picture(_ art: String?, kind: TVNow.Kind) -> some View {
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         Group {
@@ -259,11 +282,12 @@ struct Lip: View {
                 .shotSpot("again", pose: UserDefaults.standard.string(forKey: "pose") ?? "-")
             }
         } else if now.kind == .asleep {
-            if tab != 0 || page, model.reachable { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(.on, felt: true) } }
+            if tab != 0 || page, !TVModel.tvOut(model) { LipKey(icon: "power", label: "Wake the TV") { model.pressPower(.on, felt: true) } }
         // On Music with a song, the player under it has the one pause (gate B on r2: two pause keys 300 pt apart).
-        } else if now.playing != nil, model.reachable, !(tab == 2 && now.kind == .music) {
+        } else if now.playing != nil, !(tab == 2 && now.kind == .music) {
             let shown = model.shownPlaying(now.playing)
             LipKey(icon: shown == true ? "pause.fill" : "play.fill", label: shown == true ? "Pause" : "Play") { model.togglePlay(shown: shown) }
+                .overlay { ZStack { if model.playAsked != nil { LoadingRing(radius: 18).frame(width: 36, height: 36).transition(.opacity) } }.animation(.easeOut(duration: 0.15), value: model.playAsked != nil).allowsHitTesting(false) }
         }
         if !stripSide { LipKey(icon: "gearshape", label: "Settings") { pagePush.push(SettingsRoute.root) } }
     }
@@ -305,7 +329,7 @@ private struct LipLine: View {
         // The time whole, always: the episode's line gives way first (gate 5, item 11: folded it read "1:…").
         let time = clocked ? clock(model.status?.session, at: at) : nil
         // A start's steps held 1.5 s each so each can be read (HeldWord); a failure, never.
-        let said = landed != nil && !starting ? "Sending…" : now.line ?? ""
+        let said = landed != nil && !starting ? TVModel.tvOut(model) ? "Reaching the TV…" : "Sending…" : now.line ?? ""
         let word = clocked || said.isEmpty ? said : WordHolds.shared.word(said, key: "lip \(model.starting?.token ?? "") \(model.starting?.title ?? "")",
                                                                           hold: (starting || landed != nil) && model.starting?.failed != true ? 1.5 : 0, now: at)
         let _ = showing ? LipSays.note(word + (time.map { (word.isEmpty ? "" : " · ") + $0 } ?? "")) : ()
@@ -325,13 +349,13 @@ private struct LipLine: View {
         guard let session, session.position != nil else { return nil }
         // The bar's own clock: with one of its own it stopped two minutes after the last reading that changed anything, and stood
         // on "95 min left" for the rest of the film, and a jump never reached it.
-        var ms = max(0, VideoProgress.reading(session, live: !model.staleStatus, model: model, at: date) + SeekQueue.shared.offset(for: session))
+        let ms = max(0, VideoProgress.reading(session, live: !model.staleStatus, model: model, at: date) + SeekQueue.shared.offset(for: session))
         // With a length known, what's left, in the cards' own words ("41 min left"; 12-16 designer review: a bare "1:25:09"
         // read as either elapsed or left).
         if let d = session.duration, d > 0 {
-            ms = min(ms, d)
-            let left = Int(max(0, d - ms) / 1000)
-            return left >= 60 ? "\(Int((Double(left) / 60).rounded(.up))) min left" : String(format: "0:%02d left", left)
+            // Since it ended: run past its length by the bar's clock, or stopped there since the TV said so.
+            let past = ms > d + 1 ? (ms - d) / 1000 : session.playing ? 0 : session.sampledAt.map { max(0, date.timeIntervalSince1970 - $0 / 1000) } ?? 0
+            return LeftRule.words(left: max(0, d - ms) / 1000, past: past)
         }
         // No length known: no bare clock (gate A on r2: "S2 E3 · 0:00" read as nothing); the episode line says enough.
         if session.duration == nil || session.duration == 0 { return nil }

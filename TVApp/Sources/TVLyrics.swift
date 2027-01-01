@@ -71,6 +71,8 @@ final class MusicDetailStore: ObservableObject {
     static let shared = MusicDetailStore()
     @Published private(set) var detail: MusicDetail?
     @Published private(set) var line = -1
+    // The TV out of reach: the words stand where they are, as the song's clock does.
+    var held = false
     // The song on the page has changed and its own answer hasn't come: the last song's block keeps its room, its words
     // out of sight, so nothing collapses and reopens between two songs.
     @Published private(set) var waiting = false
@@ -182,6 +184,7 @@ final class MusicDetailStore: ObservableObject {
     // one that lands just short of the line's start would flick the words back and on again): only a spot more than
     // 400 ms before the line's own start, a real move back, takes it back.
     func settle(fresh: Bool = false) {
+        guard !held else { return }
         guard let d = detail, d.synced else { if line != -1 { line = -1 }; return }
         let at = d.position(at: Date()), now = d.line(at: at)
         if !fresh, now == line - 1, d.lines.indices.contains(line), at > d.lines[line].start - 400 { return }
@@ -189,7 +192,7 @@ final class MusicDetailStore: ObservableObject {
     }
     // How long until the next line starts, in ms; nil when nothing more will change by itself.
     func untilNext() -> Double? {
-        guard let d = detail, d.synced, d.playing else { return nil }
+        guard !held, let d = detail, d.synced, d.playing else { return nil }
         let at = d.position(at: Date())
         return d.lines.first { $0.start > at }.map { $0.start - at }
     }
@@ -231,7 +234,8 @@ struct MusicDetailWatch: View {
             .onDisappear { store.leave() }
             // Between readings the line moves on by itself: set at the moment each next line starts. Away from the
             // page it's left where it is, and set right again as the page comes back.
-            .task(id: "\(watching) \(song) \(store.detail?.askedAt ?? 0) \(store.detail?.playing ?? false)") {
+            .task(id: "\(watching) \(song) \(store.detail?.askedAt ?? 0) \(store.detail?.playing ?? false) \(TVModel.tvOut(model))") {
+                store.held = TVModel.tvOut(model)
                 guard watching else { return }
                 while !Task.isCancelled {
                     store.settle()

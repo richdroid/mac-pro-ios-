@@ -107,7 +107,7 @@ struct DeviceTab: View {
     // dims once, as the banner arrives (gate of 87d77ca: the pill said it again, and the tiles greyed, 2 s later).
     // A box failure counted from before the Mac came back is the outage's, and is never said as the TV's: it read "Can't
     // reach the TV" for a quarter second as the Mac returned (gate of f6d2272).
-    var failed: Bool { !model.reachable || model.status?.online == false || (store.failed && !model.retrying && (store.failingSince.map { $0 > model.reachedAt } ?? false)) }
+    var failed: Bool { TVModel.tvOut(model) || (store.failed && !model.retrying && (store.failingSince.map { $0 > model.reachedAt } ?? false)) }
     @State private var tidying = false
     @State private var tidyNote: String?
     @State private var breathe = false
@@ -151,10 +151,10 @@ struct DeviceTab: View {
             HStack(spacing: 6) {
                 Circle().fill(failed ? TVLook.away : Color.green).frame(width: 9, height: 9)
                 // The banner says the Mac is out of reach; the pill never says it again, only how old the readings are.
-                if failed, !model.reachable || model.status?.online == false, let at = store.lastAnswer {
+                if failed, TVModel.tvOut(model), let at = store.lastAnswer {
                     Text("Last seen \(Text(at, style: .time))")
                 } else {
-                    Text(!failed ? screenWords : model.reachable ? "Can’t reach the TV" : "No reading yet")
+                    Text(!failed ? screenWords : model.reachable ? TVModel.unreachedWord : "No reading yet")
                 }
             }
             .font(.footnote.weight(.medium)).padding(.horizontal, 11).padding(.vertical, 5).tvCard(14).padding(.top, 6)

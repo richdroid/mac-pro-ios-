@@ -150,7 +150,7 @@ struct TitleInfoPage: View {
                 // A show's page is its episode chooser: the seasons as the pivot, that season's episodes below, each one
                 // tapped to choose its stream or held and flicked to the TV. Inset like the text, so nothing runs under the rail.
                 if ref?.type == "series", !episodes.isEmpty {
-                    EpisodePicker(episodes: episodes, season: $season, current: resume?.id, currentLabel: resumeLabel,
+                    EpisodePicker(episodes: episodes, season: $season, current: resume?.id, currentLabel: resumeLabel, showArt: item.art,
                                   progress: resume?.id == resumeFrom?.stremioRef?.video ? resumeFrom?.progress : nil, info: seriesInfo,
                                   choose: { e in model.tick(); FlickCardButton.tap(model, episodeItem(e), source, held: true, chosen: true); dismiss() },
                                   flickItem: { episodeItem($0) })

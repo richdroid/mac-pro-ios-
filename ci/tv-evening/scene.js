@@ -9,14 +9,24 @@
 //   /evening/set?screen=asleep   the box asleep.
 //   /evening/set?refuse=1     the next key is refused.
 //   /evening/set?streams=3    an episode's or a film's streams take that many seconds to come.
+//   /evening/set?many=9       that many streams for everything.
 //   /evening/set?fail=1       the next throw doesn't start.
 //   /evening/set?late=1       Continue watching isn't answered until late=0.
+//   /evening/set?film=0.3     the film on, that far in; leaves=1: what's on is left part-way for the home screen.
+//   /evening/set?secs=120     whatever is put on from now on is that long; secs=0 as it was.
+//   /evening/set?play=S2E9    that episode is on already, a third in (&at=0.5 for half-way); song=0 the first song.
+//   /evening/set?tv=off       the TV off the network for long, the Mac up: as the Mac then answers, each in its own time.
+//   /evening/set?tv=going     the TV gone this moment: the Mac's readings hang for 8 s before it says so, and it takes the first
+//                             key as if it had gone through. tv=on brings it back.
+//   /evening/set?slow=2.5     the TV well and slow to be read: every status takes that many seconds and says how things stood when
+//                             it was asked; keys are taken and it plays on. slow=0 ends it.
+//   /evening/set?hang=1       the Mac itself silent: every line opens and nothing is ever answered, until hang=0.
 const fs = require('fs');
 const LOG = '/tmp/tv-evening.log';
 const SHOW = 'tt1234567', SONGS = ['First Light', 'Second Wind', 'Third Rail', 'Fourth Wall', 'Fifth Season', 'Sixth Sense of Direction', 'Seventh Wave', 'Eighth Note'];
 const STREAMS = [['1080p', 3.2, ''], ['1080p', 1.4, ''], ['4K', 18.4, 'HDR'], ['720p', 0.9, '']].map(([quality, gb, hdr], n) => ({ token: 's' + n, addon: 'Sample addon', name: quality, description: 'Sample.Film.2024.' + quality + '.WEB-DL.x264', quality, hdr, gb, instant: n < 3 }));
 const LEN = { film: 6000000, ep: 2700000, song: 200000 };
-module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
+module.exports = ({ tvStatus, posterFor, artFor, stillFor, screen }) => {
   let E;
   const fresh = () => ({ screen: 'on', app: 'com.google.android.tvlauncher', video: null, music: null, queue: [], modes: { shuffle: 0, repeat: 0 }, dead: 0, start: null, refuse: 0,
     cont: [{ title: 'Harbour Lights', imdb: SHOW, video: [2, 9], progress: 0.34 }, { title: 'The Night Ferry', imdb: 'tt7654321', progress: 0.5 }, { title: 'Paper Town', imdb: 'tt7654322', progress: 0.2 }] });
@@ -33,7 +43,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
   };
   const put = (title, imdb, ep, resume) => {
     keep(E.video);
-    const len = ep ? LEN.ep : LEN.film;
+    const len = E.secs ? E.secs * 1000 : ep ? LEN.ep : LEN.film;
     E.video = { title, imdb, ep, len, pos: Math.round((resume || 0) * len), at: Date.now(), playing: true }; E.music = E.music && { ...E.music, pos: here(E.music), at: Date.now(), playing: false };
     E.app = 'com.stremio.one'; keep(E.video); log('on', { title, ep, from: E.video.pos });
   };
@@ -54,19 +64,56 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
     if (path === '/reset') { E = fresh(); try { fs.unlinkSync(LOG); } catch {} log('reset'); return json({ ok: true }, 0); }
     if (path === '/set') {
       log('set', Object.fromEntries(P));
-      if (P.has('outage')) { E.dead = now + P.get('outage') * 1000; s.end('{}'); return true; }
+      if (P.has('outage')) { E.cold = true; E.dead = now + P.get('outage') * 1000; s.end('{}'); return true; }
       if (P.has('left') && E.video) { E.video.pos = E.video.len - P.get('left') * 1000; E.video.at = now; }
       if (P.has('screen')) { E.screen = P.get('screen'); if (E.screen === 'asleep') { keep(E.video); E.video = null; E.app = 'com.google.android.tvlauncher'; if (E.music) { settle(E.music); E.music.playing = false; } } }
       if (P.has('refuse')) E.refuse = +P.get('refuse');
       if (P.has('fail')) E.fail = +P.get('fail');
       if (P.has('streams')) E.streams = +P.get('streams');
+      if (P.has('slow')) E.slow = +P.get('slow');
+      if (P.has('many')) E.many = +P.get('many');
+      if (P.has('secs')) E.secs = +P.get('secs');
+      const on = /^S(\d+)E(\d+)$/.exec(P.get('play') || '');
+      if (on) put('Harbour Lights', SHOW, [+on[1], +on[2]], +(P.get('at') || 0.34));
+      if (P.has('song')) song(+P.get('song'));
+      if (P.has('film')) put('The Night Ferry', 'tt7654321', null, +P.get('film'));
+      if (P.has('leaves')) { if (E.video) keep(E.video); E.video = null; E.app = 'com.google.android.tvlauncher'; E.leftAt = now; log('left part-way', E.cont[0]); }
+      if (P.has('tv')) { E.cold = true; E.gone = P.get('tv') === 'on' ? 0 : P.get('tv') === 'off' ? now - 1e6 : now; E.took = P.get('tv') !== 'going'; if (E.gone) E.start = null; }
+      if (P.has('pic')) E.pic = +P.get('pic');
+      if (P.has('hang')) { E.cold = true; E.hang = P.get('hang') !== '0'; if (!E.hang) (E.hung || []).splice(0).forEach(x => x.destroy()); }
       if (P.has('late')) { E.late = P.get('late') !== '0'; if (!E.late) (E.held || []).splice(0).forEach(f => f()); }
       const w = /^S(\d+)E(\d+)$/.exec(P.get('watched') || '');
       if (w) { E.cont = E.cont.filter(c => c.imdb !== SHOW); E.cont.unshift({ title: 'Harbour Lights', imdb: SHOW, video: [+w[1], +w[2]], progress: 0.12 }); }
       s.end('{}'); return true;
     }
+    // The TV's screen, live: who asks and lets go is written down. It runs on even while the TV is gone (a real one falls silent),
+    // so an app that goes on drawing it is caught. After a return its first picture takes 0.7 s, as a recording begun from nothing.
+    if (path === '/api/tv/screen-live' && now >= E.dead && !E.hang) {
+      log('screen asked'); s.on('close', () => log('screen let go'));
+      if (!E.cold) return false;
+      setTimeout(() => { if (!s.destroyed) screen(q, s); }, E.pic ?? 700); return true;
+    }
+    // A still after a return takes 2.3 s, as the Mac's does over the TV's Wi-Fi.
+    if (path === '/api/tv/shot' && E.cold && !E.gone && !E.hang && now >= E.dead) { log('still asked'); q.url = '/api/tv/shot?after=1'; setTimeout(() => { if (!s.destroyed) screen(q, s); }, 2300); return true; }
     if (now < E.dead && path !== '/api/tv/applied') { s.destroy(); return true; }
+    if (E.hang) { if (q.method === 'POST') read(() => {}); (E.hung = E.hung || []).push(s); return true; }
+    if (E.gone) {
+      const no = (ms, reason = 'tv-offline') => { setTimeout(() => { s.statusCode = 502; s.setHeader('content-type', 'application/json'); s.end(JSON.stringify({ error: reason === 'tv-offline' ? 'The TV isn’t answering on the network' : 'The TV did not answer', reason })); }, ms); return true; };
+      const until = Math.max(0, E.gone + 7500 - now);
+      if (path === '/api/tv/status') return json({ online: false, got: true }, until + 80);
+      if (path === '/api/tv/key') return read(() => { if (!E.took) { E.took = true; json({ ok: true }); } else no(60, 'tv-no-answer'); });
+      if (path === '/api/tv/play-stream') return read(b => {
+        if (joins(b, s)) return; s = inFlight(b, s);
+        s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n');
+        setTimeout(() => { if (!E.gone) { log('the TV is back in time for', b.video); return launch(b, s); } log('the TV was not there for', b.video); s.end(JSON.stringify({ error: 'The TV isn’t answering on the network', reason: 'tv-offline' }) + '\n'); }, now - E.gone < 20000 ? 15000 : 2500);
+      });
+      if (path === '/api/tv/music-queue' || path === '/api/tv/music-detail') return json({ ok: false }, 300);
+      if (path === '/api/tv/prepare') return read(() => json({ ok: true, awake: false, fresh: false }));
+      if (path === '/api/tv/streams' || path === '/api/tv/shot') return no(1700);
+      if (q.method === 'POST' && path !== '/api/tv/applied') return read(() => no(1700));
+    }
     if (path === '/api/tv/status') {
+      if (E.leftAt) { log('first read since it was left', ((now - E.leftAt) / 1000).toFixed(2) + ' s after'); E.leftAt = 0; }
       const v = JSON.parse(tvStatus); delete v.music; delete v.session;
       v.screen = E.screen; v.app = E.app; v.got = true;
       if (E.video) { const p = E.video, name = p.ep && (eps.find(e => e.season === p.ep[0] && e.episode === p.ep[1]) || {}).name;
@@ -74,7 +121,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       if (E.music) { const m = E.music; v.music = { title: SONGS[m.n], artist: 'The Lanterns', album: 'Quiet Hours', art: artFor('Quiet Hours'), playing: m.playing, position: m.pos, duration: m.len, sampledAt: m.at }; }
       if (E.start) v.starting = { imdb: E.start.imdb, token: E.start.token, phase: E.start.phase, since: E.start.at };
       if (E.last && now - E.last.at < 30000) v.lastStart = E.last;
-      return json(v);
+      return E.slow ? json(v, E.slow * 1000) : json(v);
     }
     if (path === '/api/tv/stremio' && !P.get('q')) {
       if (E.late) { log('home asked, held'); (E.held = E.held || []).push(() => { log('home answered late'); q.url = '/evening' + q.url; scene(q, s); }); return true; }
@@ -89,7 +136,7 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
       return json({ rows: items.length ? [{ title: 'Results', items }] : [] }, 350);
     }
     // The answer itself is the mock's own.
-    if (path === '/api/tv/streams') { log('streams asked', P.get('video')); if (!E.streams) return false; setTimeout(() => { log('streams answered', P.get('video')); s.setHeader('content-type', 'application/json'); s.end(JSON.stringify({ streams: STREAMS })); }, E.streams * 1000); return true; }
+    if (path === '/api/tv/streams') { log('streams asked', P.get('video')); if (!E.streams && !E.many) return false; setTimeout(() => { log('streams answered', P.get('video')); s.setHeader('content-type', 'application/json'); s.end(JSON.stringify({ streams: E.many ? Array.from({ length: E.many }, (_, n) => ({ ...STREAMS[n % 4], gb: +(18 - n * 1.7).toFixed(1), token: 's' + n })) : STREAMS })); }, (E.streams || 0.2) * 1000); return true; }
     if (path === '/api/tv/stremio-meta') return json({ about: 'A made-up story of a harbour at night.', episodes: P.get('type') === 'series' ? eps : [] }, 700);
     if (path === '/api/tv/music-queue') return json({ ok: true, items: E.queue.slice(0, +P.get('limit') || 60).map(t => ({ id: 'i.' + SONGS.indexOf(t), title: t, artist: 'The Lanterns', album: 'Quiet Hours', art: artFor('Quiet Hours'), duration_ms: LEN.song })), total: E.queue.length, ...E.modes, asked_at: now });
     if (path === '/api/tv/music-detail') { const m = E.music || { n: 0, len: LEN.song, pos: 0, at: now, playing: false };
@@ -127,16 +174,27 @@ module.exports = ({ tvStatus, posterFor, artFor, stillFor }) => {
     if (path === '/api/tv/prepare') return read(b => json({ ok: true, awake: E.screen === 'on', fresh: !!b.token }));
     if (/\/(mint-open|music)$/.test(path)) return read(() => { setTimeout(() => song(0), 1500); json({ ok: true }, 1800); });
     if (path === '/api/tv/stop-playing') return read(() => { if (E.start) { E.start.off = true; E.start = null; } json({ ok: true }); });
-    if (path === '/api/tv/play-stream') return read(b => {
+    if (path === '/api/tv/play-stream') return read(b => { if (!joins(b, s)) launch(b, inFlight(b, s)); });
+    return false;
+  };
+  // One start in flight, as the Mac has it: the same one asked about `again` joins it and hears its steps from there on.
+  const inFlight = (b, s) => E.flight = { key: b.video || b.imdb, to: [s], headersSent: false, writeHead(...a) { this.headersSent = true; s.writeHead(...a); },
+    write(v) { for (const t of this.to) try { t.write(v); } catch {} }, end(v) { for (const t of this.to) try { t.end(v); } catch {} if (E.flight === this) E.flight = null; } };
+  const joins = (b, s) => {
+    if (!b.again || !E.flight || E.flight.key !== (b.video || b.imdb)) return false;
+    log('asked again: joined the start on its way', b.video || b.imdb); s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); s.write(JSON.stringify({ phase: 'got', at: 0 }) + '\n');
+    E.flight.to.push(s); return true;
+  };
+  // A start, as the Mac tells it line by line.
+  const launch = (b, s) => {
       const imdb = String(b.imdb || b.id || (b.video || '').split(':')[0]), ep = /:(\d+):(\d+)$/.exec(String(b.video || '')), title = (b.receipt && b.receipt.title) || b.title || (ep ? 'Harbour Lights' : 'The Night Ferry');
       const me = E.start = { imdb, token: b.token || '', phase: 'awake', at: Date.now() }, wake = E.screen === 'on' ? 0 : 4000, line = v => { try { s.write(JSON.stringify({ ...v, at: Date.now() - me.at }) + '\n'); } catch {} };
-      s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); line({ phase: 'got' });
+      if (!s.headersSent) { s.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }); line({ phase: 'got' }); }
+      log('a start begins', b.video || title);
       if (E.fail > 0) { E.fail--; setTimeout(() => { log('did not start', b.video); E.start = null; E.last = { result: 'failed', token: me.token, at: Date.now() }; line({ failed: 'start', tried: [me.token], error: 'Didn’t start' }); s.end(); }, 3000); return; }
       [[wake, () => { E.screen = 'on'; line({ phase: 'awake' }); }], [wake + 200, () => { me.phase = 'sent'; line({ phase: 'sent' }); }], [wake + 2500, () => { me.phase = 'player'; E.app = 'com.stremio.one'; line({ phase: 'player' }); }],
         [wake + 5200, () => { me.phase = 'playing'; put(title, imdb, ep ? [+ep[1], +ep[2]] : null, b.resume || 0); line({ phase: 'playing' }); }],
         [wake + 5400, () => { E.start = null; E.last = { result: 'ok', token: me.token, at: Date.now() }; line({ ok: true, token: me.token }); s.end(); }]].forEach(([ms, f]) => setTimeout(() => { if (!me.off) f(); else s.end(); }, ms));
-    });
-    return false;
   };
   return scene;
 };

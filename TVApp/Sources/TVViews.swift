@@ -70,7 +70,7 @@ struct TVApp: App {
                             await model.load()
                             NextUp.shared.forgetAll(); NextUp.shared.follow(model.status)
                             for _ in 0..<30 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
-                            if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, chosen: true)) }
+                            if let n = NextUp.shared.next { Thrower.playEpisode(model, n) }
                             else { model.say("Couldn’t find the next episode") }
                         }
                     }
@@ -368,7 +368,12 @@ extension View {
     // On the turn's curve and frame by frame with the pad, the picture and the wall: a bare opacity cut four keys to dim while
     // the film still stood, and lit them before the rest came on (gate A on r31, 2).
     func sleepDim(_ on: Bool) -> some View {
-        modifier(TurnOpacity(p: on ? 0.35 : 1)).settledAnimation(PictureTurn.curve, value: on, evenQuiet: true).allowsHitTesting(!on).accessibilityHidden(on)
+        modifier(TurnOpacity(p: on ? 0.35 : 1)).settledAnimation(PictureTurn.curve, value: on, evenQuiet: true).keysStill(on).accessibilityHidden(on)
+    }
+    // The TV out of reach: dimmed as the cover comes over the picture, and lit as it goes, on the turn's curve. A bare opacity lit
+    // the pad and the keys a frame, and once a third of a second, over a picture still black and saying the TV can't be reached.
+    func outDim(_ out: Bool) -> some View {
+        modifier(TurnOpacity(p: out ? RemoteTab.dim : 1)).settledAnimation(PictureTurn.curve, value: out, evenQuiet: true).keysOut(out)
     }
 }
 
@@ -411,6 +416,7 @@ private struct StatusFollower: View {
             .onChange(of: symbol, initial: true) { _, s in if s != playingSymbol { playingSymbol = s } }
             // What's on has changed: where he is in what was on has too.
             .onChange(of: model.status.map(TVModel.faceKey)) { was, _ in if was != nil { WatchFresh.onChanged() } }
+            .onChange(of: model.reachable) { _, back in if back { WatchFresh.back() } }
             // The one picture behind every page follows what's on.
             .task(id: model.ambienceArt) {
                 await AmbienceStore.shared.show(model.ambienceArt)
@@ -1387,6 +1393,9 @@ struct MirrorView: View {
     // A playing film is black on any capture of the screen, so its poster stands in, sat on a blurred copy of itself.
     // So does one just flicked, until the TV says it's playing.
     var film: URL? {
+        // A throw has its own picture here from the moment it is in hand, under the start's: what is uncovered when it plays is
+        // the same picture, and never what was on before it.
+        if let st = model.starting, !st.failed, let u = URL(string: model.startArt(st)), st.played ? model.beforeNamed : ImageStore.shared.ready(u) { return u }
         // Mint's song: its cover, sharp on its blur, never the dark box the capture of Mint's screen often was (audit of
         // 5b7b503).
         // Opening, before a fresh reading: the song the kept reading had on (keptSongOn, the terms its name and keys stand
@@ -1404,7 +1413,7 @@ struct MirrorView: View {
         // Playing or paused: a paused film is as black on a capture as a playing one, and swapping to the capture on pause
         // (and back on play) made the picture jump with every press (r18).
         if model.videoIsCurrent, let s = model.status?.session {
-            if let p = model.poster(for: s) { return URL(string: p) }
+            if let p = model.remoteArt(s) { return URL(string: p) }
             // A Stremio episode the Mac found no poster for: the episode's own still, else the show's poster, as one
             // picture in the same frame and fade as a film's poster (gate A on r7: an empty purple box for 1.6 s, the TV
             // glyph, then the still, each its own view).
@@ -1416,11 +1425,14 @@ struct MirrorView: View {
     // episode as the TV names them, so the next time the same episode is on (the next launch, or the Remote coming back
     // to it) it's known from the first reading, before the show is looked up again.
     static func showKey(_ s: TVStatus.Session) -> String { "remote.show." + s.showName + "|" + (s.seasonEpisode.map { "\($0.season).\($0.episode)" } ?? "") }
-    static func showPicture(_ s: TVStatus.Session, _ series: NextUp.Series?) -> String? {
-        let key = showKey(s)
+    // `wide`: only an episode's own still, never its show's poster.
+    static func showPicture(_ s: TVStatus.Session, _ series: NextUp.Series?, wide: Bool = false) -> String? {
+        let key = showKey(s) + (wide ? "|still" : "")
         if let series, series.title.isEmpty == false, s.isShow(series.title) || TVStatus.Session.sameName(s.showName, series.title) {
-            let still = NextUp.cached(series.imdb)?.episodes.first(where: { $0.id == series.current })?.thumb
-            let pic = still.flatMap { $0.isEmpty ? nil : $0 } ?? (series.art.isEmpty ? nil : series.art)
+            // By the reading's own number: the looked-up show can still be on the episode before for a moment, and that one's
+            // still was then drawn, and kept, as this one's.
+            let still = NextUp.cached(series.imdb)?.episodes.first(where: { e in s.seasonEpisode.map { n in EpisodeRule.number(e.id).map { $0 == (n.season, n.episode) } ?? false } ?? (e.id == series.current) })?.thumb
+            let pic = still.flatMap { $0.isEmpty ? nil : $0 } ?? (series.art.isEmpty || wide ? nil : series.art)
             if let pic {
                 if UserDefaults.standard.string(forKey: key) != pic { UserDefaults.standard.set(pic, forKey: key) }
                 return pic
@@ -1769,7 +1781,8 @@ private struct ScreenPicture: View {
         // While the model holds a new reading for its picture (TVModel.turning), what's here stays as it is, at full strength,
         // until the turn lands over it: never dimmed as old, never dropped for a still (gate A on r10, A: the old picture
         // dimmed a frame before the new one, idle to episode 33.442 s, home to song 57.140 s).
-        let freeze = model.turning
+        // Not under the cover of a TV that is out: what comes up from under it is marked as old, if it is, from its first frame.
+        let freeze = model.turning && !covered
         let held = !live.showing && (live.heldAt.map { $0 > store.at || preferHeld } == true || (freeze && live.heldAt != nil))
         ZStack {
             // The still stays under the live picture until that has faded fully in over it, so the change is one picture
@@ -1781,7 +1794,7 @@ private struct ScreenPicture: View {
                         Image(tv: m).resizable().scaledToFit().opacity(old ? 0.5 : 1)
                             // The light only once the picture has been up a moment: in the half second before a new still
                             // lands (a film ending), it sat stuck at its corner rather than running (Remote gate 3).
-                            .overlay { if old && !live.stalled && ctx.date.timeIntervalSince(shownAt) > 1.5 { LoadingRing(radius: TVLook.card).transition(.opacity) } }
+                            .overlay { if old && !covered && !live.stalled && ctx.date.timeIntervalSince(shownAt) > 1.5 { LoadingRing(radius: TVLook.card).transition(.opacity) } }
                             .animation(.easeOut(duration: 0.3), value: old)
                     }
                 } else {
@@ -1794,12 +1807,12 @@ private struct ScreenPicture: View {
                         // With no art either, the TV's glyph under the light, never an empty box (gate 3, first arrival).
                         // With no art either, the app's purple under the light: never an empty box, and never the TV glyph for a
                         // picture that is only on its way (gate A on r7, "never a glyph").
-                        else if art == nil { TitleCard(title: "").overlay { LoadingRing(radius: TVLook.card) } }
+                        else if art == nil { TitleCard(title: "").overlay { if !covered { LoadingRing(radius: TVLook.card) } } }
                         else if let u = art.flatMap(URL.init(string:)) {
                             // What's on, sharp on its blur, while the TV's picture comes: the half-dark blur alone read as an
                             // empty box (audit of 5b7b503). The light runs round the picture's edge, as it does round every
                             // card that's loading and round a flick's start (tv-iphone.md ruling 9), not a spinner.
-                            PosterOnBlur(url: u).overlay { LoadingRing(radius: TVLook.card) }
+                            PosterOnBlur(url: u).overlay { if !covered { LoadingRing(radius: TVLook.card) } }
                         } else { NoPicture() }
                     }
                     .animation(.easeOut(duration: 0.3), value: live.stalled)
@@ -1810,14 +1823,15 @@ private struct ScreenPicture: View {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let old = held && !freeze && live.heldAt.map { isOld($0, ctx.date) } == true
                 LiveMirrorLayer(mirror: live).modifier(TurnOpacity(p: live.showing || held ? (old ? 0.5 : 1) : 0))
-                    .overlay { if old && !live.stalled { LoadingRing(radius: TVLook.card).transition(.opacity) } }
+                    .overlay { if old && !covered && !live.stalled { LoadingRing(radius: TVLook.card).transition(.opacity) } }
                     .animation(.easeOut(duration: 0.3), value: old)
             }
         }
         // The live screen over the kept screenshot on the turn's curve, moved frame by frame as the picture's own turns are:
         // a 0.2 s ease-out replaced an old screenshot in about two recorded frames on opening (gate A on r26, note: midturn
         // upright 9.37-9.82 s, cycle upright 9.2 s). The screenshot stays under it until the curve is over (liveIn).
-        .animation(PictureTurn.curve, value: live.showing)
+        // Back from out of reach it comes in under the cover, whole at once, and the cover then goes from over it.
+        .animation(TVModel.tvOut(model) ? nil : PictureTurn.curve, value: live.showing)
         // Each return to the Remote counts as a showing, the tab being kept rather than shown afresh: the frame kept from a
         // moment ago is up bright at once, not dimmed as old.
         .onScreen { on in if on { shownAt = Date(); liveIn = live.showing } }
@@ -1833,6 +1847,8 @@ private struct ScreenPicture: View {
             if !Task.isCancelled, live.showing { liveIn = true }
         }
     }
+    // Out of reach, the black is over all of this: nothing runs under it, and "Loading" isn't read out beside "Can’t reach the TV".
+    private var covered: Bool { TVModel.tvOut(model) }
     // The live picture has been up long enough to have faded in over the still.
     @State private var liveIn = false
     // For 3 s after this picture comes up or the stream drops, the stream's last frame stays rather than a newer still.
@@ -1970,6 +1986,7 @@ struct PlayKey: View {
     var action: (() -> Void)?
     // The TV's own play key says what it pressed the moment it's pressed, not when the TV next reports.
     var shown: Bool? { action == nil ? model.shownPlaying(playing) : playing }
+    var asked: Bool { action == nil && model.playAsked != nil }
     var body: some View {
         let playing = shown
         Button {
@@ -1985,10 +2002,14 @@ struct PlayKey: View {
             PlayGlyph(t: playing == true ? 1 : 0, size: size)
                 .transaction(value: playing) { t in if t.animation == nil, !t.disablesAnimations { t.animation = .snappy(duration: 0.25) } }
                 .frame(width: size, height: size).background(tint, in: Circle())
+                // Pressed with the TV in doubt: taken, with nothing claimed. In the key's own face, not its accent: it is on the accent.
+                // (Its fade is its own: set on the key, it would have taken the glyph's turn over.)
+                .overlay { ZStack { if asked { LoadingRing(radius: size / 2, tint: .white).transition(.opacity).allowsHitTesting(false) } }.animation(.easeOut(duration: 0.15), value: asked) }
                 .shadow(color: tint.opacity(glow ? 0.45 : 0), radius: 14, y: 4)
                 .transaction(value: glow) { t in if t.animation == nil, !t.disablesAnimations { t.animation = .easeOut(duration: 0.2) } }
         }
         .buttonStyle(PressCard()).accessibilityLabel(playing == true ? "Pause" : playing == false ? "Play" : "Play or pause")
+            .accessibilityValue(asked ? "Sent" : "")
     }
 }
 
@@ -2011,6 +2032,14 @@ private struct PlayGlyph: View, Animatable {
     }
 }
 
+// A press on a dimmed key with the TV out of reach: the words already stand above it, so it is answered by a touch of the
+// hand, the glyph over them, and a look at the TV there and then. It was a press on nothing.
+struct OutPresses: View {
+    @Environment(TVModel.self) var model
+    var body: some View {
+        if TVModel.tvOut(model), !model.backSoon { Color.clear.contentShape(Rectangle()).onTapGesture { model.pressedWhileOut() }.accessibilityHidden(true) }
+    }
+}
 struct RemoteTab: View {
     @Environment(TVModel.self) var model
     @Environment(\.horizontalSizeClass) private var size
@@ -2088,7 +2117,7 @@ struct RemoteTab: View {
     // The Mac answers but the TV doesn't, or the Mac itself has been out of reach past its grace (~25 s, then the lip says
     // "Reconnecting…"): the keys can't reach it, so they show it, dimmed in their places, the picture dark (11-25 debug:
     // live keys under "Reconnecting…" each answered "The TV didn't get that").
-    var unreachable: Bool { !model.reachable || (model.status.map { !$0.online } ?? false) }
+    var unreachable: Bool { TVModel.tvOut(model) }
     // While something plays, where it is and a bar to move it, right under the picture, as on the Playing tab.
     // Hidden, not removed, while a flick's screen moves onto the picture: it carries its own bar, and two showed at once.
     // Its place is kept from the landing on (a start, or a film whose length isn't known yet shows the time it's at), so
@@ -2104,7 +2133,7 @@ struct RemoteTab: View {
             ZStack {
                 if let st = model.starting, !st.played, st.failed {
                     StartingNote()
-                } else if model.videoIsCurrent, model.starting == nil || model.starting?.played == true, let s = model.status?.session {
+                } else if model.videoIsCurrent, model.starting == nil || model.starting?.played == true, !model.beforeNamed, let s = model.status?.session {
                     // One bar per thing on: a change of what's on crossfades the old bar and times into the new on the turn's
                     // curve, with the words and the picture, rather than the new times and knob snapping in under the old
                     // show's words and art in the turn's first frame (gate brief r11, A: upright 26.273 s, folded 14.157 s).
@@ -2124,11 +2153,13 @@ struct RemoteTab: View {
             }
             .settledAnimation(PictureTurn.curve, value: barKey, evenQuiet: true)
             .frame(height: Self.barSlot)
-            .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1)
-            .allowsHitTesting(!unreachable)
+            // A throw's own words and their key stay lit and live over a TV out of reach: they are about that.
+            .opacity(model.flickHandoff ? 0 : 1)
+            .outDim(unreachable && !ownWords)
             .settledAnimation(.easeOut(duration: 0.2), value: model.starting?.played)
         }
     }
+    private var ownWords: Bool { model.starting.map { !$0.played } ?? false }
     // Which episode is on, and the way to the others, is a key beside the page's name (EpisodesKey): a line of its own under
     // the picture kept an empty place across the page whenever no show was on (Richard, 2026-11-29).
     // Asleep or out of reach, the picture is dark with a moon or a cut wire, not the last frame passed off as now.
@@ -2160,6 +2191,8 @@ struct RemoteTab: View {
                                     }
                                 }
                                 .animation(.easeOut(duration: 0.15), value: reaching)
+                                // A key pressed all the same (OutPresses).
+                                .modifier(Nod(on: model.outPresses))
                                 // Seen once the picture under it has gone, not through it.
                                 .modifier(AfterBlack())
                             // The television on something else: which, in the words Status and the lip use ("On PlayStation 5",
@@ -2175,10 +2208,11 @@ struct RemoteTab: View {
                             }
                             // Out of reach, said in words where he is looking (whole-app review 12-11: a black box with a
                             // glyph and every key grey said nothing). Asleep or off, the wake key says the rest.
-                            if unreachable {
+                            // Gone with the glyph, before the picture under them is there to be read through them.
+                            if unreachable { Group {
                                 // One phrase for out of reach everywhere, in his terms (12-16 reviews: four wordings, two of them plumbing); the
                                 // reason is Settings › Connection's.
-                                Text("Can’t reach the TV right now")
+                                Text(TVModel.unreachedWord)
                                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
                                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85).padding(.horizontal, 12)
                                 // The one way on (12-16 reviews: a dead end): Settings, where Connection leads. Only while the Mac
@@ -2193,7 +2227,7 @@ struct RemoteTab: View {
                                     }
                                     .buttonStyle(.plain)
                                 }
-                            }
+                            }.modifier(AfterBlack()) }
                         }
                         // Out of the way of a note: the note is laid over the picture's middle, where these are, and the
                         // glyph showed through "The TV is still on PlayStation 5" (gate A on r32, M2).
@@ -2251,8 +2285,8 @@ struct RemoteTab: View {
                 .contentShape(Circle())
                 .animation(.easeOut(duration: 0.2), value: waking)
             }
-            .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Circle()).accessibilityLabel("Wake the TV")
-            .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+            .buttonStyle(.plain).glassEffect(.regular.interactive(!unreachable), in: Circle()).accessibilityLabel("Wake the TV")
+            .outDim(unreachable)
             .transition(.padTurn)
         } else if away != nil, !unreachable {
             TelevisionKey().transition(.padTurn)
@@ -2313,7 +2347,7 @@ struct RemoteTab: View {
     }
     // The pad, dimmed while the TV can't be reached. Asleep, its keys step back and the wake button sits in the empty ring.
     var pad: some View {
-        DPad(bare: asleep || away != nil).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable && !asleep && away == nil)
+        DPad(bare: asleep || away != nil).outDim(unreachable).keysStill(asleep || away != nil)
             .overlay { wake }
             .settledAnimation(PictureTurn.curve, value: asleep || away != nil, evenQuiet: true)
     }
@@ -2333,7 +2367,7 @@ struct RemoteTab: View {
     }
     @ViewBuilder var music: some View {
         if musicShown, let m = model.nowMusic {
-            Transport(playing: .some(model.songShownPlaying(m))).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable).transition(.opacity)
+            Transport(playing: .some(model.songShownPlaying(m))).outDim(unreachable).transition(.opacity)
         }
     }
     // What hangs under the picture, with its spacing: the bar's place, always there. The picture never changes size as
@@ -2359,7 +2393,7 @@ struct RemoteTab: View {
         // Power pressed with the TV on: dimmed in their places from the press, as they will be once it sleeps, and back
         // with the note if it doesn't. The pause key and the bar stood bright under "Turning off…" (gate A on r31 and r32).
         .sleepDim(turningOff)
-        .opacity(model.flickHandoff ? 0 : unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+        .opacity(model.flickHandoff ? 0 : 1).outDim(unreachable)
     }
     // Asked off by Power and not asleep yet.
     var turningOff: Bool { model.powerAsk?.want == .off }
@@ -2384,7 +2418,7 @@ struct RemoteTab: View {
             Spacer(minLength: 0)
             if apps, model.status?.apps?.isEmpty == false {
                 AppTiles(maxRows: 2, least: AppTiles.widest)
-                    .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable && !lay)
+                    .outDim(unreachable).keysStill(lay)
                         // Typing, they go with the pad (gate on 3ddc7a8: tiles showed through the keyboard open flat).
                     .modifier(AwayWhileTyping())
                     .columnRole(.aligned)
@@ -2411,7 +2445,7 @@ struct RemoteTab: View {
                 Group {
                     padRow(grid).frame(maxHeight: .infinity)
                     // Out of reach they dim with the pad, as in one column: open flat they stood lit under a dark picture.
-                    keys(grid, transport: false).opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+                    keys(grid, transport: false).outDim(unreachable)
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flatPad = $0; logFlat("pad") }
                 #if os(iOS)
@@ -2545,7 +2579,11 @@ struct RemoteTab: View {
             // under the picture, and under the fold if the picture ends above it. The page's name and its keys are in the
             // system's top bar here (Page), so the whole height under the fold is the pad's: about 280 pt, its keys
             // beside its corners, the transport under it (gate on a3b1645: "about 300 upright").
-            let top: CGFloat = 8, k: CGFloat = 64, low: CGFloat = 6
+            // The four keys are bigger than flat's and stand in the columns of the transport's outer two, so all nine read as
+            // one set across the page: at 64 pt off the pad's corners they were small circles in two empty bands. A row of
+            // their own under the pad, as flat has, would cost the pad: the height under the fold is all spoken for (about
+            // 350 pt, a 267 pt pad), and a row of keys would leave it 190.
+            let top: CGFloat = 8, k: CGFloat = 76, low: CGFloat = 6
             // The transport as big as folded's, near enough (whole-app review 12-11: 51/60 pt upright against 63/75 folded,
             // the smallest keys in his main posture); the pad gives up about 12 pt for it.
             f.grid = RemoteGrid.keys(w, maxKey: 64); f.grid.play = min(f.grid.play, 72)
@@ -2559,7 +2597,8 @@ struct RemoteTab: View {
             f.pad = CGRect(x: cx + (w - P) / 2, y: y0 + extra, width: P, height: P)
             f.transport = CGRect(x: cx + (w - f.grid.width) / 2, y: f.pad.maxY + g + extra, width: f.grid.width, height: tp)
             f.apps = CGRect(x: cx, y: f.transport.maxY, width: w, height: 0); f.appsWidth = w; f.appsRows = 0
-            let kl = f.pad.minX - 12 - k, kr = f.pad.maxX + 12
+            let kl = min(f.pad.minX - 12 - k, f.transport.minX + f.grid.key / 2 - k / 2)
+            let kr = max(f.pad.maxX + 12, f.transport.maxX - f.grid.key / 2 - k / 2)
             f.keys = [CGRect(x: kl, y: f.pad.minY, width: k, height: k), CGRect(x: kr, y: f.pad.minY, width: k, height: k),
                       CGRect(x: kl, y: f.pad.maxY - k, width: k, height: k), CGRect(x: kr, y: f.pad.maxY - k, width: k, height: k)]
             return f
@@ -2712,7 +2751,7 @@ struct RemoteTab: View {
                 if rest.appsRows > 0 {
                     AppTiles(maxRows: rest.appsRows, least: AppTiles.narrowest, width: rest.appsWidth)
                         .frame(width: rest.apps.width)
-                        .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+                        .outDim(unreachable)
                         .position(x: rest.apps.midX, y: rest.apps.midY)
                 }
             }
@@ -2727,7 +2766,7 @@ struct RemoteTab: View {
             }
             // Typing, the keys by the pad step away with it (opacity only, frames unchanged).
             .modifier(AwayWhileTyping())
-            .opacity(unreachable ? Self.dim : 1).allowsHitTesting(!unreachable)
+            .outDim(unreachable)
             .modifier(UnderEpisodes())
             .modifier(KeysArrive(gate: keysGate))
             // Typing, the keys still wanted (left, right, OK, Back, Done) in the pad's place, at the top of it: under the
@@ -2849,6 +2888,7 @@ struct RemoteTab: View {
                 GeometryReader { g in board(g, crease: nil) }.overlay { episodesPanel() }
             }
         }
+        .background { OutPresses() }
         #if os(iOS)
         // Where KeyboardRoom starts from: the Remote's hosts leave the keyboard out of their room.
         .background { KeyboardRoomSpot().frame(width: 1, height: 1).allowsHitTesting(false).accessibilityHidden(true) }
@@ -3304,7 +3344,8 @@ struct PosterOnBlur: View {
                 Art(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .shadow(color: .black.opacity(0.5), radius: 14, y: 6)
-                    .padding(14)
+                    // Whole, over the bar and its times at the foot: under them its lower part was cut off.
+                    .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 46)
                     // At the picture's right, clear of the title in its top-left corner (gate B on r2: a song's square
                     // cover sat under "Sample Song / Sample Artist").
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -3312,8 +3353,22 @@ struct PosterOnBlur: View {
         }
         .task(id: url) {
             guard let url, soft == nil, ImageStore.shared.small(url, 16) == nil else { return }
-            if await ImageStore.shared.load(url) != nil { soft = ImageStore.shared.small(url, 16) }
+            await ImageStore.shared.prepare(url)
+            soft = ImageStore.shared.small(url, 16)
         }
+    }
+}
+// The wide picture when it is in hand as the start comes on, else the poster, and then the wide one over it as it lands: once.
+private struct StartPicture: View {
+    let poster: String, wide: String
+    @State private var landed: String?
+    var body: some View {
+        let u = URL(string: wide), have = u.map { ImageStore.shared.ready($0) } ?? false || landed == wide
+        ZStack {
+            PosterOnBlur(url: URL(string: have ? wide : poster)).id(have).transition(.pictureSwap)
+        }
+        .animation(PictureTurn.curve, value: have)
+        .task(id: wide) { if let u, !ImageStore.shared.ready(u) { await ImageStore.shared.prepare(u); if ImageStore.shared.ready(u) { landed = wide } } }
     }
 }
 private struct StartingPicture: View {
@@ -3329,7 +3384,7 @@ private struct StartingPicture: View {
                     .multilineTextAlignment(.center).lineLimit(2).padding(.horizontal, 24)
             }
             // Failed: dimmed to half by black over it, not by fading it, which let the picture under it show through (r19).
-            PosterOnBlur(url: URL(string: start.art))
+            StartPicture(poster: start.art, wide: model.startArt(start))
                 .overlay { Color.black.opacity(start.failed ? 0.5 : 0) }
             // Not while the flick's screen is moving onto it: that picture carries its own light, and two drew a second
             // frame lagging beside the moving one (r19).
@@ -3340,7 +3395,7 @@ private struct StartingPicture: View {
         .opacity(start.played ? 0 : 1)
         .settledAnimation(.easeOut(duration: 0.3), value: start.played)
         .allowsHitTesting(false)
-        .accessibilityLabel(start.failed ? "\(start.title) didn’t start" : "\(start.title) is starting")
+        .accessibilityLabel(start.failed ? start.againWhy.map { "\(start.title). \($0)" } ?? "\(start.title) didn’t start" : "\(start.title) is starting")
     }
 }
 // Under the picture while a start takes long: one quiet line after eight seconds. If it failed, one way on.
@@ -3349,15 +3404,18 @@ struct StartingNote: View {
     var body: some View {
         if let s = model.starting, !s.played {
             if s.failed {
+                // The picture above says it already while the TV is out of reach.
+                let says = s.againWhy.map { TVModel.tvOut(model) ? "Try again" : "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")
                 // Never reached the Mac: the stream isn't at fault, so the way on is the same send again.
                 Button { model.tick(); if s.againWhy != nil { model.tryAgain() } else { model.chooseAnother() } } label: {
-                    Text(s.againWhy.map { "\($0) · Try again" } ?? (s.tries > 1 ? "None of those started · Choose another" : "That stream didn’t start · Choose another")).font(.subheadline.weight(.semibold))
+                    Text(says).font(.subheadline.weight(.semibold))
                         // Two lines beside the pad (folded on its side), where one is cut.
                         .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
                         .padding(.horizontal, 18).frame(height: 44)
                 }
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
-                .transition(.barTurn)
+                // Other words, another key: the old one out before the new, never the two printed over each other.
+                .id(says).transition(.barTurn)
             } else {
                 // What the TV is doing, from the first moment, in the Mac's own steps: a start takes 4 to 20 s, and a poster
                 // with a light round it and no word read as nothing happening (Richard, 2026-11-10: "tv app is still slow").
@@ -3621,8 +3679,11 @@ struct Transport: View {
         // Moved frame by frame (TurnOpacity), as the picture is: a plain opacity ran on by itself while the main thread was
         // stuck after the first reading, and the keys stood full over a picture that hadn't begun to turn (gate A on r22, A:
         // upright 14.230 s, keys 74-78 % with the picture at 0 %; sideways 11.677 s).
-        .modifier(TurnOpacity(p: connecting || (!song && failed) ? 0.4 : 1))
-        .allowsHitTesting(!connecting)
+        // Not again under a TV that is out: the whole page is dimmed once then (outDim), and twice over this row stood at a seventh
+        // beside a pad at a third.
+        .modifier(TurnOpacity(p: !TVModel.tvOut(model) && (connecting || (!song && failed)) ? 0.4 : 1))
+        .settledAnimation(PictureTurn.curve, value: TVModel.tvOut(model), evenQuiet: true)
+        .keysStill(connecting)
         // The first reading's turn too (evenQuiet), on the picture's curve, with ⏯'s glyph turning on the same curve: snapped
         // in that reading's quiet, and held 0.3 s for the glyph, the row went grey to full in one frame while the picture was
         // still the kept one (gate A on r22, A: folded 7.557 -> 7.625 s).
@@ -3650,7 +3711,7 @@ struct Transport: View {
         // Dimmed with the row, it doesn't glow; with the TV out of reach it's grey, not a teal key that looks live
         // (later list 11-26).
         let videoIdle = idle && !song
-        let shows: Bool? = ended ? false : song ? playing ?? nil : (failed ? (model.status?.session?.playing ?? false) : starting != nil ? true : model.status?.session?.playing)
+        let shows: Bool? = ended ? false : song ? playing ?? nil : (failed ? (model.status?.session?.playing ?? false) : starting != nil ? true : model.videoPlaying)
         return PlayKey(playing: shows, tint: unreachable ? Color(white: 0.62) : TVLook.accent, size: playSize,
                        glow: glow && !(connecting || unreachable || (!song && failed)))
             // Idle, ⏯ is live only when there is a song of Mint's to carry on with; with none it would send a bare play
@@ -3698,7 +3759,7 @@ struct Transport: View {
     // A kept song's keys the same (gate A on r22, A): the old kept face is dimmed whole, picture and keys alike.
     var connecting: Bool { model.keptOld }
     // The Mac or the TV out of reach: nothing this row sends would land.
-    var unreachable: Bool { playing == nil && (!model.reachable || (!model.staleStatus && model.status?.online == false)) }
+    var unreachable: Bool { playing == nil && TVModel.tvOut(model) }
 }
 
 // Stremio's ⏭: the next episode's own key when it's known; for an episode whose next isn't worked out yet, the light runs
@@ -3711,30 +3772,35 @@ struct NextEpisodeKey: View {
     var nothing = false
     var size: CGFloat
     @State private var busy = false
+    // Pressed, and that episode on its way.
+    var starting: Bool { model.starting.map { s in !s.failed && !s.played && s.line != nil && s.line == next.flatMap { ShelfSend.episodeLine($0) } } ?? false }
     // The build's recording presses it the way a finger does (the realnext pose).
     static let press = Notification.Name("ResolvingNextKey.press")
     var body: some View {
         GlassButton(icon: "forward.end.fill", label: nothing ? "Nothing next" : next.map { "Next episode, \($0.subtitle)" } ?? "Next episode", size: size) { press() }
         // Its own press, or the Now Playing card's next-episode link working the same thing out.
-        .overlay { if !nothing, busy || model.resolvingNext { LoadingRing(radius: size / 2).frame(width: size, height: size).transition(.opacity) } }
-        .animation(.easeOut(duration: 0.15), value: busy || model.resolvingNext)
+        .overlay { if !nothing, busy || model.resolvingNext || starting { LoadingRing(radius: size / 2).frame(width: size, height: size).transition(.opacity) } }
+        .animation(.easeOut(duration: 0.15), value: busy || model.resolvingNext || starting)
         .disabled(nothing)
-        .modifier(TurnOpacity(p: nothing ? 0.35 : 1))
+        .modifier(TurnOpacity(p: nothing ? 0.35 : 1)).keysStill(nothing)
         .onReceive(NotificationCenter.default.publisher(for: Self.press)) { _ in if next == nil, !nothing { go() } }
     }
     func press() {
-        guard !nothing else { return }
-        if let next { model.flick(FlickTarget(item: next, source: .stremio, ready: true, chosen: true)) } else { go() }
+        HandLog.note("the Next key pressed: \(next.flatMap { ShelfSend.episodeLine($0) } ?? "the next one not known yet")\(nothing ? ", nothing follows" : "")\(busy ? ", looking for it already" : "")\(model.resolvingNext ? ", the card's link is looking" : "")")
+        guard !nothing else { HandLog.note("the Next key: nothing done, nothing follows"); return }
+        // It starts now, from the source that is playing, and he stays on the Remote. (To have the episode's page come up instead,
+        // as before: model.flick(FlickTarget(item: next, source: .stremio, ready: true, chosen: true)), here, in go() and in StremioBack.)
+        if let next { Thrower.playEpisode(model, next) } else { go() }
     }
     func go() {
-            guard !busy, !model.resolvingNext else { return }
+            guard !busy, !model.resolvingNext else { HandLog.note("the Next key: nothing done, it is being looked for already"); return }
             busy = true
             Task {
                 NextUp.shared.forget(); NextUp.shared.follow(model.status)
                 for _ in 0..<20 where NextUp.shared.next == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
                 // Stremio ignores the TV's own skip keys, so with no next episode found there's nothing to send: said so,
                 // never a key that does nothing (real-TV test, 2026-11-05).
-                if let n = NextUp.shared.next { model.flick(FlickTarget(item: n, source: .stremio, ready: true, chosen: true)) } else { model.say("Couldn’t find the next episode") }
+                if let n = NextUp.shared.next { Thrower.playEpisode(model, n) } else { HandLog.note("the Next key: none found in 2 s"); model.say("Couldn’t find the next episode") }
                 busy = false
             }
     }
@@ -3845,6 +3911,19 @@ struct MintBanner: View {
         }
         .background(Color(hex: 0x263238))
         .accessibilityHidden(true)
+    }
+}
+// The glyph's answer to a press with the TV out: a small nod, by its size alone. The system's own symbol bounce held the whole app
+// the first time it was drawn, with the key under the finger lit and stuck: over a second in two films, 52 s in one.
+struct Nod: ViewModifier {
+    let on: Int
+    @Environment(\.accessibilityReduceMotion) private var still
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: 1.0, trigger: on) { c, size in c.scaleEffect(size) } keyframes: { _ in
+            CubicKeyframe(still ? 1 : 1.18, duration: 0.14)
+            CubicKeyframe(still ? 1 : 0.95, duration: 0.13)
+            CubicKeyframe(1, duration: 0.15)
+        }
     }
 }
 private struct RingWaits: ViewModifier {
@@ -4258,7 +4337,7 @@ struct DiscoverColumn: View {
     // different list that then swaps.
     var continuing: MediaRow? {
         guard store.query.isEmpty else { return nil }
-        return home.rows.first { $0.title == Self.continueTitle && !$0.items.isEmpty }
+        return home.rows.first { $0.title == Self.continueTitle && !$0.items.isEmpty }.map { model.shelf($0) }
     }
     // What's in Continue watching isn't shown again further down. A row left with fewer than four isn't shown alone, and
     // never under another row's name, which would then say something false ("Top rated" over a friend's pick): what's
@@ -4337,8 +4416,8 @@ struct DiscoverColumn: View {
         // low: open-realshow-upright 12.293-12.83 s).
         if rows.isEmpty {
             Group {
-                if store.loading || (!store.rows.isEmpty && !computeRows().isEmpty) { VStack(alignment: .leading, spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf(headed: true) } } }
-                else if store.failed { ContentUnavailableView("Can’t reach the TV", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                if store.failed { ContentUnavailableView(TVModel.unreachedWord, systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                else if store.loading || (!store.rows.isEmpty && !computeRows().isEmpty) { VStack(alignment: .leading, spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf(headed: true) } } }
                 else { ContentUnavailableView.search }
             }
             .frame(maxWidth: .infinity)
@@ -4422,7 +4501,7 @@ struct ShelfRow: View, Equatable {
             else { RowHeader(title: title, route: .media(MediaRow(title: title, items: row.items), .stremio)).padding(.leading, 20) }
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 10) {
-                    ForEach(row.items) { item in FlickCardButton(item: item, source: .stremio, width: width) }
+                    ForEach(ShelfPlace.cards(row)) { c in FlickCardButton(item: c.item, source: .stremio, width: width) }
                 }
                 .padding(.horizontal, 20)
             }
@@ -4866,7 +4945,8 @@ final class AmbienceStore {
     private static let keptFile = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ambience.png")
     init() {
         #if canImport(UIKit)
-        if let d = try? Data(contentsOf: Self.keptFile), let i = UIImage(data: d) {
+        // Only a tiny copy is a wall: one kept whole by an older build is left alone, and the first reading brings its own.
+        if let d = try? Data(contentsOf: Self.keptFile), let i = UIImage(data: d), i.size.width * i.scale <= 64 {
             // Under the words' ceiling, as every wall is made now: one kept by an older build was not.
             image = ImageStore.calmed(i, weight: Soft.wallOpacity, cap: Soft.wall, blur: 0)
             key = UserDefaults.standard.string(forKey: "ambienceArt")
@@ -4921,10 +5001,10 @@ final class AmbienceStore {
     func prepare(_ art: String) async {
         guard !ready(art), let u = URL(string: art) else { return }
         await ImageStore.shared.prepare(u)
-        guard let i = ImageStore.shared.cached(u) else { return }
+        guard let small = ImageStore.shared.small(u, 6) else { return }
         let band = await ImageStore.shared.band(u)
         guard !ready(art) else { return }
-        recent.insert((art, ImageStore.shared.small(u, 6) ?? i, band), at: 0)
+        recent.insert((art, small, band), at: 0)
         if recent.count > 8 { recent.removeLast() }
     }
     // Nothing on: no picture, the app's own colour, faded on the picture's curve.
@@ -4975,12 +5055,14 @@ final class AmbienceStore {
         let hit = recent.firstIndex { $0.art == art }.map { recent.remove(at: $0) }
         var entry = hit ?? fromPicture(art)
         if entry == nil {
-            guard let u = URL(string: art), let i = await ImageStore.shared.load(u) else { return }
-            let band = await ImageStore.shared.band(u)
+            guard let u = URL(string: art) else { return }
             // Shrunk to a few pixels and stretched back: a heavy blur that costs nothing while scrolling. Made off the main
-            // thread with the picture itself.
-            let small = ImageStore.shared.small(u, 6) ?? i
-            entry = (art, small, band)
+            // thread with the picture itself, or here for one read back from the phone's own disk, which comes without its
+            // tiny copies: that one was put up whole, the cover's own windows as sharp blocks behind the pad and its moon as
+            // a sliver beside the picture (the pick films, folded and flat).
+            await ImageStore.shared.prepare(u)
+            guard let small = ImageStore.shared.small(u, 6) else { return }
+            entry = (art, small, await ImageStore.shared.band(u))
         }
         guard let entry else { return }
         recent.insert(entry, at: 0)
@@ -5151,7 +5233,7 @@ enum TypingLog {
 struct RemoteHeaderKeys: View {
     @Environment(TVModel.self) private var model
     var body: some View {
-        let away = !model.reachable || (!model.staleStatus && model.status?.online == false)
+        let away = TVModel.tvOut(model)
         HStack(spacing: 10) {
             EpisodesKey()
             Group { SpeakerKey(); RemoteAppsKey(); RemotePowerKey() }.sleepDim(away)
@@ -5383,7 +5465,7 @@ extension View { func skipDim(_ on: Bool = true) -> some View { modifier(SkipDim
 
 extension View {
     // A transport key with nothing on to control: in its place, dimmed, not pressable, not read out.
-    func idleDim(_ idle: Bool) -> some View { opacity(idle ? 0.35 : 1).allowsHitTesting(!idle).accessibilityHidden(idle) }
+    func idleDim(_ idle: Bool) -> some View { opacity(idle ? 0.35 : 1).keysStill(idle).accessibilityHidden(idle) }
     // The same, moved frame by frame with the picture on a turn (TurnOpacity): the transport's keys.
-    func turnDim(_ idle: Bool) -> some View { modifier(TurnOpacity(p: idle ? 0.35 : 1)).allowsHitTesting(!idle).accessibilityHidden(idle) }
+    func turnDim(_ idle: Bool) -> some View { modifier(TurnOpacity(p: idle ? 0.35 : 1)).keysStill(idle).accessibilityHidden(idle) }
 }

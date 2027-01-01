@@ -62,6 +62,7 @@ final class SeekQueue: ObservableObject {
         let k = Self.key(s)
         if k != film { reset(k) }
         model.tick()
+        model.watchPress("a jump")
         pending += step; unsent += step
         settled()
         wait?.cancel()
@@ -69,6 +70,12 @@ final class SeekQueue: ObservableObject {
             try? await Task.sleep(nanoseconds: 350_000_000)
             if !Task.isCancelled { self?.flush(model) }
         }
+    }
+    // The TV hasn't been heard from since the taps (TVModel.watchPress, which says so): the bar is back where the TV was last
+    // known to be, and what the sends still out come to is nobody's.
+    func unanswered() {
+        guard pending != 0 else { return }
+        reset(film)
     }
     // The spinner waits a beat after the first unconfirmed tap, and goes as soon as nothing is left unconfirmed.
     private func settled() {
@@ -84,7 +91,7 @@ final class SeekQueue: ObservableObject {
     // One send for the lot, after the one before it has landed. The bridge takes up to a minute's worth at a time.
     private func flush(_ model: TVModel) {
         while unsent != 0 {
-            let n = max(-60, min(60, unsent)), gen = generation, before = chain, session = model.status?.session
+            let n = max(-60, min(60, unsent)), gen = generation, before = chain, session = model.status?.session, sent = Date()
             unsent -= n
             chain = Task { [weak self] in
                 await before?.value
@@ -103,9 +110,8 @@ final class SeekQueue: ObservableObject {
                 guard let self, self.generation == gen else { return }
                 if failed {
                     // Back to where the TV really is, at once, with the feel of a no.
-                    Haptic.fire(.fail)
                     self.pending -= n
-                    model.say("Couldn’t move it")
+                    if !model.pressEnded(since: sent) { Haptic.fire(.fail); model.say("Couldn’t move it") }
                 } else if let ms = (answer?["position"] as? NSNumber)?.doubleValue {
                     // Where it landed, and this send's taps let go, together. Later taps stay on top of it.
                     self.waitingFor = nil
@@ -225,9 +231,12 @@ final class NextUp: ObservableObject {
         Self.metas.removeAll()
     }
     private struct SearchAnswer: Decodable { let rows: [MediaRow] }
+    // A show being looked up now: a page about to turn back from out of reach waits for it (TVModel.turnHolds).
+    private var lookKey: String?
+    var looking: Bool { lookKey != nil }
     func follow(_ s: TVStatus?) {
         guard let p = s?.session, p.pkg == "com.stremio.one", p.description.count > 1 || p.seasonEpisode != nil else {
-            key = ""
+            key = ""; lookKey = nil
             if next != nil { next = nil }
             if previous != nil { previous = nil }
             if series != nil { series = nil }
@@ -243,8 +252,10 @@ final class NextUp: ObservableObject {
             if previous != nil { previous = nil }
             series = nil
         }
+        lookKey = k
         Task { [weak self] in
             let found = await Self.resolve(p)
+            defer { if self?.lookKey == k { self?.lookKey = nil } }
             guard let self, self.key == k else { return }
             if let at = Self.turnAt, case let left = 0.42 - Date().timeIntervalSince(at), left > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
@@ -526,6 +537,7 @@ struct KeyGlass: ViewModifier {
 // the picture's 74/90/100/100; flat 29.283 s) and on ahead of it while the main thread was stuck (kept-old-film folded
 // 11.060 s, keys 54 % with the picture at 9 %).
 private struct KeyTone: ViewModifier, Animatable {
+    @Environment(\.keysStill) private var still
     var c: Color.Resolved
     var animatableData: Color.Resolved.Drawn { get { c.drawn } set { c.drawn = newValue } }
     func body(content: Content) -> some View {
@@ -537,10 +549,24 @@ private struct KeyTone: ViewModifier, Animatable {
         // the dimmed ⏭, mostly the wall through it, kept step). Scoped to the glass alone, so the keys' own changes (a
         // glyph's crossfade, a press) keep theirs.
         content.background(Circle().fill(tone))
-            .animation(nil) { $0.glassEffect(.regular.tint(tone.opacity(0.8)).interactive(), in: Circle()) }
+            .animation(nil) { $0.glassEffect(.regular.tint(tone.opacity(0.8)).interactive(!still), in: Circle()) }
     }
 }
 extension View { func keyGlass() -> some View { modifier(KeyGlass()) } }
+// A dimmed key: it takes no press, and its glass doesn't light under a finger either. Glass that answers touch does so on
+// its own, whatever allowsHitTesting says, so a key that did nothing lit up for a third of a second as if it had.
+private struct KeysStillKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var keysStill: Bool { get { self[KeysStillKey.self] } set { self[KeysStillKey.self] = newValue } } }
+extension View {
+    func keysStill(_ on: Bool) -> some View { allowsHitTesting(!on).transformEnvironment(\.keysStill) { $0 = $0 || on } }
+    // The same for a TV out of reach, but for the moment before the page turns back: it has answered, and a press is taken.
+    func keysOut(_ out: Bool) -> some View { modifier(KeysOut(out: out)) }
+}
+private struct KeysOut: ViewModifier {
+    @Environment(TVModel.self) private var model
+    let out: Bool
+    func body(content: Content) -> some View { content.allowsHitTesting(!out || model.backSoon).transformEnvironment(\.keysStill) { $0 = $0 || out } }
+}
 struct GlassButton: View {
     @Environment(TVModel.self) var model
     let icon: String, label: String
@@ -633,13 +659,14 @@ enum RowRoute: Hashable {
 @MainActor
 enum StremioBack {
     static func press(_ model: TVModel) {
-        guard let s = model.status?.session else { return }
+        HandLog.note("the Previous key pressed")
+        guard let s = model.status?.session else { HandLog.note("the Previous key: nothing done, nothing is on"); return }
         let q = SeekQueue.shared, now = Date()
         var at = q.held(for: s, at: now) ?? (s.position ?? 0)
         if q.held(for: s, at: now) == nil, s.playing, let t = s.sampledAt { at += max(0, now.timeIntervalSince1970 * 1000 - t) }
         at += q.offset(for: s)
         if at < 10000, let prev = NextUp.shared.previous {
-            model.flick(FlickTarget(item: prev, source: .stremio, ready: true, chosen: true))
+            Thrower.playEpisode(model, prev)
             return
         }
         // The bar is at the start the moment it's pressed, and held there until the player says where it landed.
@@ -961,6 +988,62 @@ struct EpisodeFlick: ViewModifier {
     }
 }
 
+// An episode's row, the same wherever it is: its still, its number and name whole, then whether it is on, next or watched and
+// how long it runs, then what it is about in the room that is left. One height, so a list rests on whole rows.
+struct EpisodeFace: View {
+    let episode: StremioEpisode
+    let showArt: String
+    // The id of what is lifted from this row: in the hand or in the air, the still is gone from it. It is the one picture.
+    let hand: String
+    var on = false
+    var label: String?
+    var seen = false
+    var progress: Double?
+    var minutes: Int?
+    var about: String?
+    static let still: CGFloat = 116, inset: CGFloat = 10, height: CGFloat = 104
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            HiddenInHand(id: hand) {
+                Art(url: URL(string: episode.thumb.isEmpty ? showArt : episode.thumb)) { $0.resizable().scaledToFill() } placeholder: { StillWait(show: showArt) }
+            }
+                .frame(width: Self.still, height: (Self.still * 9 / 16).rounded())
+                // How far into it he is, as on Stremio's own cards. The still's width is fixed, so no reader.
+                .overlay(alignment: .bottomLeading) {
+                    if let p = progress, p > 0 {
+                        ZStack(alignment: .leading) { Color.white.opacity(0.25); TVLook.accent.frame(width: Self.still * min(p, 1)) }.frame(height: 3)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(episode.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).multilineTextAlignment(.leading)
+                    .lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
+                if label != nil || seen || minutes != nil {
+                    HStack(spacing: 6) {
+                        if let label {
+                            Text(label).font(.system(size: 12, weight: .bold)).padding(.horizontal, 7).padding(.vertical, 1)
+                                .background(label == "Up next" ? AnyShapeStyle(.white.opacity(0.2)) : AnyShapeStyle(TVLook.accent), in: Capsule())
+                                .foregroundStyle(label == "Up next" ? .white : .black)
+                        }
+                        if let minutes { Text("\(minutes) min") }
+                        if seen { Label("Watched", systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon) }
+                    }
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(TVLook.grey).lineLimit(1).fixedSize()
+                }
+                if let about, !about.isEmpty {
+                    Text(about).font(.system(size: 14)).foregroundStyle(TVLook.grey).lineLimit(2).multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Self.inset)
+        .frame(height: Self.height, alignment: .top)
+        .background(on ? AnyShapeStyle(TVLook.accent.opacity(0.16)) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay { if on { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TVLook.accent.opacity(0.7), lineWidth: 1.5) } }
+        .contentShape(Rectangle())
+    }
+}
 // One episode list for everywhere a show is picked from: the series page, and over the Remote and Playing while it's on.
 // Seasons as numbers after the word, then the episodes: a still, its number and name, how long it runs, a tick once
 // watched, and the bar of how far in on the one he's on. The list scrolls itself to that one.
@@ -970,6 +1053,8 @@ struct EpisodePicker: View {
     // The one he's on, what to call it ("Resume", "Up next", "Playing"), and how far into it.
     let current: String?
     let currentLabel: String
+    // The show's cover, where a still is yet to come or there is none.
+    var showArt = ""
     var progress: Double?
     // The one after it, marked "Up next", while one is playing.
     var after: String? = nil
@@ -991,71 +1076,26 @@ struct EpisodePicker: View {
         SeasonPivot(seasons: seasons, selected: $season, size: part == .header ? 20 : 30)
             .modifier(SeasonSwipeRows(seasons: seasons, season: $season, header: true))
     }
-    // In a narrow pane the still gives way to the name, so a name is never cut to "Episod…" (r19).
-    @State private var narrow = false
-    var thumb: CGFloat { narrow ? 80 : 112 }
     func row(_ e: StremioEpisode) -> some View {
         let on = e.id == current
-        let mins = info?.minutes[e.id] ?? e.runtime ?? info?.show
-        let about = info?.about[e.id] ?? e.overview
         return Button { guard !SeasonSwipe.shared.justPulled, Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; choose(e) } label: {
-            HStack(spacing: 12) {
-                // In the hand or in the air, the still is gone from its row: it's the one picture, not a copy of it.
-                HiddenInHand(id: flickItem?(e).id ?? "") {
-                    Art(url: URL(string: e.thumb)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
-                }
-                    .frame(width: thumb, height: thumb * 9 / 16)
-                    .overlay(alignment: .bottomLeading) {
-                        // How far into it he is, as on Stremio's own cards. The still's width is fixed, so no reader.
-                        if on, let p = progress, p > 0 {
-                            ZStack(alignment: .leading) { Color.white.opacity(0.25); TVLook.accent.frame(width: thumb * min(p, 1)) }.frame(height: 3)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                VStack(alignment: .leading, spacing: 4) {
-                    // Which one, always in the same place over its name, as the Apple TV app sets them; the name whole,
-                    // up to three lines, never cut to "Fi…" (r26), or nothing when it has none of its own (gate 276).
-                    // With no name of its own, the number is its title (third pass: a caption alone read as a missing title).
-                    let number = e.season == 0 ? "Special \(e.episode)" : "Episode \(e.episode)"
-                    if e.ownName != nil { Text(number).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
-                    // Whole, however long (gate B on r2: cut to "…Home for the Long Week…" at three lines folded).
-                    Text(e.ownName ?? number).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    // What it's about only where it fits whole in two lines; never a sentence cut off mid-word (11-13).
-                    if let about, !about.isEmpty, about.count <= 80 {
-                        Text(about).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: 6) {
-                        if on { Text(currentLabel).font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(TVLook.accent, in: Capsule()).foregroundStyle(.black) }
-                        else if e.id == after { Text("Up next").font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2).background(.white.opacity(0.2), in: Capsule()).foregroundStyle(.white) }
-                        if let mins { Text("\(mins) min") }
-                        // Watched, said in the line under the name rather than in a column of its own at the row's end,
-                        // which took the name's room and cut a long one short (r28: Episode 2, "…Home f…").
-                        if watched(e) { Label("Watched", systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon) }
-                    }
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(8)
-            .background(.white.opacity(on ? 0.14 : 0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay { if busy == e.id { LoadingRing(radius: 14) } }
-            .contentShape(Rectangle())
+            EpisodeFace(episode: e, showArt: showArt, hand: flickItem?(e).id ?? "", on: on, label: on ? currentLabel : e.id == after ? "Up next" : nil,
+                        seen: watched(e), progress: on ? progress : nil, minutes: info?.minutes[e.id] ?? e.runtime ?? info?.show, about: info?.about[e.id] ?? e.overview)
+                .overlay { if busy == e.id { LoadingRing(radius: 14) } }
         }
         // The press asks for its streams, so the list is on its way before the tap lands.
         .buttonStyle(PressCard(onPress: { StreamCache.shared.prefetch(episode: e.id) }, lifts: true))
         .disabled(busy != nil)
-        .modifier(EpisodeFlick(item: flickItem?(e), still: e.thumb, width: thumb, onThrow: onThrow.map { f in { f(e) } }, onTap: { choose(e) }, reports: !on))
+        .modifier(EpisodeFlick(item: flickItem?(e), still: e.thumb, width: EpisodeFace.still, lead: EpisodeFace.inset, top: EpisodeFace.inset, onThrow: onThrow.map { f in { f(e) } }, onTap: { choose(e) }, reports: !on))
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if part != .rows { header.padding(.bottom, part == .all ? 2 : 0) }
             if part != .header {
-                VStack(alignment: .leading, spacing: 10) { ForEach(episodes.filter { $0.season == season }) { e in row(e).id(e.id) } }
+                VStack(alignment: .leading, spacing: 0) { ForEach(episodes.filter { $0.season == season }) { e in row(e).id(e.id) } }
                     .modifier(SeasonSwipeRows(seasons: seasons, season: $season))
             }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width < 330 } action: { narrow = $0 }
         // The episode the list rests on, still the same a second later: its link is resolved on the TV, so picking it
         // finds it answering rather than paying the cold 7 to 13 s.
         .task(id: restsOn) {
@@ -1073,6 +1113,7 @@ struct EpisodePicker: View {
 // redraws, and nothing is measured.
 struct LoadingRing: View {
     var radius: CGFloat
+    var tint = TVLook.accent
     @Environment(\.accessibilityReduceMotion) private var still
     // 1.4 s a lap, set by one clock: each ring starts where the reference clock has every ring in its lap, then runs at the
     // same rate, so the flick's TV handing its light to the Remote's picture is one unbroken light, never one that stops
@@ -1088,9 +1129,9 @@ struct LoadingRing: View {
             RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 2)
             // Its glow, a wider faint stroke under it rather than a blur.
             RunningEdge(radius: radius, phase: still ? 0.1 : phase)
-                .stroke(TVLook.accent.opacity(0.28), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                .stroke(tint.opacity(0.28), style: StrokeStyle(lineWidth: 7, lineCap: .round))
             RunningEdge(radius: radius, phase: still ? 0.1 : phase)
-                .stroke(TVLook.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
         }
         // Only the lap itself takes this animation, and only the once it's set going.
         .animation(running ? .linear(duration: Self.lap).repeatForever(autoreverses: false) : nil, value: phase)
@@ -1224,7 +1265,8 @@ struct EpisodesKey: View {
     private var panel: EpisodesPanel { EpisodesPanel.shared }
     struct Which: Equatable { var short: String, line: String, live: Bool }
     var which: Which? {
-        if let st = model.starting, !st.played {
+        // One that has failed starts nothing: the key is again that of what's on.
+        if let st = model.starting, !st.played, !st.failed {
             guard let line = st.line, line.hasPrefix("S") else { return nil }
             return Which(short: Self.short(line), line: line, live: false)
         }
@@ -1305,7 +1347,7 @@ struct ShowEpisodes: View {
         hadMeta = m != nil
     }
     func picker(_ meta: StremioMeta, _ s: NextUp.Series, _ part: EpisodePicker.Part) -> some View {
-        EpisodePicker(episodes: meta.episodes, season: $season, current: s.current, currentLabel: "Playing",
+        EpisodePicker(episodes: meta.episodes, season: $season, current: s.current, currentLabel: "Playing", showArt: s.art,
                       after: nextUp.next?.stremioRef?.video, info: info, busy: busy, choose: { e in
             guard e.id != s.current else { picked(); return }
             // A tap opens the episode as its card, with its streams; only a flick plays (R-TV-05, 11-07: "when in remite

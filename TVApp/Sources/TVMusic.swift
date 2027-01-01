@@ -55,7 +55,7 @@ struct MusicNowControls: View {
             // never ▶ swapping to ⏸ a moment later (gate A on r7).
             MusicTransport(playing: model.staleStatus ? music.playing : model.songEnded(music) ? false : model.songPlaying(music), compact: compact)
                 // The TV out of reach: no key here would land, so they dim and take no press, as the Remote's do.
-                .opacity(out ? 0.35 : 1).allowsHitTesting(!out)
+                .opacity(out ? 0.35 : 1).keysOut(out)
                 .settledAnimation(.easeOut(duration: 0.35), value: out)
         }
     }
@@ -79,7 +79,11 @@ struct MusicProgress: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let raw = music.playing ? music.position + ctx.date.timeIntervalSince1970 * 1000 - music.sampledAt : music.position
-            let now = steady(min(max(raw, 0), max(music.duration, 0)))
+            // A song that ran out a while ago is only what was played last: its bar goes back to its start, with its length at
+            // the right. It stood full, with "-0:00", for as long as the TV was off. Not in the first seconds past the end,
+            // where the next song is on its way.
+            let over = music.duration > 0 && raw - music.duration > 10_000
+            let now = over ? 0 : steady(min(max(raw, 0), max(music.duration, 0)))
             VStack(spacing: 0) {
                 ProgressTrack(fraction: music.duration > 0 ? now / music.duration : 0).frame(height: 28)
                 HStack {
@@ -90,10 +94,11 @@ struct MusicProgress: View {
                 .font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(.secondary)
                 .padding(.top, -5)
             }
+            // The time that is drawn, not the one the last reading had.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Position")
+            .accessibilityValue("\(MusicNowControls.clock(now)) of \(MusicNowControls.clock(music.duration))")
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Position")
-        .accessibilityValue("\(MusicNowControls.clock(music.position)) of \(MusicNowControls.clock(music.duration))")
     }
 }
 
@@ -161,7 +166,7 @@ struct MusicTab: View {
                     // Out of reach it dims with the keys under it and keeps its place, so the cover keeps its size. Open, it still
                     // closes the list.
                     PlayModes(keys: [.upNext], size: MusicTransport.mode)
-                        .opacity(out && !q ? 0.35 : 1).allowsHitTesting(!out || q)
+                        .opacity(out && !q ? 0.35 : 1).keysOut(out && !q)
                         .settledAnimation(.easeOut(duration: 0.35), value: out)
                     // One size of keys sideways in both places: smaller beside the cover and full size under the names, they
                     // were laid out afresh at the open and ⏯'s glyph was drawn twice, offset, as the two sizes crossfaded (gate
@@ -181,15 +186,16 @@ struct MusicTab: View {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in if atTop, !q, abs(stackTop - y) > 1 { stackTop = y } }
                 if !q { showOnTV.opacity(wordsOut ? 0 : 1).transition(Self.underPlayer) }
-            } else if stale || model.status == nil {
+            } else if stale || model.status == nil, !TVModel.tvOut(model) {
                 // Not yet heard from the TV: nothing said rather than a guess (12-16 review: "A video is on the TV" showed
-                // for a second on opening, before the song).
+                // for a second on opening, before the song). Once it is known to be out of reach that is said: the page stood empty.
                 Color.clear.frame(height: 220)
             } else {
                 quiet
             }
         }
         .frame(maxWidth: .infinity)
+        .background { OutPresses() }
         .settledAnimation(.easeOut(duration: 0.3), value: hasSong)
     }
     // Nothing from Mint now: said plainly, with the way to start something right under it (his last albums, and Search).
@@ -197,12 +203,12 @@ struct MusicTab: View {
         VStack(spacing: 10) {
             // A TV out of reach has not said it is playing nothing.
             let away = TVModel.tvOut(model)
-            Text(away ? "Can’t reach the TV right now" : videoOn ? "A video is on the TV" : "No music playing").font(.title3.weight(.semibold))
+            Text(away ? TVModel.unreachedWord : videoOn ? "A video is on the TV" : "No music playing").font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
             Text(away ? "What it’s playing shows here once it answers." : videoOn ? "Its controls are on the Remote." : showsRecent ? "Tap something you played lately, or find a song in Search." : "Find a song, album or artist in Search.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack(spacing: 10) {
-                if videoOn { Button { model.tick(); model.tab = 0 } label: { Label("Remote", systemImage: "av.remote") }.buttonStyle(.bordered) }
+                if videoOn, !away { Button { model.tick(); model.tab = 0 } label: { Label("Remote", systemImage: "av.remote") }.buttonStyle(.bordered) }
                 Button { model.tick(); model.tab = 6 } label: { Label("Search music", systemImage: "magnifyingglass") }.buttonStyle(.bordered)
             }
             .tint(TVLook.accent).padding(.top, 4)
@@ -267,7 +273,7 @@ struct MusicTab: View {
         if showsOnTVKey {
             Button { model.tick(); model.post("music-now") } label: { Label("Show the song on the TV", systemImage: "tv") }
                 .font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(minHeight: 44)
-                .opacity(TVModel.tvOut(model) ? 0.35 : 1).allowsHitTesting(!TVModel.tvOut(model))
+                .opacity(TVModel.tvOut(model) ? 0.35 : 1).keysOut(TVModel.tvOut(model))
         }
     }
     // Up next's one curve, opening and closing, from the key and from the list's own close alike.

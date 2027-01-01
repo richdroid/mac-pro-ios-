@@ -33,6 +33,20 @@ struct MediaRow: Codable, Identifiable, Hashable {
         }.joined(separator: " ")
     }
 }
+// Which card is which as a row turns. In Continue watching a show is one card whatever episode it is at, so its words turn and
+// its poster stands: each episode a card of its own, the old one faded out as the new one faded in, and the poster went dim
+// between them (films of 1231, folded 456.00 s and flat 444.25 s).
+enum ShelfPlace {
+    struct Card: Identifiable { let id: String, item: MediaItem }
+    static func cards(_ row: MediaRow) -> [Card] {
+        guard row.title == "Continue watching" else { return row.items.map { Card(id: $0.id, item: $0) } }
+        var seen = Set<String>()
+        return row.items.map { i in
+            guard let r = i.stremioRef, r.type == "series", seen.insert(r.imdb).inserted else { return Card(id: i.id, item: i) }
+            return Card(id: "show " + r.imdb, item: i)
+        }
+    }
+}
 enum MediaSource: String, CaseIterable, Identifiable {
     case mint, stremio
     var id: String { rawValue }
@@ -60,10 +74,13 @@ final class BrowseStore: ObservableObject {
     // A different list to ask for than the app's own, like films or shows to pick from, and a genre to narrow it.
     let base: String?
     @Published var genre = ""
-    @Published var rows: [MediaRow] = [] { didSet { if source == .stremio, base == nil { WatchedMarks.shared.listed(rows) } } }
+    @Published var rows: [MediaRow] = [] { didSet { if source == .stremio, base == nil { WatchedMarks.shared.listed(rows); TVModel.current?.listedAnew(); TVModel.current?.shelfMoves() } } }
     @Published var query = ""
     @Published var loading = false
     @Published var failed = false
+    // What was asked when it failed: its words stay up while the same is asked again. They came and went with every ask, the
+    // waiting shapes running for 20 s in between, on a phone that had nothing kept and a Mac that said nothing.
+    private var failedFor: String?
     // Whether a load has ever been asked for: until then the page is waiting, not empty.
     @Published private(set) var asked = false
     private var loadedFor: String?
@@ -115,13 +132,14 @@ final class BrowseStore: ObservableObject {
         lastMiss = now
         return now.timeIntervalSince(missSince!) >= TVModel.unreachableAfter
     }
+    // Not for the build's sample Mac, whose scenes each expect to start from nothing, unless the film is of what was kept.
+    private static var keeps: Bool { !["127.0.0.1", "localhost"].contains(where: { TVBridge.address.contains($0) }) || UserDefaults.standard.bool(forKey: "keepRows") }
     private static func keptFile(_ name: String) -> URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("tv-rows-\(name).json")
     }
     init(_ source: MediaSource, base: String? = nil, found: String? = nil, kept: String? = nil) {
         self.source = source; self.base = base; self.found = found; self.kept = kept
-        // Not for the build's sample Mac, whose scenes each expect to start from nothing.
-        guard let kept, let file = Self.keptFile(kept), !["127.0.0.1", "localhost"].contains(where: { TVBridge.address.contains($0) }) else { return }
+        guard let kept, let file = Self.keptFile(kept), Self.keeps else { return }
         let folds = base != nil
         Task { [weak self] in
             let disk: (rows: [MediaRow], at: Date?)? = await Task.detached(priority: .userInitiated) {
@@ -138,7 +156,7 @@ final class BrowseStore: ObservableObject {
         }
     }
     private func keep(_ data: Data?) {
-        guard let kept, let data, let file = Self.keptFile(kept), !["127.0.0.1", "localhost"].contains(where: { TVBridge.address.contains($0) }) else { return }
+        guard let kept, let data, let file = Self.keptFile(kept), Self.keeps else { return }
         Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }
     }
     func endpoint(_ q: String) -> String {
@@ -158,7 +176,7 @@ final class BrowseStore: ObservableObject {
         // Set only when they change: every assignment redraws every shelf that watches this store.
         if !asked { asked = true }
         if !loading { loading = true }
-        if failed { failed = false }
+        if failed, failedFor != q { failed = false }
         // Only the newest request gets to say it has finished.
         defer { if mine == generation { if loading { loading = false }; inFlight = nil } }
         // Its own task, so unfolding, which replaces the view that asked, doesn't cancel it for the view that's waiting.
@@ -183,8 +201,10 @@ final class BrowseStore: ObservableObject {
             if loadedFor != q, !(fromDisk && q.isEmpty) { if !rows.isEmpty { rows = [] }; loadedFor = nil }
             if fromDisk, q.isEmpty, stillMissing(), keptSince != keptDate { keptSince = keptDate }
             if failed != rows.isEmpty { failed = rows.isEmpty }
+            failedFor = failed ? q : nil
             return
         }
+        if failed { failed = false }
         // The same list again (a revisit after a minute) changes nothing on screen, so it isn't set again.
         if decoded != rows { rows = decoded }
         loadedFor = q; loadedAt = Date(); fromDisk = false; missSince = nil
@@ -286,6 +306,13 @@ final class BrowseStore: ObservableObject {
     // What's on has changed: asked once its turn is over, so new rows never redraw a page in the middle of it, and however
     // lately it was asked before (an episode begun just after another ended was skipped by the minute's rule).
     static func onChanged() { changed = true; ask(after: 3) }
+    // Heard from again. A Watch with nothing to show asks at once and afresh, past the asks still waiting on a silence (20 s each);
+    // it stood empty until he pulled it down.
+    static func back() {
+        let home = BrowseStore.shared(.stremio), shelves = BrowseStore.discover(UserDefaults.standard.string(forKey: "watchKind") ?? "movie")
+        guard home.rows.isEmpty || shelves.rows.isEmpty else { ask(); return }
+        Task { async let lead: Void = home.loadHome(force: true); await shelves.load(force: true); await lead }
+    }
     static func ask(after: Double = 0) {
         guard task == nil else { return }
         task = Task {
@@ -414,6 +441,20 @@ struct CoverFallback: View {
 
 // A cover on its way: the app's own purple, with a soft light passing over it, so the row reads as loading rather than
 // as flat tiles. The title is already in the band under it.
+// An episode's still on its way: the show's own cover, cropped to the still's shape, so a row is never an empty box; the still
+// fades in over it. The plain wait only while there is no cover either.
+struct StillWait: View {
+    let show: String
+    @State private var had: TVImage?
+    var body: some View {
+        let u = URL(string: show)
+        ZStack {
+            CoverWait()
+            if let i = ImageStore.shared.cached(u) ?? had { Color.clear.overlay { Image(tv: i).resizable().scaledToFill() }.clipped() }
+        }
+        .task(id: show) { if had == nil, let u, ImageStore.shared.cached(u) == nil { had = await ImageStore.shared.load(u) } }
+    }
+}
 struct CoverWait: View {
     static let band = Color(hex: 0x3A3152)
     @Environment(\.accessibilityReduceMotion) private var still
@@ -439,7 +480,7 @@ struct MediaList: View {
     let source: MediaSource
     var body: some View {
         RowList(title: row.title) {
-            ForEach(row.items) { item in
+            ForEach(model.shelf(row).items) { item in
                 FlickRowBox(item: item, source: source, width: 50, label: { place in AnyView(
                     HStack(spacing: 12) {
                         Art(url: URL(string: item.art)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
@@ -482,8 +523,8 @@ struct BrowseColumn: View {
                 if part != .right { OpensSearchField().padding(.horizontal, 20) }
                 if store.rows.isEmpty && part != .right {
                     Group {
-                        if store.loading { VStack(spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf() } } }
-                        else if store.failed { ContentUnavailableView("Can’t reach the TV right now", systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                        if store.failed { ContentUnavailableView(TVModel.unreachedWord, systemImage: "wifi.exclamationmark", description: Text("Pull down to try again.")) }
+                        else if store.loading { VStack(spacing: 22) { ForEach(0..<3, id: \.self) { _ in PlaceholderShelf() } } }
                         else { ContentUnavailableView.search }
                     }
                     .frame(maxWidth: .infinity).padding(.top, 60)
@@ -495,7 +536,7 @@ struct BrowseColumn: View {
                         RowHeader(title: row.title, route: .media(row, store.source)).padding(.leading, 20)
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 10) {
-                                ForEach(row.items) { item in FlickCardButton(item: item, source: store.source, width: store.source.cardWidth) }
+                                ForEach(model.shelf(row).items) { item in FlickCardButton(item: item, source: store.source, width: store.source.cardWidth) }
                             }
                             .padding(.horizontal, 20)
                         }
@@ -584,6 +625,8 @@ struct FlickCardButton: View {
             // A show he's part way through (Continue watching's tiles carry how far): its episodes asked for as the tile
             // comes on screen, so its page opens on them rather than on grey rows.
             .onAppear { if source == .stremio, item.progress != nil { NextUp.prefetch(item) } }
+            // And again when the card turns to another episode where it stands.
+            .onChange(of: item.id) { if source == .stremio, item.progress != nil { NextUp.prefetch(item) } }
     }
 }
 final class FrameBox { var rect: CGRect?; var atSwell: CGRect? }

@@ -41,7 +41,12 @@ struct TitleRoute: Hashable { let id: UUID }
     var episodesEmpty = false
     var chosen: String?
     var failed: Set<String> = []
-    var startOver = false
+    // Start over, or "Resume instead": his choice here, until the TV has had it on and left it again (TVModel.leftOver).
+    private var chose: (over: Bool, at: Date)?
+    var startOver: Bool {
+        get { TVModel.current?.leftOver(cardItem, since: chose?.at ?? .distantPast) ?? chose?.over ?? false }
+        set { chose = (newValue, Date()) }
+    }
     var about: String?
     var note: (text: String, at: Date)?
     var showsAllStreams = false
@@ -66,10 +71,32 @@ struct TitleRoute: Hashable { let id: UUID }
     var playedKey: String { guard let r = ref else { return "" }; return r.imdb + "/" + (r.type == "series" ? video ?? "" : "") }
     var cardItem: MediaItem {
         guard let r = ref, r.type == "series", let e = episode else { return item }
-        let p = e.id == r.video ? item.progress : (ShelfSend.progress(MediaItem(title: item.title, subtitle: "", art: item.art, id: NextUp.link(r.imdb, e.id), kind: "series")))
+        let p = e.id == r.video ? item.progress : ShelfSend.progress(MediaItem(title: item.title, subtitle: "", art: item.art, id: NextUp.link(r.imdb, e.id), kind: "series"))
         return MediaItem(title: item.title, subtitle: "S\(e.season) E\(e.episode)", art: item.art, id: NextUp.link(r.imdb, e.id), kind: "series", progress: p)
     }
     var progress: Double? { ref == nil ? nil : ShelfSend.progress(cardItem) }
+    // The minute a spot stands for, for "Resumes at".
+    func resumeClock(_ p: Double) -> String? {
+        guard let total = whole else { return nil }
+        let s = Int(total * p)
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+    private var whole: Double? {
+        var total = Double(isSeries ? (episode?.runtime ?? 0) : 0) * 60
+        // A film has no runtime here, but its card says what's left ("85 min left"): the whole is that over what's left of
+        // it (pre-gate on r1: a film's line said "where you left off" under "85 min left").
+        // The card's own place goes with the card's own words, whatever has been read since.
+        if total <= 0, !isSeries, let was = item.progress ?? progress, was < 0.99, let m = item.shownSubtitle.range(of: #"(\d+) min left"#, options: .regularExpression),
+           let left = Double(item.shownSubtitle[m].split(separator: " ").first ?? "") { total = left * 60 / (1 - was) }
+        return total > 0 ? total : nil
+    }
+    // A film's line under its title. "50 min left" is the card's, from when it was listed; once the TV has been read since,
+    // the minutes go with "Resumes at" and the lip ("50 min left" stood over "Resumes at 30:04" of a hundred minutes).
+    var line: String {
+        let own = item.shownSubtitle
+        guard !isSeries, let was = item.progress, let p = progress, abs(p - was) > 0.001, let total = whole, let words = LeftRule.words(left: total * (1 - p), past: 0) else { return own }
+        return own.replacingOccurrences(of: #"\d+ min left"#, with: words, options: .regularExpression)
+    }
     var stream: StremioStream? { streams.first { $0.token == chosen } }
     var seasons: [Int] { Array(Set((meta?.episodes ?? []).map(\.season))).sorted { a, b in (a == 0 ? 1000 : a) < (b == 0 ? 1000 : b) } }
     var seasonEpisodes: [StremioEpisode] { (meta?.episodes ?? []).filter { $0.season == season }.sorted { $0.episode < $1.episode } }
@@ -179,17 +206,41 @@ struct TitleRoute: Hashable { let id: UUID }
         Task { await findStreams() }
     }
     // Chosen by his hand: the page opened on it (FlickTarget.chosen), a row here, the card's sideways swipe, or a throw from
-    // this page. The TV's episode no longer leads, whatever it goes on to, until he leaves the page or chooses again.
+    // this page. The TV's episode no longer leads, until the one he chose has been on and the TV has gone on from it (FollowRule).
     @ObservationIgnored private(set) var picked = false
     // The stream the page ticked by itself: another one ticked is his choice of this episode too.
     @ObservationIgnored private var ownTick: String?
     var tickedByHand: Bool { chosen != nil && chosen != ownTick }
+    // The page's episode has been on the TV since he chose it: seen here, or thrown from here and landed while he was elsewhere.
+    @ObservationIgnored private var hadOn = false
+    private var hasPlayed: Bool { hadOn || (sentToken != nil && RecentFlicks.shared.list.contains { $0.video == episode?.id && $0.at >= sentAt }) }
+    func sawOnTV(_ model: TVModel) {
+        if let m = meta, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id == episode?.id { hadOn = true }
+    }
+    // The episode the TV has gone on to, when the page is to go with it.
+    func nextOnTV(_ model: TVModel) -> StremioEpisode? {
+        guard let m = meta, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id != episode?.id,
+              FollowRule.follows(picked: picked, played: hasPlayed, throwing: thrownRow != nil, ticked: chosen != nil && chosen != ownTick && !(hasPlayed && chosen == sentToken)) else { return nil }
+        return e
+    }
+    // Its streams are had first, two seconds at most, and the page goes over whole (`listIn` has it look again then).
+    @ObservationIgnored private var listFor: String?
+    private(set) var listIn: String?
     func followTV(_ model: TVModel) {
-        guard !picked, chosen == nil || chosen == ownTick, let m = meta, sentToken == nil, let e = Self.episodeOnTV(item: item, meta: m, model: model), e.id != episode?.id else { return }
+        guard let e = nextOnTV(model) else { return }
+        if let r = ref, listIn != e.id, StreamCache.shared.inHand(type: r.type, imdb: r.imdb, video: e.id) == nil {
+            guard listFor != e.id else { return }
+            listFor = e.id
+            Task { _ = await StreamCache.shared.streams(type: r.type, imdb: r.imdb, video: e.id, again: false); self.listIn = e.id }
+            Task { try? await Task.sleep(nanoseconds: 2_000_000_000); if self.listFor == e.id { self.listIn = e.id } }
+            return
+        }
+        // Back to following: his choice has had its turn, and what the card said of its throw goes with it.
+        sentToken = nil; playedAt = nil; picked = false; hadOn = false
         move(to: e)
     }
     func choose(_ e: StremioEpisode) {
-        picked = true; acts += 1; thrownRow = nil
+        picked = true; acts += 1; thrownRow = nil; hadOn = false
         move(to: e)
     }
     // An episode thrown from its own row, until the TV has it; and what he has chosen or thrown on the page itself, counted, so
@@ -205,13 +256,16 @@ struct TitleRoute: Hashable { let id: UUID }
         let shown = season
         move(to: e)
         if listOpen { season = shown }
-        sentToken = token; sentAt = since; playedAt = Date()
+        sentToken = token; sentAt = since; playedAt = Date(); hadOn = true
         note = nil; failedAt = .distantPast
     }
     private func move(to e: StremioEpisode) {
         guard e.id != episode?.id else { return }
-        episode = e; season = e.season; startOver = false
-        streams = []; chosen = nil; failed = []
+        episode = e; season = e.season; chose = nil
+        chosen = nil; failed = []; listFor = nil
+        // In hand, its streams are this step's too: found a turn later, "Finding streams…" was drawn over the first of them.
+        if let r = ref, let v = video, let l = StreamCache.shared.inHand(type: r.type, imdb: r.imdb, video: v) { finding = false; noStreams = false; streamsUnreachable = false; set(l); return }
+        streams = []
         Task { await findStreams() }
     }
     func findStreams(again: Bool = false) async {
@@ -223,6 +277,13 @@ struct TitleRoute: Hashable { let id: UUID }
         finding = false
         // No answer at all (the Mac or the launcher's link out of reach) is said apart from an answer with nothing in it.
         if let l, !l.isEmpty { set(l) } else { noStreams = true; streamsUnreachable = l == nil }
+    }
+    // The TV back in reach: what the page said of that goes with the lip's words and the keys, and what couldn't be asked for is
+    // asked for. "Can’t reach the TV" stood on under a lip with the episode playing, and "Couldn’t get streams" for good.
+    func backInReach(_ model: TVModel) {
+        if note?.text == TVModel.unreachedWord { withAnimation(.easeOut(duration: 0.2)) { note = nil } }
+        if isSeries, meta == nil, episodesFailed, !episodesEmpty { Task { await loadEpisodes(model) } }
+        else if noStreams, streamsUnreachable { Task { await findStreams(again: true) } }
     }
     private func set(_ l: [StremioStream]) {
         // One frame, no stagger: the list is laid out whole.
@@ -257,13 +318,24 @@ struct TitlePage: View {
                         // The card's side ends at the fold, the words begin after it: nothing sits across the hinge.
                         .frame(width: g.size.width * 0.5)
                         .zIndex(1)
-                        words {
-                            VStack(alignment: .leading, spacing: 0) {
-                                // The 20 pt that stood here are the header's own now (NoteRoom).
-                                header
-                                details()
+                        // Open flat the name stays at the top of its pane, the list going under it, and the pane begins clear of
+                        // the fold, where Watch's right one does. Folded on its side there is no height to spare for that.
+                        if g.size.height >= 480 {
+                            VStack(spacing: 0) {
+                                header.padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 4)
+                                // The room at the sides is the list's own: the chosen row's edge runs 10 pt past the words.
+                                words(0) { details().padding(.horizontal, 14).padding(.bottom, 24) }
                             }
-                            .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+                            .padding(.leading, max(10, Self.pastFold - 14 - g.size.width * 0.5)).padding(.trailing, 6)
+                        } else {
+                            words(1) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    // The 20 pt that stood here are the header's own now (NoteRoom).
+                                    header
+                                    details()
+                                }
+                                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+                            }
                         }
                     }
                 } else if g.size.width >= 560 {
@@ -277,7 +349,8 @@ struct TitlePage: View {
                         HStack(alignment: .top, spacing: 20) {
                             // On the page's own left line, with Back, "Resumes at" and "Streams" (20 pt): left to take half
                             // the row, it stood centred in that half, 31 pt further in (r37).
-                            card(maxH: g.size.height * 0.56, maxW: g.size.width * 0.4)
+                            // Half the page, no more: at 0.56 the third stream lay half behind the tab bar.
+                            card(maxH: g.size.height * 0.5, maxW: g.size.width * 0.4)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .zIndex(1)
                             VStack(alignment: .leading, spacing: 6) {
@@ -288,11 +361,15 @@ struct TitlePage: View {
                                 if let a = aboutWords { Blurb(text: a, lines: 5).id(a).transition(Arrives.transition) }
                             }
                             .animation(Arrives.fade, value: aboutWords)
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            // "Resumes at" and Start over stand at the card's foot, in the room beside it: under the card they
+                            // took a stream's place, and that side was empty below the words.
+                            .padding(.bottom, 56)
+                            .frame(maxWidth: .infinity, minHeight: Self.cardSize(wide: wideArt, mint: st.target.source == .mint, maxH: g.size.height * 0.5, maxW: g.size.width * 0.4).height, alignment: .topLeading)
+                            .overlay(alignment: .bottomLeading) { resumeLine(beside: true).padding(.bottom, 6) }
                         }
-                        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 14)
+                        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 8)
                         .zIndex(1)
-                        words { details(about: false).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
+                        words(2) { details(beside: true).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -301,7 +378,7 @@ struct TitlePage: View {
                             // The header keeps two lines under the title (NoteRoom): some of that is taken back here.
                             .padding(.top, 8).padding(.bottom, 10)
                             .zIndex(1)
-                        words { details().padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
+                        words(3) { details().padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24) }
                     }
                 }
             }
@@ -316,6 +393,7 @@ struct TitlePage: View {
             model.titleGrounds.append(.init(id: groundID, tab: model.tab, art: st.item.art))
         }
         .onDisappear {
+            moves.on = false
             model.titleGrounds.removeAll { $0.id == groundID }
             if Hand.shared.lifted?.carry === carry { Hand.shared.lifted = nil }
         }
@@ -345,6 +423,7 @@ struct TitlePage: View {
         // Put off while he has the card or the episodes open (follow), and done once he has let go of both.
         // (The card back at rest asks too: CardTouch.)
         .onChange(of: choosingEpisode) { _, open in if !open { follow() } }
+        .onChange(of: st.listIn) { _, _ in follow() }
         // What his hand can hold here, built once ahead of the first touch, the page long settled (Hand.warm).
         .task(id: st.streams.isEmpty) {
             try? await Task.sleep(nanoseconds: 900_000_000)
@@ -385,6 +464,7 @@ struct TitlePage: View {
             else { st.failedAt = .distantPast }
             st.letGo += 1
         }
+        .onChange(of: TVModel.tvOut(model)) { _, out in if !out { st.backInReach(model) } }
         .onChange(of: model.starting) { was, now in goOver(now ?? was.flatMap { $0.token == model.landedToken ? $0 : nil }) }
         .onChange(of: st.chosen) { _, _ in readyTick() }
         .onChange(of: model.starting?.failed) { _, f in
@@ -400,7 +480,7 @@ struct TitlePage: View {
                 // key is the one thing to do about it (FailWords). What the page said of an earlier throw goes too.
                 // Tailscale is named only when it is the reason: the Mac's address is on the tailnet and this phone has no
                 // way onto it now. At home with the Mac down it was wrong advice (warden, 12-23).
-                if let w = FailWords.page(unreached: why == TVModel.unreachedWord, tailscaleMissing: Tailnet.missing) { st.say(w) }
+                if let w = FailWords.page(unreached: why == TVModel.unreachedWord && model.starting?.unheard == true, tailscaleMissing: Tailnet.missing) { st.say(w) }
                 else if st.note != nil { withAnimation(.easeOut(duration: 0.2)) { st.note = nil } }
                 st.failedAt = Date()
                 return
@@ -427,7 +507,7 @@ struct TitlePage: View {
         Task { @MainActor in
             while true {
                 await Hand.shared.free()
-                if carry.phase == .rest { break }
+                if carry.phase == .rest, !moves.on { break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             if st.thrownRow == e { st.thrownRow = nil }
@@ -442,9 +522,12 @@ struct TitlePage: View {
     }
     // The moment between the TV taking it and the page going over: the card keeps what it says, or with the episode before it on
     // the TV, "Playing on the TV" dipped toward "Flick up to play" and came back.
-    var goingOver: Bool { st.thrownRow.map { e in model.starting.map { $0.played && isOf(e, $0) } ?? false } ?? false }
+    // The same as the TV goes on by itself: the page hears of it a turn after the reading that says so.
+    var goingOver: Bool { (!choosingEpisode && carry.phase == .rest && wore.onTV && st.nextOnTV(model) != nil) || rowGoing }
+    var rowGoing: Bool { st.thrownRow.map { e in model.starting.map { $0.played && isOf(e, $0) } ?? false } ?? false }
     // The page's words, under the card or beside it.
-    func words<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+    // `way`: which of the page's ways of laying out this is. Each has a scroll of its own.
+    func words<C: View>(_ way: Int, @ViewBuilder _ content: () -> C) -> some View {
         let page = content()
         return ScrollViewReader { sp in
             ScrollView { page }
@@ -452,6 +535,15 @@ struct TitlePage: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .modifier(SoftTop())
                 .modifier(ToTop(ask: topAsked))
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, h in laidOut(way); moves.tall = h; if !choosingEpisode { moves.shut = h } }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y.rounded() } action: { _, y in laidOut(way); moves.at = y }
+                .onAppear { laidOut(way); if moves.lost { putBack(sp, way) } }
+                .onScrollPhaseChange { _, p in
+                    if p == .tracking || p == .interacting { moves.touched = Date() }
+                    guard moves.on != (p != .idle) else { return }
+                    moves.on = p != .idle
+                    if !moves.on { follow() }
+                }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { listRoom.rect = $0 }
                 // Where the page's words stop being seen: the tab bar's top, open upright.
                 .onGeometryChange(for: CGRect.self) { g in var r = g.frame(in: .global); r.size.height -= g.safeAreaInsets.bottom; return r } action: { seen.rect = $0 }
@@ -478,22 +570,25 @@ struct TitlePage: View {
                 // The list opens on the episode he's on: a long season opened on its first, and he scrolled to where he is.
                 .onChange(of: choosingEpisode) { _, open in
                     guard open else { return }
-                    let rows = st.seasonEpisodes
-                    guard let i = rows.firstIndex(where: { $0.id == st.episode?.id }) else { return }
                     Task { @MainActor in
-                        // A frame on, so the rows it goes to are laid out.
-                        try? await Task.sleep(nanoseconds: 50_000_000)
-                        guard choosingEpisode, let page = seen.rect, let head = chooserRow.rect else { return }
-                        // In sight already with the one after it, under the seasons: nothing moves.
-                        let first = head.maxY + 8 + Self.seasonsHeight
-                        if first + Self.episodeHeight * CGFloat(min(i + 2, rows.count)) <= page.maxY { return }
-                        // On whole rows, as the streams land: the row before the top one wholly out, the top one's words clear
-                        // of the soft edge. His own leads and the next stands under it; with room for three, the one before too.
-                        let gap: CGFloat = 14, room = max(listRoom.rect?.height ?? 0, page.height)
-                        let top = rows[max(0, page.height >= gap + Self.episodeHeight * 3 ? i - 1 : i)]
-                        withAnimation(.snappy(duration: 0.35)) { sp.scrollTo(top.id, anchor: UnitPoint(x: 0.5, y: min(0.5, gap / max(1, room - Self.episodeHeight)))) }
+                        // Once the page has the rows in its height; then until it has begun to go, once. The scroll under it
+                        // still ends where it did for a moment after that: a page at its end already (no streams, or scrolled a
+                        // little) had nowhere to go, the order was dropped, and the season stood at its first (r22, 3 of 32
+                        // openings). A finger on the page meanwhile has the say.
+                        let from = Date(), grown = moves.shut + CGFloat(st.seasonEpisodes.count) * EpisodeFace.height * 0.9
+                        repeat { try? await Task.sleep(nanoseconds: 16_000_000) } while moves.tall < grown && from.timeIntervalSinceNow > -1
+                        let stood = moves.at; var asked = 0
+                        moves.start = rowsStart
+                        while choosingEpisode, moves.touched < from, moves.at == stood, asked < 15 {
+                            guard landOnRows(sp) else { break }
+                            asked += 1
+                            try? await Task.sleep(nanoseconds: 60_000_000)
+                        }
+                        HandLog.note(String(format: "the list opens: asked %d times in %.0f ms, the page %.0f high, %.0f before, from %.0f to %.0f%@", asked, -from.timeIntervalSinceNow * 1000, moves.tall, moves.shut, stood, moves.at, moves.touched < from ? "" : ", a finger on it"))
                     }
                 }
+                // Another season, from its header held at the top: from its own first row, or his episode when it is in it.
+                .onChange(of: st.season) { _, _ in if choosingEpisode, let head = chooserRow.rect, let list = listRoom.rect, head.minY < list.minY + 30 { landOnRows(sp, moving: false) } }
                 // The build's film of an episode's row thrown from this page ("-openEpisodes YES", under a pose): the episodes
                 // opened as his tap opens them, and the second one brought where a finger can take it. The list is closed
                 // when the page opens, so the row was never there to throw (r33: "no card position for pagerow-throw").
@@ -515,6 +610,59 @@ struct TitlePage: View {
                 }
         }
     }
+    // Where the rows begin in the page, while the header over them is in its own place.
+    private var rowsStart: CGFloat? {
+        guard let head = chooserRow.rect, let list = listRoom.rect, head.minY > list.minY + HeldAtTop.top + 1 else { return nil }
+        return head.maxY + 8 - list.minY + moves.at
+    }
+    // Laid out another way, with the list open: where it stood is kept from the scroll that goes, before the new one says a word.
+    private func laidOut(_ way: Int) {
+        guard moves.way != way else { return }
+        if let was = moves.way {
+            HandLog.note("the page is laid out anew, \(was) to \(way)\(choosingEpisode ? ", its list open at \(Int(moves.at))" : "")")
+            if choosingEpisode, !moves.lost {
+                moves.lost = true
+                moves.row = moves.start.flatMap { ListPlace.row(at: moves.at, start: $0, held: Self.heldRoom, height: EpisodeFace.height, count: st.seasonEpisodes.count) }
+            }
+            moves.tall = 0; moves.start = nil
+        }
+        moves.way = way
+    }
+    // And put back there, at once: the row that stood under the header, or his own episode if none did.
+    private func putBack(_ sp: ScrollViewProxy, _ way: Int) {
+        Task { @MainActor in
+            let from = Date(), rows = st.seasonEpisodes, all = CGFloat(rows.count) * EpisodeFace.height
+            repeat { try? await Task.sleep(nanoseconds: 16_000_000) } while moves.tall < all && from.timeIntervalSinceNow > -1
+            // Laid out yet another way meanwhile: that one puts it back.
+            guard moves.way == way else { return }
+            defer { moves.lost = false; moves.row = nil }
+            guard choosingEpisode, moves.touched < from, !rows.isEmpty else { return }
+            moves.start = rowsStart
+            guard let i = moves.row, let start = moves.start, let room = listRoom.rect?.height else { landOnRows(sp); return }
+            let to = ListPlace.offset(row: min(i, rows.count - 1), start: start, held: Self.heldRoom, height: EpisodeFace.height)
+            var t = Transaction(), asked = 0; t.disablesAnimations = true
+            while choosingEpisode, moves.way == way, moves.touched < from, abs(moves.at - to) > EpisodeFace.height / 2, asked < 15 {
+                withTransaction(t) { sp.scrollTo(rows[min(i, rows.count - 1)].id, anchor: UnitPoint(x: 0.5, y: min(0.9, Self.heldRoom / max(1, room - EpisodeFace.height)))) }
+                asked += 1
+                try? await Task.sleep(nanoseconds: 60_000_000)
+            }
+            HandLog.note("the list put back on row \(i + 1): asked \(asked) times, wanted \(Int(to)), at \(Int(moves.at))")
+        }
+    }
+    // On whole rows under the held header, as the streams land: his own episode leads and the next stands under it; with room for
+    // three, the one before it too. In sight already with the one after it, nothing moves.
+    // False: there is nothing to go to, or no need.
+    @discardableResult private func landOnRows(_ sp: ScrollViewProxy, moving: Bool = true) -> Bool {
+        let rows = st.seasonEpisodes
+        guard choosingEpisode, !rows.isEmpty, let page = seen.rect, let head = chooserRow.rect else { return false }
+        let i = rows.firstIndex { $0.id == st.episode?.id } ?? 0
+        if moving, head.maxY + 8 + EpisodeFace.height * CGFloat(min(i + 2, rows.count)) <= page.maxY { return false }
+        let room = max(listRoom.rect?.height ?? 0, page.height), at = Self.heldRoom
+        let top = rows[max(0, page.height >= at + EpisodeFace.height * 3 ? i - 1 : i)]
+        let go = { sp.scrollTo(top.id, anchor: UnitPoint(x: 0.5, y: min(0.9, at / max(1, room - EpisodeFace.height)))) }
+        if moving { withAnimation(.snappy(duration: 0.35)) { go() } } else { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { go() } }
+        return true
+    }
     // Where the ticked stream's row is, and what of the page is in sight; kept without drawing anything.
     @State private var tickedRow = FrameBox()
     // The list's own frame, whole (what scrollTo measures in).
@@ -522,15 +670,13 @@ struct TitlePage: View {
     @State private var seen = FrameBox()
     // The row that opens and closes the episodes, and the sizes of what comes under it.
     @State private var chooserRow = FrameBox()
-    static let seasonsHeight: CGFloat = 48, episodeHeight: CGFloat = 96
     // What the card's pill says for a start that failed, read off the start itself: kept by the page a step later, the pill
     // showed the last failure's word first ("Didn’t start" for 0.15 s before "Can’t reach the TV": gate A on r33).
     static func failWord(_ s: TVModel.Starting?) -> String {
         switch s?.againWhy {
         case nil, TVModel.coveredWord: return "Didn’t start"
         case TVModel.lostWord: return "Didn’t reach the TV"
-        case TVModel.unreachedWord: return "Can’t reach the TV"
-        // The lip's own reason: "The TV isn’t answering" there and "Can’t reach the TV" here was two answers to one throw.
+        // The lip's own reason.
         case let why?: return why
         }
     }
@@ -539,11 +685,12 @@ struct TitlePage: View {
     // The card's corner, here and in his hand (HandOverlay), so it keeps its shape as it lifts.
     static let cardRadius: CGFloat = 16
     var wideArt: Bool { st.item.isYouTube || st.target.send != nil || st.item.kind == "link" }
+    static func cardSize(wide: Bool, mint: Bool, maxH: CGFloat, maxW: CGFloat) -> CGSize {
+        let aspect: CGFloat = wide ? 16.0 / 9 : mint ? 1 : 2.0 / 3
+        return maxH * aspect > maxW ? CGSize(width: maxW, height: maxW / aspect) : CGSize(width: maxH * aspect, height: maxH)
+    }
     func card(maxH: CGFloat, maxW: CGFloat) -> some View {
-        let aspect: CGFloat = wideArt ? 16.0 / 9 : st.target.source == .mint ? 1 : 2.0 / 3
-        var h = maxH
-        var w = h * aspect
-        if w > maxW { w = maxW; h = w / aspect }
+        let size = Self.cardSize(wide: wideArt, mint: st.target.source == .mint, maxH: maxH, maxW: maxW), w = size.width, h = size.height
         return ZStack(alignment: .bottom) {
             Group {
                 if let i = st.target.image { i.resizable().scaledToFill() }
@@ -610,17 +757,19 @@ struct TitlePage: View {
     // The closed list, unseen, for the two frames in which the page goes to its top: taken away from under a page scrolled down
     // through it, the page was past its own end, came up empty and settled back with a bounce (folded, 0.25 s).
     @State private var listLeaving = false
+    // Whether the page is moving, when a finger was last on it, how high it is, now and without its episodes, and how far down
+    // it stands; kept without drawing anything.
+    private final class PageMoves { var on = false, touched = Date.distantPast, tall: CGFloat = 0, shut: CGFloat = 0, at: CGFloat = 0, way: Int?, start: CGFloat?, lost = false, row: Int? }
     // Counted up to send the page to its top (ToTop).
     @State private var topAsked = 0
     // The list closes, by a pick or by its own row, and the page goes back to its top in the same move: left where the list had
     // been, it rested part-way down, the show's name cut in half through the whole start. All at once, and what it had pushed
     // down fades in where it stands: slid back up through a season's rows, the row's words left their row and "Streams"
     // crossed its own list for a quarter of a second.
-    // `with`: what is chosen, in the same change, so nothing of it animates the move either. "Resumes at" goes in it too, for an
-    // episode without one: closed on its own a moment later, it drew the row and the streams up once more.
+    // `with`: what is chosen, in the same change, so nothing of it animates the move either.
     private func closeEpisodes(with choice: () -> Void = {}) {
         var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { choosingEpisode = false; listLeaving = true; underShows = false; topAsked += 1; choice(); if !resumeWanted { resumeHeld = false } }
+        withTransaction(t) { choosingEpisode = false; listLeaving = true; underShows = false; topAsked += 1; choice() }
         Task { @MainActor in try? await Task.sleep(nanoseconds: 35_000_000); listLeaving = false; underShows = true }
     }
     @State private var wore = CardFace()
@@ -687,7 +836,8 @@ struct TitlePage: View {
         // What the card does, said once on it: the ticked stream row under it already names the stream, and a pill with
         // the stream on the card read as a button that did nothing (designer audit, 12-09).
         if st.stream != nil || (!st.noStreams && !(st.isSeries && st.meta == nil)) { return ("Flick up to play", "arrow.up") }
-        if st.noStreams { return ("No streams", nil) }
+        // Nor is a TV or Mac out of reach: "No streams" said the add-ons had none, over a list saying why they couldn't be asked.
+        if st.noStreams { return st.streamsUnreachable ? nil : ("No streams", nil) }
         // Episodes that didn't come are said once, by the Episodes row under the card with its Try Again: said on the
         // card as well, "Couldn't load" sat over "Couldn't get the episodes" (designer gate on polish-1127).
         if st.isSeries && st.meta == nil { return st.episodesFailed ? nil : ("Finding episodes…", nil) }
@@ -739,61 +889,36 @@ struct TitlePage: View {
     // Where the flick will start, said under the card with Start over as a real key (12-16 reviews, all three: a "▶ Resume"
     // pill on the card looked like Play and, tapped on the card's foot, silently switched to Start over).
     var resumeWanted: Bool {
-        guard let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil) else { return false }
-        // Never come or gone over an open list of episodes: it would move the rows under his finger.
-        return !playsHere && (resumeHeld || !choosingEpisode)
+        guard let p = st.progress, SpotRule.resumes(p), !(st.isSeries && st.meta == nil) else { return false }
+        return !playsHere && !goingOver
     }
-    // The line going: faded where it is, its room kept until the chip has said "Playing on the TV", then closed on a
-    // spring (gate A on r7, blocker D: the line vanished, the streams jumped up 20 pt, the light stopped and the chip
-    // swapped, all in one frame, the moment the flick worked).
-    // 12-23 (gate A on r32, H1): the line's room is held by a state that is already true in the update where it stops
-    // being wanted (`resumeHeld`, set while it shows), and let go only by its own close. It was held by a flag set in
-    // onChange, one update after `wanted` had gone false, so the line was removed, put back and removed again: the
-    // streams hopped up 50 pt, slid back through the fading words and rose again as the flick landed, in every posture.
-    @State private var resumeHeld = false
-    @State private var resumeWords = ""
-    @ViewBuilder var resumeLine: some View {
+    // Drawn where there is a line already, so it comes and goes by its fade alone and nothing on the page moves for it: at the
+    // card's foot beside it (open upright), else on the "Streams" line. It had a line of its own over the episodes and the
+    // streams, and a film left on the TV pushed every row down as it came (r21, folded 204.25 s).
+    func resumeLine(beside: Bool) -> some View {
         let wanted = resumeWanted
-        Group {
-            if wanted || resumeHeld {
-                let words = wanted ? (st.startOver ? "Plays from the start" : "Resumes" + (st.progress.flatMap(resumeClock).map { " at " + $0 } ?? " where you left off")) : resumeWords
-                HStack(spacing: 8) {
-                    // Two lines where one is too short for it (folded on its side, "Plays from the start" beside "Resume instead").
-                    WordsInTurn(text: words) { Text($0).lineLimit(2).minimumScaleFactor(0.85) }
-                    Spacer(minLength: 8)
-                    Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
-                        WordsInTurn(text: st.startOver ? "Resume instead" : "Start over", alignment: .trailing) {
-                            Text($0).font(.subheadline.weight(.semibold)).foregroundStyle(TVLook.accent)
-                                .lineLimit(2).multilineTextAlignment(.trailing).minimumScaleFactor(0.85)
-                        }
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+        return HStack(spacing: 8) {
+            if wanted {
+                if !beside { Spacer(minLength: 0) }
+                // On the "Streams" line both say it shorter: folded, the long words broke in two and "Resume instead" lost its end.
+                WordsInTurn(text: st.startOver ? (beside ? "Plays from the start" : "From the start") : "Resumes" + (st.progress.flatMap(st.resumeClock).map { " at " + $0 } ?? " where you left off"), alignment: beside ? .leading : .trailing) { w in
+                    if beside { Text(w).lineLimit(2).minimumScaleFactor(0.85) }
+                    else { ViewThatFits(in: .horizontal) { Text(w).lineLimit(1); Text(w).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8) } }
                 }
-                .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.75))
-                .padding(.bottom, 6)
-                .opacity(wanted ? 1 : 0)
-                .allowsHitTesting(wanted)
-                .animation(.easeOut(duration: 0.25), value: wanted)
-                .onAppear { if wanted { resumeWords = words; resumeHeld = true } }
-                .onChange(of: words) { _, w in if wanted { resumeWords = w } }
-                .transition(.opacity)
+                if beside { Spacer(minLength: 8) }
+                Button { model.tick(); withAnimation(.easeOut(duration: 0.2)) { st.startOver.toggle() } } label: {
+                    WordsInTurn(text: st.startOver ? (beside ? "Resume instead" : "Resume") : "Start over", alignment: .trailing) {
+                        Text($0).font(.body.weight(.semibold)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                    }
+                        .padding(.horizontal, beside ? 18 : 14).frame(minHeight: 44).contentShape(Capsule())
+                }
+                // A key that looks like one, in the app's glass: it was a bare word in the page's smallest type.
+                .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Capsule())
             }
         }
-        .onChange(of: wanted) { was, now in
-            if now { resumeHeld = true; return }
-            guard was else { return }
-            // Its room closes once its fade is done, on a spring: closed in the same move as the fade (a frame after it),
-            // the "Streams" heading slid up across the fading "Resumes at …" (gate B on r29b, folded 30.517-30.633 s); faded,
-            // then resting 0.4 s, then closing, the page settled twice (gate B on r18, 24.7-25.78 s). Never all in one frame,
-            // as before r7 (blocker D).
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                // (An open list of episodes closes it with itself.)
-                guard !resumeWanted, !choosingEpisode else { return }
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.92)) { resumeHeld = false }
-            }
-        }
+        .font(.body.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+        .transition(.opacity)
+        .animation(.easeOut(duration: 0.25), value: wanted)
     }
     func chipText(_ t: String, icon: String?, lit: Bool) -> some View {
         HStack(spacing: 5) {
@@ -804,16 +929,6 @@ struct TitlePage: View {
         .padding(.horizontal, 10).frame(height: 30)
         .foregroundStyle(lit ? .black : .white)
         .background(lit ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.black.opacity(0.62)), in: Capsule())
-    }
-    func resumeClock(_ p: Double) -> String? {
-        var total = Double(st.isSeries ? (st.episode?.runtime ?? 0) : 0) * 60
-        // A film has no runtime here, but its card says what's left ("85 min left"): the whole is that over what's left of
-        // it (pre-gate on r1: a film's line said "where you left off" under "85 min left").
-        if total <= 0, !st.isSeries, p < 0.99, let m = st.item.shownSubtitle.range(of: #"(\d+) min left"#, options: .regularExpression),
-           let left = Double(st.item.shownSubtitle[m].split(separator: " ").first ?? "") { total = left * 60 / (1 - p) }
-        guard total > 0 else { return nil }
-        let s = Int(total * p)
-        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
     func touchDown() {
         // In his hand the card is drawn by the window's layer, over the lip it goes toward, from the first moment: the
@@ -892,7 +1007,7 @@ struct TitlePage: View {
             } else if st.noStreams || (st.isSeries && st.meta == nil && st.episodesFailed) {
                 FlickAttempt.released("refused", v: v)
                 carry.springHome(v)
-                st.say(st.noStreams ? "No streams to play" : "Couldn’t get the episodes")
+                st.say(st.noStreams ? (st.streamsUnreachable ? TVModel.unreachedWord : "No streams to play") : "Couldn’t get the episodes")
                 return
             } else {
                 // Thrown before the list came: it goes now and the Mac picks the stream (the last used, else the best),
@@ -971,7 +1086,7 @@ struct TitlePage: View {
         var parts: [String] = []
         let n = st.seasons.filter { $0 > 0 }.count
         if st.isSeries, n > 0 { parts.append(n == 1 ? "1 season" : "\(n) seasons") }
-        let sub = st.item.shownSubtitle
+        let sub = st.line
         if !sub.isEmpty, !st.isSeries { parts.append(sub) }
         return parts.joined(separator: " · ")
     }
@@ -1032,8 +1147,11 @@ struct TitlePage: View {
     // The TV gone on to its next episode by itself: a show's page nobody has chosen on goes with it, but never under his
     // hand. With the card in it, the next flick would have sent another episode than the one he picked up; with the list of
     // episodes open, it jumped to the TV's season and closed as he read it.
-    var following: Bool { !choosingEpisode && carry.phase == .rest }
+    // Nor under a finger moving the page: a long drag had its episode and its streams exchanged as they went by.
+    var following: Bool { FollowRule.may(listOpen: choosingEpisode, held: carry.phase != .rest, moving: moves.on) }
+    @State private var moves = PageMoves()
     func follow() {
+        st.sawOnTV(model)
         guard following else { return }
         if let l = Hand.shared.lifted, l.carry !== carry { return }
         st.followTV(model)
@@ -1046,10 +1164,9 @@ struct TitlePage: View {
         if let a = st.about ?? st.item.about, !a.isEmpty { return a }
         return nil
     }
-    // `about` false where the page shows it beside the card (open upright): never the same words twice.
-    @ViewBuilder func details(about: Bool = true) -> some View {
+    // `beside`: the page shows About and "Resumes at" beside the card (open upright): never the same words twice.
+    @ViewBuilder func details(beside: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            resumeLine
             // A show: which episode the card carries, and the way to another, first under the card (12-16 reviews: the
             // episodes sat under the whole stream list, and nothing said the card's episode could change). It opens the
             // seasons and episodes in place; a pick closes it.
@@ -1065,14 +1182,23 @@ struct TitlePage: View {
                 if st.ref != nil {
                     // A show whose episodes didn't come shows that here, under its right name: "Streams" over "Couldn't get
                     // the episodes" read wrong (later list 11-26).
-                    SectionTitle(episodesOut ? "Episodes" : "Streams")
+                    // Beside it, where the flick starts (resumeLine): the line is as high with it as without, its words where
+                    // every other heading has them.
+                    if beside { SectionTitle(episodesOut ? "Episodes" : "Streams") }
+                    else {
+                        HStack(spacing: 8) {
+                            Text(episodesOut ? "Episodes" : "Streams").font(.system(size: 22, weight: .bold)).fixedSize().accessibilityAddTraits(.isHeader)
+                            resumeLine(beside: false).frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        .frame(minHeight: 44).padding(.top, st.isSeries ? -9 : 0).padding(.bottom, 3)
+                    }
                     // The list comes in where it stands (Arrives): it took the waiting line's place whole, in one frame, a
                     // moment after the page's slide (stab films: open-show upright 12.68-12.72 s, folded 13.57-13.62 s, flat
                     // 20.365-20.395 s).
                     Group { streamList }.animation(Arrives.fade, value: st.streams.isEmpty)
                 }
 
-                if about, let a = aboutWords {
+                if !beside, let a = aboutWords {
                     SectionTitle("About").padding(.top, 24).id("about")
                     Group { Blurb(text: a).id(a).transition(Arrives.transition) }.animation(Arrives.fade, value: a)
                 }
@@ -1099,8 +1225,8 @@ struct TitlePage: View {
                          : st.isSeries && st.meta == nil ? "Finding episodes…" : st.video == nil ? "Choose an episode" : "Finding streams…")
                         .font(.system(size: 17, weight: failed ? .semibold : .regular)).foregroundStyle(failed ? .primary : .secondary)
                     if failed {
-                        Text(noEpisodes ? (st.episodesEmpty ? "No episodes are listed for this show." : "Can’t reach the TV right now.")
-                             : st.streamsUnreachable ? "Can’t reach the TV right now." : "None of your add-ons has this one.").font(.system(size: 15)).foregroundStyle(.secondary)
+                        Text(noEpisodes ? (st.episodesEmpty ? "No episodes are listed for this show." : TVModel.unreachedWord)
+                             : st.streamsUnreachable ? TVModel.unreachedWord : "None of your add-ons has this one.").font(.system(size: 15)).foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 8)
@@ -1175,58 +1301,83 @@ struct TitlePage: View {
         return StreamRow.height * rows + 8 * (rows - 1) + (n > 5 ? 8 + 48 : 0)
     }
     // MARK: episodes
+    // The way to the episodes, and, open, the list's own header: the seasons and the close key in the same row, held at the top
+    // while the rows go under it. Seasons and closer were rows of the list and scrolled away with it.
     @ViewBuilder var episodeChooser: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { model.tick(); if choosingEpisode { closeEpisodes() } else { withAnimation(.snappy(duration: 0.28)) { choosingEpisode = true } } } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "list.bullet").font(.system(size: 15, weight: .semibold)).foregroundStyle(TVLook.accent).frame(width: 22)
-                    // The episode itself is named under the title already: this row is the way to another one (pre-gate on r1:
-                    // "EPISODE · S2 E3" repeated the line above it).
-                    Text(choosingEpisode ? "Choose an episode" : "Other episodes").font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                        // The words change at once: faded, the two were printed over each other as the list opened. Only the
-                        // words: with no animation at all they went to where their row was going ahead of it.
-                        .contentTransition(.identity)
-                    Spacer(minLength: 8)
-                    // A chevron, not a word: "Other epis…" was cut sideways beside "Change" (gate B on r2).
-                    Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(TVLook.accent)
-                        .rotationEffect(.degrees(choosingEpisode ? 180 : 0))
+            ZStack {
+                if choosingEpisode {
+                    HStack(spacing: 4) {
+                        SeasonPivot(seasons: st.seasons, selected: seasonShown, size: 20).modifier(SeasonSwipeRows(seasons: st.seasons, season: seasonShown, header: true))
+                        Button(role: .close) { model.tick(); closeEpisodes() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                            .buttonStyle(.plain).accessibilityLabel("Close episodes")
+                    }
+                    .padding(.leading, 14).padding(.trailing, 6)
+                } else {
+                    Button { model.tick(); withAnimation(.snappy(duration: 0.28)) { choosingEpisode = true } } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "list.bullet").font(.system(size: 15, weight: .semibold)).foregroundStyle(TVLook.accent).frame(width: 22)
+                            // The episode itself is named under the title already: this row is the way to another one (pre-gate on r1:
+                            // "EPISODE · S2 E3" repeated the line above it).
+                            Text("Episodes").font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(TVLook.accent)
+                        }
+                        .padding(.horizontal, 14).frame(maxHeight: .infinity).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows the seasons and episodes")
                 }
-                .padding(.horizontal, 14).frame(minHeight: 56).contentShape(Rectangle())
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .buttonStyle(.plain)
+            // The words change at once: faded, the two were printed over each other as the list opened.
+            .transaction { $0.animation = nil }
+            .frame(height: Self.chooserHeight)
+            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { chooserRow.rect = $0 }
-            .accessibilityHint(choosingEpisode ? "Closes the episode list" : "Shows the seasons and episodes")
+            // Held under the list's soft edge while its rows are in sight, and off with the last of them.
+            .modifier(HeldAtTop(on: choosingEpisode, length: CGFloat(st.seasonEpisodes.count) * EpisodeFace.height + 8))
+            .zIndex(1)
             if choosingEpisode || listLeaving {
                 VStack(alignment: .leading, spacing: 0) {
-                    seasonStrip.padding(.bottom, 8)
-                    ForEach(st.seasonEpisodes) { e in episodeRow(e) }
+                    ForEach(st.seasonEpisodes) { e in episodeRow(e).modifier(UnderHeld(on: choosingEpisode)) }
                 }
+                .modifier(SeasonSwipeRows(seasons: st.seasons, season: seasonShown))
                 .opacity(choosingEpisode ? 1 : 0).allowsHitTesting(choosingEpisode).accessibilityHidden(!choosingEpisode)
                 // A fade in its place: slid in from above, a season's height of rows crossed the words over it.
                 .transition(.opacity)
             }
         }
     }
-    var seasonStrip: some View {
-        ScrollViewReader { sp in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(st.seasons, id: \.self) { s in
-                        let on = s == st.season
-                        Button { Haptic.fire(.tick); st.season = s } label: {
-                            Text(s == 0 ? "Specials" : "Season \(s)").font(.system(size: 16, weight: .semibold)).fixedSize()
-                                .foregroundStyle(on ? .black : .white)
-                                .padding(.horizontal, 16).frame(height: 40)
-                                .background(on ? AnyShapeStyle(TVLook.accent) : AnyShapeStyle(.white.opacity(0.1)), in: Capsule())
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain).id(s)
-                    }
-                }
-                .padding(.horizontal, 1)
+    static let chooserHeight: CGFloat = 56
+    // Where the right pane's words begin open flat: past the hinge, which is the screen's middle, by FoldSplit's gutter and a
+    // page's margin.
+    #if os(iOS)
+    static var pastFold: CGFloat { UIScreen.main.bounds.width / 2 + 24 + 20 }
+    #else
+    static var pastFold: CGFloat { 0 }
+    #endif
+    // Where a row rests under the held header.
+    static let heldRoom: CGFloat = HeldAtTop.top + chooserHeight + 8
+    private var seasonShown: Binding<Int> { Binding(get: { st.season }, set: { st.season = $0 }) }
+    // The header of the episodes, held at the scroll view's top. Moved as it is drawn, so nothing is laid out as he scrolls.
+    private struct HeldAtTop: ViewModifier {
+        static let top: CGFloat = 8
+        let on: Bool
+        let length: CGFloat
+        func body(content: Content) -> some View {
+            content.visualEffect { [on, length] c, g in
+                c.offset(y: on ? min(length, max(0, 8 - g.frame(in: .scrollView(axis: .vertical)).minY)) : 0)
             }
-            .onAppear { sp.scrollTo(st.season, anchor: .center) }
+        }
+    }
+    // A row on its way under it fades out before it gets there: no second pane of glass over the rows.
+    private struct UnderHeld: ViewModifier {
+        let on: Bool
+        func body(content: Content) -> some View {
+            content.visualEffect { [on] c, g in
+                c.opacity(on ? Double(min(1, max(0, (g.frame(in: .scrollView(axis: .vertical)).minY - 30) / 42))) : 1)
+            }
         }
     }
     // Where he is in the show: the episode on the TV, else Continue watching's, by the rule the Remote's episodes go by.
@@ -1250,39 +1401,14 @@ struct TitlePage: View {
         let pick = { Haptic.fire(.tick); closeEpisodes { if !on { st.choose(e) } } }
         let at = whereHeIs
         let seen = WatchedMarks.shared.seen(e)
-        return Button { guard Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; pick() } label: {
-            HStack(alignment: .top, spacing: 14) {
-                // In the hand or in the air the still is gone from its row: the one picture, not a copy of it.
-                HiddenInHand(id: item.id) {
-                    Art(url: URL(string: item.art)) { $0.resizable().scaledToFill() } placeholder: { CoverWait() }
-                }
-                    .frame(width: 128, height: 72)
-                    // How far into it he is, as the Remote's episodes show it.
-                    .overlay(alignment: .bottomLeading) {
-                        if let at, at.episode == e, at.progress > 0 {
-                            ZStack(alignment: .leading) { Color.white.opacity(0.25); TVLook.accent.frame(width: 128 * min(at.progress, 1)) }.frame(height: 3)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(e.title).font(.system(size: 17, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        if playing { Image(systemName: "play.tv.fill").font(.system(size: 13)).foregroundStyle(TVLook.accent) }
-                        else if seen { Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(TVLook.grey).accessibilityLabel("Watched") }
-                    }
-                    Text(e.overview ?? (e.runtime.map { "\($0) min" } ?? "")).font(.system(size: 15)).foregroundStyle(TVLook.grey).lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                }
-            }
-            .padding(10)
-            .frame(height: Self.episodeHeight, alignment: .top)
-            .background(on ? AnyShapeStyle(TVLook.accent.opacity(0.16)) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay { if on { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TVLook.accent.opacity(0.7), lineWidth: 1.5) } }
-            .contentShape(Rectangle())
+        return Button { guard !SeasonSwipe.shared.justPulled, Date().timeIntervalSince(ShelfHand.shared.handledAt) >= 0.35 else { return }; pick() } label: {
+            EpisodeFace(episode: e, showArt: st.item.art, hand: item.id, on: on, label: playing ? "Playing" : nil, seen: seen,
+                        // How far into it he is, as the Remote's episodes show it.
+                        progress: at.flatMap { $0.episode == e ? $0.progress : nil }, minutes: e.runtime, about: e.overview)
             // The whole row is the place to hold, as in the Remote's panel (gate 12-23, fix 8: it lifted only by its
-            // 128 x 72 still; "its not useful when so small and FLICKING OMG", 11-14). Its still is what lifts. Held and
+            // still; "its not useful when so small and FLICKING OMG", 11-14). Its still is what lifts. Held and
             // let go where it was is a tap on this row: the card becomes this episode, on this page.
-            .modifier(EpisodeFlick(item: item, still: item.art, width: 128, lead: 10, top: 10,
+            .modifier(EpisodeFlick(item: item, still: item.art, width: EpisodeFace.still, lead: EpisodeFace.inset, top: EpisodeFace.inset,
                                    onThrow: { st.threwRow(e); Thrower.sendBest(model, item: item, velocity: FlickAttempt.lastV) }, onTap: pick))
         }
         .buttonStyle(.plain)

@@ -90,6 +90,30 @@ enum Soft {
     }
 }
 
+// A title's wide picture, from its poster's own address: the same picture service has both by the title's number. Where there is
+// none (it says so once), the poster it is, whole.
+@Observable @MainActor final class WidePicture {
+    static let shared = WidePicture()
+    private(set) var none: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "noWidePicture") ?? [])
+    nonisolated static func address(_ poster: String, imdb: String? = nil) -> String? {
+        guard let u = URLComponents(string: poster), let host = u.host else { return nil }
+        // The build's stand-in has made-up titles and pictures of its own.
+        if host == "127.0.0.1" { return u.path.hasSuffix("/poster.png") ? poster.replacingOccurrences(of: "/poster.png", with: "/still.png") : nil }
+        let known = poster.range(of: #"tt\d{6,}"#, options: .regularExpression).map { String(poster[$0]) }
+        guard let id = known ?? imdb, id.range(of: #"^tt\d{6,}$"#, options: .regularExpression) != nil else { return nil }
+        return "https://images.metahub.space/background/medium/\(id)/img"
+    }
+    // What to draw for this poster.
+    func best(_ poster: String, imdb: String? = nil) -> String {
+        guard let w = Self.address(poster, imdb: imdb), !none.contains(w) else { return poster }
+        return w
+    }
+    func missing(_ url: URL) {
+        let a = url.absoluteString
+        guard a.contains("/background/medium/"), !none.contains(a) else { return }
+        none.insert(a); UserDefaults.standard.set(Array(none.suffix(200)), forKey: "noWidePicture")
+    }
+}
 // Pictures stay in memory, so scrolling back never flashes a placeholder.
 @MainActor
 final class ImageStore {
@@ -355,14 +379,17 @@ final class ImageStore {
         let icon = url.path.hasSuffix("/icon")
         let job = Task.detached(priority: .utility) { () -> Ready? in
             // Tried three times: one failed fetch left a cover waiting, its light running, for good (r29: open Watch).
-            var got: Data?
+            var got: Data?, gone = false
             let began = Date()
             for wait in [0.0, 0.6, 1.8] {
                 if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
                 do {
-                    let (d, resp) = try await Self.session.data(from: url)
+                    // A cover's address is that cover for good; what the Mac itself draws may change under one address.
+                    let (d, resp) = try await Self.session.data(for: URLRequest(url: url, cachePolicy: url.path.contains("/api/") ? .useProtocolCachePolicy : .returnCacheDataElseLoad))
                     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                     if code == 200 { got = d; break }
+                    // Not there at all: asking again won't bring it.
+                    if code == 404 { gone = true; break }
                     if !icon { ImageStore.log?("picture fetch \(url.lastPathComponent) answered \(code)") }
                 } catch {
                     // In the build's logs: a poster that took seconds to come (gate brief r12, A: 2.5 s on the cold open).
@@ -370,6 +397,7 @@ final class ImageStore {
                 }
             }
             if !icon, let log = ImageStore.log { log(String(format: "picture fetched %@ in %.0f ms", url.lastPathComponent, Date().timeIntervalSince(began) * 1000)) }
+            if gone { await WidePicture.shared.missing(url) }
             guard let d = got, let i = Self.decode(d, maxPixels: 1400) else { return nil }
             if let file = Self.bannerFile(url) { try? d.write(to: file, options: .atomic) }
             #if canImport(UIKit)
@@ -414,6 +442,8 @@ final class ImageStore {
         let c = URLSessionConfiguration.default
         c.httpMaximumConnectionsPerHost = 8
         c.timeoutIntervalForRequest = 15
+        // Covers and stills seen before are kept on the phone: a page opened again draws them with no network at all.
+        c.urlCache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 200 << 20, directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("tv-pictures", isDirectory: true))
         return URLSession(configuration: c)
     }()
     // Its average (averageRGB), off the main thread.
@@ -536,8 +566,9 @@ struct Wall: View {
         .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.26), value: small)
         .task(id: art) {
-            guard let art, let u = URL(string: art), let i = await ImageStore.shared.load(u) else { small = nil; return }
-            small = ImageStore.shared.small(u, 16) ?? i
+            guard let art, let u = URL(string: art) else { small = nil; return }
+            await ImageStore.shared.prepare(u)
+            small = ImageStore.shared.small(u, 16)
         }
     }
 }
