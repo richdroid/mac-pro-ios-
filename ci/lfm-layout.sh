@@ -115,6 +115,8 @@ lay_names() {
 lay_whole() {
   local i k
   for i in $(seq 1 80); do
+    # (The second of the two apps doesn't start at its first launch on this simulator, whichever build it is: opened again.)
+    [ $((i % 15)) = 0 ] && [ -z "$k" ] && { echo "HISTORY $LP $LB nothing yet, opened again" >> dist/lands.txt; lay_open -tab 1; }
     sleep 3; k=$(plutil -extract 'history\.state.complete' raw "$(ab_box)/Library/Preferences/$APP.plist" 2>/dev/null)
     { [ "$k" = true ] || [ "$k" = 1 ]; } && { echo "HISTORY $LP $LB whole after $((i * 3 + 13)) s" >> dist/lands.txt; sleep 8; return 0; }
   done
@@ -145,6 +147,7 @@ lay_run() {
   if [ $LAY = open ]; then LB=B; ab_app B; lay_names; lay_publish "the stretch's names"; fi
   for LB in A B; do ab_app $LB; lay_pages; done
   lay_publish "the page top to foot"
+  case "$MSG" in *"[pages only]"*) crash_reports; lay_publish "done, the pages alone"; return 0;; esac
   for LB in A B; do ab_app $LB; lay_uses; done
   lay_publish "and used"
   if [ $LAY = folded ]; then LP=turns; for LB in A B; do ab_app $LB; lay_turns; done; LP=$LAY; fi
