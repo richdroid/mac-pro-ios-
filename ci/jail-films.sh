@@ -187,7 +187,17 @@ jailfilms() {
   installfilms $d "$x"
   # Apple's sheet turned and folded while typing (12-31: its stand-in was signed in already in the upright run).
   [ $d = 3 ] && { turntyping turn-apple 9142 "tap apple.signin;tap apple.email" apple.email -tab 1; turned wide; }
+  # The fan's first speed again in the two other postures (12-31, folded: a 1,000 nobody measured showed as it came in).
+  [ $d = 3 ] && {
+    turned tall; clearplaces; cold; PORT=9332 PRE=2 film fan-land-portrait 3 16 "" $F
+    $D "$DEVICE" pose closed; sleep 5; cold; PORT=9332 PRE=2 film fan-land-folded 1 16 "" $F
+    $D "$DEVICE" pose open; sleep 5; turned wide
+  }
   # Status on 364, last, since the app is swapped.
   [ -d "$BEFORE" ] && swapin "$BEFORE" && { shot warm364$x $d 20 -tab 0; { ! $whole || PORT=9001 shot was-status$x $d 12 -tab 0; }; awayagain was- $d $x; } || echo "no build of 364 to compare with" | tee -a dist/PROBLEMS.txt
-  [ $d = 3 ] && [ -d "$BEFORE" ] && turntyping was-turn-apple 9142 "tap apple.signin;tap apple.email" apple.email -tab 1
+  [ $d = 3 ] && [ -d "$BEFORE" ] && {
+    turntyping was-turn-apple 9142 "tap apple.signin;tap apple.email" apple.email -tab 1
+    # Upright's turn-page: the link's box closed at the first turn and what was typed was gone. In 364 too?
+    turntyping was-turn-page 9001 "!seek 0.3 add.link;!seek 0.3 add.link.field" add.link.field -tab 1
+  }
 }

@@ -937,7 +937,9 @@ struct FansView: View {
         let f = shownFans
         ForEach(f.fans) { fan in
             Section {
-                FanDial(fan: fan, control: f.control).opacity(noSpeed ? 0 : 1).accessibilityHidden(noSpeed)
+                // The first speed comes in as it is: the unseen stand-in's 1,000 showed for a moment and rolled to it (12-31).
+                FanDial(fan: fan, control: f.control).transaction(value: noSpeed) { $0.disablesAnimations = true; $0.animation = nil }
+                    .opacity(noSpeed ? 0 : 1).accessibilityHidden(noSpeed)
                     .overlay {
                         if fans.value == nil { ReadingRow("Reading the fan…", why: fans.away ? "The fan’s speed hasn’t been read yet" : fans.noReading) }
                         else if noSpeed { Label("The fan’s speed can’t be read right now", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
