@@ -77,6 +77,7 @@ class Film:
     def touch(s, e, hold='0.08'): hub('touch', e[2], e[3], hold)
     def tap(s, rx, most=8, rest=1.0, **k):
         e = s.wait(rx, most, note=False, **k)
+        if e and k.get('foot') == ROWS_END and float(e[3]) > .955: e = [*e[:3], '.955', *e[4:]]  # a row half in sight is pressed on the half that is
         if e: s.say(f'TAP "{e[0]}" at {e[2]} {e[3]}'); s.touch(e); s.say('  up'); time.sleep(rest)
         if e and rx == '^Episodes$': s.landed()
         return e
@@ -90,8 +91,8 @@ class Film:
     def flick(s, x, y, dy=.34, hold=.32, t=.12): s.say(f'FLICK from {x} {y}'); hub('path', str(x), str(y), str(hold), str(x), str(max(.02, float(y) - dy)), str(t), '0'); s.say('  let go')
     def drag(s, x, y, x2, y2, t=.35, ease=1): hub('path', *map(str, (x, y, .03, x2, y2, t, ease)))
     # A swipe that scrolls a list of things that can be picked up: moving from its first moment, beside the rows.
-    def scroll(s, up=True):
-        x = dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; s.say('scrolls', 'up' if up else 'down')
+    def scroll(s, up=True, x=None):
+        x = x or dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; s.say('scrolls', 'up' if up else 'down')
         a, b = (.7, .96) if POSE != 'open' else (.3, .85); hub('path', x, a if up else b, -1, x, b if up else a, .2, 0); time.sleep(2)
     def end(s):
         for f in ('hand-log.txt', 'pic-log.txt', 'hitch-log.txt'):
@@ -162,7 +163,7 @@ def lock():  # locked mid-film and back; the TV put to sleep and woken; the netw
     get('/set?screen=asleep'); f.say('the TV asleep'); time.sleep(4); f.screen('asleep'); f.tap('Turn.*on|^Power|Wake', rest=.3); f.screen('waking'); time.sleep(4.5); f.screen('awake')
     f.end()
 NEXT = 'Harbour Lights'  # the show Continue watching has first
-ROWS_TOP, ROWS_END = dict(openup=(.68, .92), closed=(.74, .97), open=(.38, .97))[POSE]  # where an episode's row can be pressed: under the seasons, over the tab bar
+ROWS_TOP, ROWS_END = dict(openup=(.68, .92), closed=(.74, 1.03), open=(.38, .97))[POSE]  # where an episode's row can be pressed: under the seasons, over the tab bar
 def nudge(f):  # a slow finger beside the rows: down a list by a row or two, never past it
     x = dict(openup=5 / 669, closed=5 / 466, open=441 / 951)[POSE]; f.say('a little down'); hub('path', x, '.72', '-1', x, '.6', '.8', '1'); time.sleep(1.2)
 def row(f, rx):  # a row's still: its left end, wherever its middle is
@@ -183,6 +184,11 @@ def pick():  # an episode chosen, the page after it; the list closed by its own 
     if at: f.flick(*at, dy=.4); f.wait('Starting|Loading|Sending|Opening', 3); f.screen('the next one thrown over it'); f.wait('S2 E12 · ', 14); time.sleep(3); f.screen('and the page on that')
     f.tab('Remote', 3); f.tap('^Episodes, S2', rest=3); f.screen("the Remote's list, the same ticks")
     get('/set?left=8'); f.say('S2 E12 to its end, and the next by itself'); f.wait('Start over, or S2 E12', 30); time.sleep(4); f.screen('E12 watched'); f.end()
+HEAD = dict(openup='.6236', closed='.6962', open='.3194')[POSE]
+def held_key(f, rx, rest=2.5):  # a key of the seasons' line while it is held at the top of the rows: the app's names have it where it scrolled to
+    e = next(iter(f.find(rx, top=-9, foot=9)), None)
+    if not e: return f.say('NOT there:', rx)
+    f.say(f'TAP "{e[0]}", held, at', e[2], HEAD); f.touch(['', '', e[2], HEAD]); time.sleep(rest)
 def back(f):  # the list closed by its own key, in sight however far down it stands
     f.scroll(); f.tap('^Close episodes', rest=2.5, most=3)
 def leavepage(f, rest=3):  # the system's own Back on a show's page: not among the names the app gives, so by its place
@@ -537,11 +543,11 @@ def closes():  # the list of episodes opened and closed: by picking one, by the 
     get('/reset'); f = Film('23-closes'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2)
     for why, how in (('another picked', '^10. Low Water'), ('the one he is on', '^10. Low Water'), ('its key', '^Close episodes')):
         f.tap('^Episodes$', rest=2.5); f.screen('open'); f.tap(how, rest=2.5, **({} if 'Close' in how else dict(foot=ROWS_END))); f.screen('closed by ' + why)
-    f.tap('^Episodes$', rest=2); f.scroll(up=False); f.scroll(up=False); f.screen('further down it'); f.tap('^Close episodes', rest=2.5, top=.1); f.screen('closed from there'); f.end()
+    f.tap('^Episodes$', rest=2); nudge(f); nudge(f); nudge(f); f.screen('further down it'); held_key(f, '^Close episodes'); f.screen('closed from there'); f.end()
 def seasons():  # a long season to its end, and another season from there; the same on the Remote
     get('/reset'); f = Film('24-seasons'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=3, top=.2); get('/set?play=S2E9'); time.sleep(5); f.tap('^Episodes$', rest=2.5)
-    for i in range(5): f.scroll(up=False)
-    f.screen('its last episodes: the seasons in sight'); f.tap('^Season 3', rest=2.5); f.screen('Season 3'); f.tap('^Season 1', rest=2.5); f.screen('Season 1'); f.tap('^Close episodes', rest=2.5)
+    for i in range(5): nudge(f)
+    f.screen('further down: the seasons in sight'); held_key(f, '^Season 3'); f.screen('Season 3'); held_key(f, '^Season 1'); f.screen('Season 1'); held_key(f, '^Close episodes')
     f.tab('Remote', 3); f.tap('^Episodes, S2', rest=3); f.screen("the Remote's list"); f.tap('^Season 3', rest=2.5); f.screen("the Remote's Season 3"); f.end()
 def streams():  # four streams, then nine; coming fast, then after 3 s; the last one brought up over the bar
     get('/reset'); f = Film('25-streams'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=.1, top=.2); f.wait('1080p', 8); time.sleep(3); f.screen('four streams at rest')
@@ -568,10 +574,11 @@ def removes():  # songs swiped out of Up next: a long swipe, a short one and its
     f.end()
 def tabs():  # the tab in front, by a thumb that rolls: Watch with a page open and again at its foot; Search's long results; Music with Up next open
     get('/reset'); get('/set?song=0'); f = Film('28-tabs'); f.launch(3); f.wait(NEXT, 25); time.sleep(4)
+    gap = .505 if POSE == 'open' else None  # between the two columns
     for r in (8, 14, 24):
         f.tap('^' + NEXT, rest=3, top=.2); rolled(f, 'Watch', r); f.screen(f'{r} pt: the page closed?')
-        f.scroll(up=False); f.scroll(up=False); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
-    f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.say('pulls the keyboard down'); f.drag(.3, .45, .3, .97, .5); time.sleep(1.5); f.scroll(up=False); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
+        f.scroll(up=False, x=gap); f.scroll(up=False, x=gap); f.screen('further down Watch'); rolled(f, 'Watch', r); f.screen(f'{r} pt: back at the top?')
+    f.tab('Search', 3); f.tap('Shows, films', rest=2.5); f.type('the'); time.sleep(4); f.say('pulls the keyboard down'); x = gap or .01; f.drag(x, .45, x, .97, .5); time.sleep(1.5); f.scroll(up=False, x=gap); f.screen('results, further down'); rolled(f, 'Search', 14); f.screen('Search, 14 pt')
     f.tab('Music', 3); f.tap('^Up next', rest=3); f.screen('Up next open'); rolled(f, 'Music', 14); f.screen('Music, 14 pt'); f.end()
 ALL = dict(start=start, hang=hang, empty=empty, freeze=freeze, hammer=hammer, first=first, returns=returns, follows=follows, resume=resume, closes=closes, seasons=seasons, streams=streams, calloff=calloff, removes=removes, tabs=tabs, slow=slow, off=off, silent=silent, gone=gone, gonemusic=gonemusic, nextep=nextep, ticks=ticks, looks=looks, ways=ways, lockcard=lockcard, away=away, show=show, play=play, clock=clock, search=search, music=music, lock=lock, pick=pick, held=held, out=out, rowfail=rowfail, card=card, dim=dim)
 for p in PARTS or [k for k in ALL if k not in ('start', 'freeze', 'hammer', 'first')]:
