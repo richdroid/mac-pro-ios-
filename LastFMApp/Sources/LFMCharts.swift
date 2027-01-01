@@ -467,27 +467,28 @@ struct ChartsTab: View {
                 // words; its figures and collage, then the list, as sections side by side.
                 W8Hub(title: "charts", sections: [
                     Panel(0, m.period.name.lowercased()) {
-                        // The stretch and "any time" on one row, the kinds, "report" and "share" under it (run 198: three on the first row
-                        // were wider than the column, so "report" was cut to "r" and couldn't be pressed; here it ends at the
-                        // column's edge), the collage's size and its own share on its own
+                        // The stretch, "any time" and "share" on one row, the kinds and "report" under it (run 198: "report" on the first row was
+                        // cut to "r" and couldn't be pressed; run 288: "share" after "report" stood 14 pt past the column's edge; the
+                        // stretch gives up what "share" takes), the collage's size and its own share on its own
                         // heading's row (#106: the size picker stood cut in half at the column's foot; now the fold falls across
                         // the covers, which read as running on).
                         VStack(alignment: .leading, spacing: S.inner) {
                             VStack(alignment: .leading, spacing: S.pair) {
                                 HStack(alignment: .bottom, spacing: S.gap) {
-                                    W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name }, aim: "stretch")
+                                    W8DropDown(header: "", items: pages, selection: Binding(get: { m.period }, set: { m.period = $0 }), label: { $0.name }, aim: "stretch", width: 136)
                                     AnyTimeKey(height: 34)
+                                    FlatShare()
                                 }
                                 .zIndex(2)
-                                // (The kinds take what the two keys leave and step down a size where that is short; Segments.)
+                                // (The kinds take what the key leaves and step down a size where that is short; Segments.)
                                 FlatKeys()
                             }
                             .zIndex(2)
                             .padding(.horizontal, S.margin)
-                            StretchPage(p: m.period, part: .figures).equatable()
+                            StretchPage(p: m.period, part: .figures, pane: true).equatable()
                         }
                     },
-                    Panel(1, "top \(m.kind.noun)") { StretchPage(p: m.period, part: .list).equatable() },
+                    Panel(1, "top \(m.kind.noun)") { StretchPage(p: m.period, part: .list, pane: true).equatable() },
                     // Named once, by what it is ("world" stood over "the world's artists").
                     Panel(2, WorldChart.name(m.kind)) { WorldPage() },
                 ], width: { $0 == 0 ? 440 : 520 })
@@ -502,7 +503,7 @@ struct ChartsTab: View {
                       accessoryHeight: kindStacked ? 44 + S.pair * 2 + 48 : 48,
                       held: { m.held($0) },
                       panels: pages.enumerated().map { i, p in
-                          Panel(i, p.name.lowercased(), same: p) { StretchPage(p: p, part: .whole).equatable() }
+                          Panel(i, p.name.lowercased(), same: p) { StretchPage(p: p, part: .whole, pane: false).equatable() }
                       } + [Panel(pages.count, "world", same: "world") { WorldPage() }])
                       .id("\(m.chosen?.from ?? 0)-\(m.chosen?.to ?? 0)")
             }
@@ -570,8 +571,14 @@ private struct FlatKeys: View {
         let m = ChartsModel.shared, kind = m.kind
         HStack(spacing: 0) {
             KindPicker(kind: kind)
-            HStack(spacing: S.gap) { ReportKey(height: 34); ChartShareKey(some: !m.known(empty: m.period, kind), height: 34) }.layoutPriority(1)
+            ReportKey(height: 34).layoutPriority(1)
         }
+    }
+}
+private struct FlatShare: View {
+    var body: some View {
+        let m = ChartsModel.shared
+        ChartShareKey(some: !m.known(empty: m.period, m.kind), height: 34)
     }
 }
 private struct KindPicker: View {
@@ -654,11 +661,10 @@ struct StretchPage: View, Equatable {
     enum Part { case whole, figures, list }
     let p: Period
     let part: Part
-    nonisolated static func == (a: StretchPage, b: StretchPage) -> Bool { a.p == b.p && a.part == b.part }
-    @Environment(\.paneLayout) private var pane
-    // The width the figures have: folded, the plays are set smaller so the largest count (five figures) fits beside
-    // the change unshrunk.
-    @Environment(\.pageWidth) private var figuresWidth
+    // Open flat: said by Charts. (Read here it is always no: a Windows 8 hub's sections are told they aren't panes. Run 288: the
+    // stretch's other figures gone and the phone's picker under "collage".)
+    let pane: Bool
+    nonisolated static func == (a: StretchPage, b: StretchPage) -> Bool { a.p == b.p && a.part == b.part && a.pane == b.pane }
     @State private var all = false
     private var m: ChartsModel { ChartsModel.shared }
     var body: some View {
@@ -674,7 +680,7 @@ struct StretchPage: View, Equatable {
                     // comes for, and it sat more than a screen down under the picture (review, run 27).
                     lead(hit, kind, until)
                     list(hit, kind, face, until, titled: true)
-                    if folded, let sum = hit?.summary { smallFigures(sum).padding(.horizontal, S.margin) }
+                    if let sum = hit?.summary { smallFigures(sum).padding(.horizontal, S.margin) }
                     collage(hit, face).id("collage")
                     // The last twelve weeks are three months: they belong on that page.
                     if p == .days(90) { BumpSection(kind: kind) }
@@ -755,23 +761,20 @@ struct StretchPage: View, Equatable {
                     Spacer(minLength: 0)
                 }
                 // The four other figures in one row in every posture: two rows of them folded filled the first screen
-                // before the list he comes for (run 32). Folded they now follow the list (run 172 review item 6: with
+                // before the list he comes for (run 32). Folded and upright they now follow the list (run 172 review item 6: with
                 // "any time" on its own row the first row of the chart began 72 % down the screen, 2.5 rows showing).
-                if !folded { smallFigures(s) }
+                if pane { smallFigures(s) }
             }
             .padding(.horizontal, S.margin)
     }
-    // Folded, under 440 pt for the figures: the pivot's chart puts the small figures after the list.
-    private var folded: Bool { figuresWidth < 440 && !pane }
     private var figureSize: CGFloat { pane ? 24 : WP.pt(40) }
     @ViewBuilder private func smallFigures(_ s: ChartSummary) -> some View {
                 // Folded a year's "2,187 h" ran into "533" (run 37): a size smaller there, and more air between them.
                 // Open flat and folded a day's "4 h 51 min" was cut to "4 h 51 m…" and drawn smaller than the three beside it
-                // (run 198): there it is "4 h 51", and the first column is as wide as it needs (LeadColumns).
-                let narrow = pane || figuresWidth < 440
-                LeadColumns(gap: narrow ? 16 : S.figures) {
+                // (run 198): there it is "4 h 51", and the first column is as wide as it needs (LeadColumns). Upright as folded.
+                LeadColumns(gap: 16) {
                     ForEach(Array([
-                        s.secs.map { ((narrow ? Spell.short($0) : nil) ?? duration($0), "listening") },
+                        s.secs.map { (Spell.short($0) ?? duration($0), "listening") },
                         (number(s.artists), "artists"),
                         (number(s.albums), "albums"),
                         (number(s.tracks), "songs"),

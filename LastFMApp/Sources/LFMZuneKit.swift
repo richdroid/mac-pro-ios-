@@ -114,6 +114,9 @@ struct AppTitle: View {
     // On a pushed page: open upright on Back's row, beside it, as the artist, album and song pages have it (run 157 early
     // review: "NADIA SOREL", "CHOOSE DATE", "LIBRARY" drawn under Back); elsewhere at the top margin.
     var besideBack = false
+    // The size it is drawn for, read as it is made: folded from open flat it kept the open page's larger letters and margin.
+    private let flat = WP.flat()
+    init(text: String, besideBack: Bool = false) { self.text = text; self.besideBack = besideBack }
     @Environment(\.paneLayout) private var pane
     var body: some View {
         // WP7's application title: PhoneTextNormalStyle, 20 px in capitals, regular weight, white, at the face's own
@@ -1682,7 +1685,8 @@ struct W8DropDown<T: Hashable>: View {
             if !header.isEmpty { Text(header).font(.w8UI(15)).foregroundStyle(.white.opacity(0.8)) }
             Button { toggle() } label: {
                 HStack {
-                    Text(label(selection)).font(.w8UI(15)).foregroundStyle(.black)
+                    // (One line, a little smaller where the field is narrow and the stretch is two dates.)
+                    Text(label(selection)).font(.w8UI(15)).foregroundStyle(.black).lineLimit(1).minimumScaleFactor(0.8)
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(.black.opacity(0.8))
                 }
@@ -1739,7 +1743,7 @@ struct W8DropDown<T: Hashable>: View {
         VStack(spacing: 0) {
             ForEach(items, id: \.self) { t in
                 Button { pick(t) } label: {
-                    Text(label(t)).font(.w8UI(15)).foregroundStyle(t == selection ? .white : .black)
+                    Text(label(t)).font(.w8UI(15)).foregroundStyle(t == selection ? .white : .black).lineLimit(1).minimumScaleFactor(0.8)
                         .padding(.horizontal, 10)
                         .frame(width: max(width, 90), height: row, alignment: .leading)
                         .background(t == selection ? accent : Color.white)
