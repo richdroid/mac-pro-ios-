@@ -692,7 +692,7 @@ extension View {
     func tabPage(_ tab: Int, _ model: ChumbyModel) -> some View {
         // Held at its size and safe area while the edge swipe moves it (Shared/Duo.swift HoldsWhileMoving): the tab coming
         // back under a page swiped off slides in whole instead of re-flowing its rows as it goes (later list 11-24, 12).
-        self.holdsWhileMoving("tab \(tab)").modifier(TabBarFade(top: tab != 0)).overSea(active: model.tab == tab).pageLog("tab \(tab)")
+        self.holdsWhileMoving("tab \(tab)").modifier(TabBarFade()).overSea(active: model.tab == tab).pageLog("tab \(tab)")
             // Its name for the system (Back over a page pushed from it, and the long press on Back), its bar hidden.
             .navigationTitle(RootView.titles[tab] ?? "")
             .toolbar(.hidden, for: .navigationBar)
