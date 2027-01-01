@@ -70,12 +70,15 @@ import UniformTypeIdentifiers
 // The dots of a share that takes a moment, across the top of the page as a refresh's are (RefreshDots, LFMLove.swift).
 struct ShareDots: View {
     var body: some View {
-        Group {
+        // At the display's very top edge: under the safe area they ran through the tops of the pivot's names.
+        VStack(spacing: 0) {
             if ChartShare.chart.slow || ChartShare.collage.slow {
                 WPDots(wait: 0).padding(.top, 4)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.linear(duration: DotsFade.hidden))))
             }
+            Spacer(minLength: 0)
         }
+        .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
     }
 }
@@ -351,6 +354,8 @@ enum SharePicture {
         weak var sheet: UIActivityViewController?
         let box: FrameBox, keys: NSHashTable<FrameBox>
         private var task: Task<Void, Never>?
+        // Where it was last hung (the popover's own sourceRect doesn't read back as it was set).
+        private var last = CGRect.zero
         init(over: UIView, by box: FrameBox, or keys: NSHashTable<FrameBox>, sheet: UIActivityViewController) { self.over = over; self.box = box; self.keys = keys; self.sheet = sheet }
         private func key() -> CGRect? {
             guard let over, let win = over.window else { return nil }
@@ -361,11 +366,12 @@ enum SharePicture {
             }
             return nil
         }
-        func place() -> CGRect {
+        private var want: CGRect {
             if let k = key() { return k }
             let b = over?.bounds ?? .zero
             return CGRect(x: b.midX, y: b.midY, width: 1, height: 1)
         }
+        func place() -> CGRect { last = want; return last }
         var said: String { key().map { "the key, \(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "the middle" }
         func popoverPresentationController(_ p: UIPopoverPresentationController, willRepositionPopoverTo rect: UnsafeMutablePointer<CGRect>, in view: AutoreleasingUnsafeMutablePointer<UIView>) {
             if let over { view.pointee = over }
@@ -376,8 +382,8 @@ enum SharePicture {
                 for _ in 0..<12 {
                     try? await Task.sleep(nanoseconds: 300_000_000)
                     guard !Task.isCancelled, let self, let p, self.sheet?.presentingViewController != nil else { return }
-                    let r = self.place()
-                    if r != p.sourceRect { p.sourceRect = r; p.containerView?.setNeedsLayout(); LaunchLog.mark("share sheet hangs again at \(self.said)") }
+                    let r = self.want
+                    if abs(r.midX - self.last.midX) + abs(r.midY - self.last.midY) > 1 { self.last = r; p.sourceRect = r; p.containerView?.setNeedsLayout(); LaunchLog.mark("share sheet hangs again at \(self.said)") }
                 }
             }
         }

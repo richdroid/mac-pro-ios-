@@ -77,7 +77,7 @@ films_share() {
       STEPS="aim=share-chart:8 shot:3 landscape:1 shot:6 tap=0.05,0.5:1 shot:2 aim=share-chart:1 shot:3 portrait:1 shot:6 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-turn$1 $2 60 -tab 1
       STEPS="aim=share-chart:8 shot:3 closed:1 open:6 shot:6 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-shut$1 $2 46 -tab 1;;
     -open) STEPS="aim=share-collage:8 shot:3 portrait:1 shot:6 tap=0.5,0.04:1 shot:2 landscape:1 shot:6 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-turn$1 $2 46 -tab 1;;
-    *) STEPS="aim=share-chart:8 shot:3 open:1 closed:6 shot:6 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-shut$1 $2 46 -tab 1;;
+    *) STEPS="aim=share-chart:8 shot:3 open:1 closed:6 shot:6 tap=0.88,0.9:1 shot:2 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-shut$1 $2 46 -tab 1;;
   esac
 }
 # The pictures themselves, made by the same press, taken out of the app: what they are, their size, and the sheet over them.
@@ -102,13 +102,13 @@ films_share_files() {
   share_file three -tab 1 -kind 1 -shareRows 3; share_file one -tab 1 -kind 2 -shareRows 1; share_file long -tab 1 -kind 1 -shareLong YES
   share_file bare -tab 1 -kind 1 -mockNoArt YES; share_file days -tab 1 -kind 1 -pose range
   share_save save 0.329,0.824 "0.615 0.625"
-  share_save refused 0.329,0.824 "0.385 0.625" again
+  share_save refused 0.329,0.824 "0.385 0.625" told
 }
 # "Save Image" pressed in the sheet, never asked before: the system asks, with the app's own words, and is allowed. The app must still be
 # running and the picture in the phone's photos. $1 name, $2 where the action stands in the sheet, $3 where "Allow" (or "Don't Allow")
-# is, $4 "again": then shared and saved once more, which the system doesn't ask about: what the app says.
+# is, $4 "told": stills of what the app says straight after it. (Refused, the system leaves "Save Image" out of the sheet from then on.)
 share_save() {
-  local c m n p
+  local c m n p k
   m=$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Media/DCIM
   xcrun simctl privacy "$DEVICE" reset photos-add $APP; hitches clear
   n=$(find "$m" -type f 2>/dev/null | wc -l)
@@ -117,15 +117,11 @@ share_save() {
   $D "$DEVICE" touch ${2%,*} ${2#*,} 0.05 || echo "tap failed"; sleep 5
   xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1.png
   # Its question answered with "Allow", so the picture is saved and the question stands over no later film.
-  $D "$DEVICE" touch $3 0.05 || echo "tap failed"; sleep 5
-  xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-after.png
-  if [ -n "${4:-}" ]; then
-    $D "$DEVICE" touch $(aim_at share-$1 share-chart) 0.05 || echo "tap failed"; sleep 6
-    xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-again.png
-    $D "$DEVICE" touch ${2%,*} ${2#*,} 0.05 || echo "tap failed"
-    for m in 1 2 3 4 5 6 7 8 9; do sleep 0.7; xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-told$m.png; done
-    m=$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Media/DCIM
-  fi
+  $D "$DEVICE" touch $3 0.05 || echo "tap failed"
+  [ -n "${4:-}" ] && for k in 1 2 3 4 5 6 7 8; do sleep 0.7; xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-told$k.png; done
+  sleep 5; xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-after.png
+  c=$(xcrun simctl get_app_container "$DEVICE" $APP data 2>/dev/null)
+  grep -hE "share sheet closed" "$c/Library/Caches/launch-log.txt" 2>/dev/null | sed "s/^/SHARE SAVE $1: /" >> dist/lands.txt
   kill -0 $p 2>/dev/null && c="still running" || c="CLOSED"
   echo "SHARE SAVE $1: app $c, photos before $((n)) after $(($(find "$m" -type f 2>/dev/null | wc -l)))" >> dist/lands.txt
   xcrun simctl terminate "$DEVICE" $APP || true
