@@ -48,6 +48,10 @@ for what, by in sorted(runs.items()):
     for i in range(n):
         cell = lambda b, k: st.median([x["rows"][i][k] for _, x in by.get(b, []) if len(x["rows"]) > i] or [0])
         print(f"    touch {i + 1:2} " + "  ".join(f"{b}: held {cell(b, 'held'):4.0f} lift {cell(b, 'first'):4.0f} after {cell(b, 'later'):4.0f}" for b in "AB"))
+for h in sorted(glob.glob(os.path.join(D, "hitches-charts-again-*.txt"))):
+    print(f"\nPRESSED AGAIN STRAIGHT AFTER A LANDING, {os.path.basename(h)[21:-4]}")
+    for m in re.finditer(r"^t\s+([\d.]+) (touch press.*|land .*|turn page (?:answers|continuum moves).*|gap .*)", open(h, errors="ignore").read(), re.M):
+        if float(m[1]) > 9: print("  " + m[0][:190])
 print("\nTHE LONGEST FRAMES, AND WHAT WAS MADE IN THEM")
 for h in sorted(glob.glob(os.path.join(D, "hitches-charts-*.txt"))):
     for _, l in gaps(h): print(f"  {os.path.basename(h)[15:-4]}: {l}")

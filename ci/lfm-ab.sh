@@ -133,7 +133,7 @@ ab_void() {
 # A commit tagged [quick look] takes one round of the swipe, the scroll and Start alone: to name what their long frames are made of.
 ab_wants() { [ -z "${AB_ONLY:-}" ] || case " $AB_ONLY " in *" $1 "*) ;; *) false;; esac; }
 ab_charts() {
-  local p=$1 i b d s back
+  local p=$1 i b d s back an
   # The simulator's own logging took up to half of a folded swipe's longest frame in both builds (run 288): off, for both.
   export SIMCTL_CHILD_OS_ACTIVITY_MODE=disable
   # Every touch proved before anything is measured: folded, run 288's phone lay the other way up, and each tap and swipe of its folded
@@ -156,6 +156,13 @@ ab_charts() {
     ab_wants home && { STEPS="fling:9 aim=tile-charts,0.25,0.7:2 tap=$back:5 aim=tile-charts,0.25,0.7:4 shot:4" film charts-home-$b$i$s $d 30 -hub home; }
     # (A tap the machine held for most of a second is a hold, and Start was being arranged: run 288, two takes of six.)
     ab_wants home && { ab_void charts-home-$b$i$s 2 hub; }
+    # What he does straight after a page has landed answers at once: a second swipe 0.1 s after it, and a row tapped 0.1 s after the next (the
+    # landing takes under 0.5 s). First a tap on nothing (beside the plays), which begins the chain.
+    if [ -n "${AB_ONLY:-}" ]; then
+      if [ $p = upright ]; then an="0.6,0.28 0.45"; else an="0.6,0.42 0.64"; fi
+      STEPS="quick=${an% *}+0.6,0.8,0.6,0.2,0.6+0.57,0.8,0.6,0.2,0.6+0.57,0.5,${an#* }:10 tap=$back:6 quick=${an% *}+0.6,0.8,0.6,0.2,0.6+0.57,0.8,0.6,0.2,0.6+0.57,0.5,${an#* }:5 shot:4" film charts-again-$b$i$s $d 32 -tab 1
+      ab_void charts-again-$b$i$s 2
+    fi
     # Start arranged, and the tile he chose pressed again and again: run 288 had one frame of 1.8 s there, unexplained.
     [ -n "${AB_ONLY:-}" ] && STEPS="hold=0.13,0.65:9 tap=0.13,0.65:4 tap=0.13,0.65:4 tap=0.13,0.65:4 tap=0.13,0.65:4 shot:3" film charts-arrange-$b$i$s $d 30 -hub home
     done
@@ -163,7 +170,7 @@ ab_charts() {
     [ $i = 1 ] && [ "$(wc -l < dist/void.txt 2>/dev/null || echo 0)" -ge 2 ] && { echo "::error::NOT MEASURED ON: two takes of the first round void"; return 1; }
   done
   # The sheet open flat, where the build before had its one share key: a still, to see where its actions stand.
-  [ $p = folded ] || return 0
+  { [ $p = folded ] && [ -z "${AB_ONLY:-}" ]; } || return 0
   flat
   for b in A B; do ab_app $b; hitches clear
     xcrun simctl launch "$DEVICE" $APP -launchLog YES -tab 1 > /dev/null; sleep 14
