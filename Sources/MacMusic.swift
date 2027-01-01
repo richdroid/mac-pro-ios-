@@ -771,6 +771,9 @@ struct MacMusicSection: View {
     @State private var confirmEnd = false
     @State private var confirmLetGo = false
     @State private var width: CGFloat = 360
+    // The heights of a body and a footnote line, at his text size.
+    @ScaledMetric(relativeTo: .body) private var bodyLine: CGFloat = 20.3
+    @ScaledMetric(relativeTo: .footnote) private var smallLine: CGFloat = 15.6
     // Open flat, the right pane's card starts level with the left's, with no heading over it.
     var headed = true
 
@@ -977,10 +980,14 @@ struct MacMusicSection: View {
                     .opacity(store.skipping != nil ? 0.4 : 1)
                     .animation(Motion.fade, value: store.skipping)
                 VStack(alignment: .leading, spacing: 2) {
-                // Whole beside the cover at every text size, its mark made smaller with it: what is wrong is never cut.
-                (unanswered ? Text("\(Text(Image(systemName: "exclamationmark.circle.fill")).foregroundStyle(.orange)) \(cardSubtitle)") : Text(cardSubtitle))
-                    .foregroundStyle(.white.opacity(unanswered ? 0.95 : 0.68)).lineLimit(1).minimumScaleFactor(unanswered ? 0.6 : 1)
-                    .accessibilityLabel(cardSubtitle)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    // The mark at the small line's size, outside the text: inside it the words went down to the least size
+                    // allowed, smaller than the line under them (open flat, CI 3564fc09).
+                    if unanswered { Image(systemName: "exclamationmark.circle.fill").font(.footnote).foregroundStyle(.orange).accessibilityHidden(true) }
+                    Text(cardSubtitle).foregroundStyle(.white.opacity(unanswered ? 0.95 : 0.68)).lineLimit(1).minimumScaleFactor(unanswered ? 0.6 : 1)
+                }
+                    // A whole line high however small its words are drawn: nothing under it moves when the speaker gives up.
+                    .frame(minHeight: bodyLine)
                     .font(.body)
                     .opacity(store.skipping != nil ? 0.4 : 1)
                     .animation(Motion.fade, value: store.skipping)
@@ -992,7 +999,7 @@ struct MacMusicSection: View {
                     Text(l.text).foregroundStyle(.white.opacity(l.warn ? 0.9 : 0.6)).lineLimit(1).minimumScaleFactor(unanswered ? 0.6 : 0.75).contentTransition(.opacity)
                 }
                 .font(.footnote)
-                .frame(minHeight: 18, alignment: .top)
+                .frame(minHeight: max(18, smallLine), alignment: .top)
                 .padding(.top, 2)
                 }
                 .opacity(answer ? 0 : 1)

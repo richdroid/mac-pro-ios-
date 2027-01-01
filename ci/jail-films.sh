@@ -109,6 +109,16 @@ uprightagain() {
 eight() {
   local IFS=$' \t\n' d=$1 x=$2 z y
   date; echo "round 8 $x"
+  # The card alone, when the lines under names have been judged.
+  [ "$JAIL_OPEN" = card ] && {
+    for z in large extra-extra-extra-large; do
+      y=$x; [ $z = large ] || y=$x-largest
+      xcrun simctl ui "$DEVICE" content_size $z || echo "no text size $z" | tee -a dist/PROBLEMS.txt
+      PORT=9116 PRE=2 film music-fails$y $d 32 "" -tab 6
+      PORT=9113 shot music-notanswering$y $d 11 -tab 6
+    done
+    xcrun simctl ui "$DEVICE" content_size large; PORT=9001; return
+  }
   PORT=9116 PRE=2 film music-fails$x $d 32 "" -tab 6
   for z in large extra-extra-extra-large; do
     y=$x; [ $z = large ] || y=$x-largest
