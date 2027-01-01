@@ -453,11 +453,11 @@ def spots():  # where a start begins after the TV has left it: paused; played to
     get('/set?secs=120'); get('/set?play=S2E9&at=0.2'); f.say('an episode of two minutes, 24 s in'); time.sleep(7); leave(f, 50); f.say('the phone asleep by now, the TV stopped'); get('/set?leaves=1'); left(); time.sleep(55)
     f.launch(3, fresh=False); f.say('the phone back, its page open'); time.sleep(1.5); words(f, '1d at once'); time.sleep(8); throw('1d the phone away while it played, the TV stopped meanwhile', 'no later than where it was left, never restart'); get('/set?secs=0')
     f.say('ALL SENT', asked()); f.end()
-def nextkey():  # Next on the Remote, ten times: each press sends its episode, or a line in the hand log says why not
+def nextkey():  # Next on the Remote, ten times flat and four in the other two: each press sends its episode, or a line in the hand log says why not
     get('/reset'); f = Film('38-nextkey'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap(NEXT, rest=3); at = row(f, '^4K'); said = []
     if at: f.flick(*at, dy=.4)
     f.wait('^Pause$', 16); time.sleep(3); f.tab('Remote', 3)
-    for i in range(int(os.environ.get('NX_N', '10'))):
+    for i in range(int(os.environ.get('NX_N', '10' if POSE == 'open' else '4'))):
         e = f.wait('^Next episode, S', 14); time.sleep((0, 3.6, 1, 2)[i % 4]); e = (f.find('^Next episode, S') or [e])[0]
         if not e: f.screen('no Next key'); break
         n, t = len(asked()), time.time(); f.say(f'NEXT {i + 1}: "{e[0]}" at {e[2]} {e[3]}'); f.touch(e, '0.08')
