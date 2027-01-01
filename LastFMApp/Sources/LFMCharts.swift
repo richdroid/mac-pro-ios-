@@ -192,25 +192,35 @@ struct ChartHit: Sendable {
         following = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 700_000_000)
             guard let self else { return }
-            for f in self.nearest().map(\.face) + [self.world] where f.kind != self.kind || f.size != self.size {
+            for f in self.nearest() + [self.world] where f.kind != self.kind || f.size != self.size {
                 while !Task.isCancelled, self.moving { try? await Task.sleep(nanoseconds: 150_000_000) }
                 guard !Task.isCancelled else { return }
                 f.show(self.kind, self.size)
                 try? await Task.sleep(nanoseconds: 120_000_000)
             }
-            guard !Task.isCancelled else { return }
-            for (p, _) in self.nearest() where self.faces[p] != nil { self.ensure(p, self.kind) }
-            for k in Kind.allCases where k != self.kind { self.ensure(self.period, k) }
+            // What one press or one swipe can bring first, then what two can (a kind chosen and a swipe at once: that page came in as its
+            // empty ranks, run 284), then the stretches further off. In that order on the history's one reader, each after the one before.
+            let all = self.ring(), beside = all.prefix(3), others = Kind.allCases.filter { $0 != self.kind }
+            let next = beside.map { ($0, self.kind) } + others.map { (self.period, $0) } + others.flatMap { k in beside.filter { $0 != self.period && self.figured($0) }.map { ($0, k) } }
+                + all.dropFirst(3).map { ($0, self.kind) }
+            while !Task.isCancelled, self.kept(self.period, self.kind).hit == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+            for (p, k) in next {
+                guard !Task.isCancelled else { return }
+                if self.fresh(self.key(p, k)) || self.computing[self.key(p, k)] != nil { continue }
+                // (In a task of its own: a count once begun is finished, whatever he goes on to.)
+                await Task { await self.compute(p, k) }.value
+            }
         }
     }
     private var moving: Bool { Store.shared.scrolling || PagerSwipe.moving || !TurnState.shared.quiet || TouchClock.shared.fingers > 0 }
-    // The stretches made so far, the ones beside his first (the pivot goes round).
-    private func nearest() -> [(p: Period, face: StretchFace)] {
+    // Every stretch, his first, then the ones beside it (the pivot goes round).
+    private func ring() -> [Period] {
         let row = Period.rolling + (chosen.map { [.week($0)] } ?? []), n = row.count + 1
         let at = row.firstIndex(of: period) ?? 0
-        return row.enumerated().compactMap { i, p in faces[p].map { (min(abs(i - at), n - abs(i - at)), p, $0) } }
-            .sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
+        return row.enumerated().map { i, p in (min(abs(i - at), n - abs(i - at)), p) }.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
+    // Those whose pages are made.
+    private func nearest() -> [StretchFace] { ring().compactMap { faces[$0] } }
     // A finger took the pivot, or a name was tapped: the pages it can bring in (by what the finger has hold of, which under a second quick
     // swipe is not yet the stretch he is said to be on) show what was chosen, now, so none ever comes in with the kind before. One whose
     // chart isn't counted yet comes in as the empty ranks.
@@ -390,7 +400,8 @@ struct ChartHit: Sendable {
         }
         if made != generation { emptyRemote.remove(ck); computing[ck] = nil; await compute(p, k, again: again); return }
         // A page beside his, drawn out of sight, takes its chart when nothing on the screen is moving.
-        while !(p == period && k == kind), moving { try? await Task.sleep(nanoseconds: 60_000_000) }
+        // (One of a kind that page isn't showing is drawn by nothing, and is simply kept.)
+        while !(p == period && k == kind), faces[p]?.kind == k, moving { try? await Task.sleep(nanoseconds: 60_000_000) }
         put(hit, ck, made)
     }
 

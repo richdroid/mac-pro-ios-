@@ -88,19 +88,22 @@ films_share_files() {
   share_file albums -tab 1 -kind 1; share_file artists -tab 1 -kind 0; share_file songs -tab 1 -kind 2 -period 2
   share_file three -tab 1 -kind 1 -shareRows 3; share_file one -tab 1 -kind 2 -shareRows 1; share_file long -tab 1 -kind 1 -shareLong YES
   share_file bare -tab 1 -kind 1 -mockNoArt YES; share_file days -tab 1 -kind 1 -pose range
-  share_save asked 0.329,0.824 reset; share_save saved 0.329,0.824 grant
+  share_save save 0.329,0.824 "0.615 0.625"
 }
-# "Save Image" pressed in the sheet: never asked before (the system asks, with the app's own words), then allowed (the picture is in the
-# phone's photos). The app must still be running after both. $1 name, $2 where the action stands in the sheet, $3 reset or grant.
+# "Save Image" pressed in the sheet, never asked before: the system asks, with the app's own words, and is allowed. The app must still be
+# running and the picture in the phone's photos. $1 name, $2 where the action stands in the sheet, $3 where "Allow" is.
 share_save() {
   local c m n p
   m=$HOME/Library/Developer/CoreSimulator/Devices/$DEVICE/data/Media/DCIM
-  xcrun simctl privacy "$DEVICE" $3 photos-add $APP; hitches clear
+  xcrun simctl privacy "$DEVICE" reset photos-add $APP; hitches clear
   n=$(find "$m" -type f 2>/dev/null | wc -l)
   p=$(xcrun simctl launch "$DEVICE" $APP -launchLog YES -tab 1); p=${p##* }; sleep 9
   $D "$DEVICE" touch $(aim_at share-$1 share-chart) 0.05 || echo "tap failed"; sleep 7
   $D "$DEVICE" touch ${2%,*} ${2#*,} 0.05 || echo "tap failed"; sleep 5
-  xcrun simctl io "$DEVICE" screenshot --display=${SAVE_DISPLAY:-1} dist/lfm-share-$1.png
+  xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1.png
+  # Its question answered with "Allow", so the picture is saved and the question stands over no later film.
+  $D "$DEVICE" touch $3 0.05 || echo "tap failed"; sleep 5
+  xcrun simctl io "$DEVICE" screenshot --display=1 dist/lfm-share-$1-after.png
   kill -0 $p 2>/dev/null && c="still running" || c="CLOSED"
   echo "SHARE SAVE $1: app $c, photos before $((n)) after $(($(find "$m" -type f 2>/dev/null | wc -l)))" >> dist/lands.txt
   xcrun simctl terminate "$DEVICE" $APP || true
