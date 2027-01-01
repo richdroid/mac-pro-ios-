@@ -746,11 +746,11 @@ const standLog = s => { const d = new Date(); try { require('fs').appendFileSync
 const aringScene = (name, kind) => {
   if (chumbyLive[name] && !kind) return chumbyLive[name];
   if (chumbyLive[name]) for (const t of chumbyLive[name].timers) clearTimeout(t);
-  const now = Date.now(), two = kind === 'two', at = Math.ceil((now + (kind === 'quiet' ? 3600000 : kind === 'far' || kind === 'longfar' ? 1440000 : kind === 'soon' ? 300000 : 45000)) / 60000) * 60000;
+  const now = Date.now(), two = kind === 'two', at = Math.ceil((now + (kind === 'quiet' ? 3600000 : kind === 'far' ? 1440000 : kind === 'soon' ? 300000 : 45000)) / 60000) * 60000;
   const day = ms => { const d = new Date(ms); return String(d.getHours() * 60 + d.getMinutes()); };
   const st = JSON.parse(JSON.stringify(data.state)), music = { type: 'audio', arg: 'pandora', param: '1', param_description: 'Morning Mix', when: 'daily', snooze: '2' };
-  const first = kind === 'long' || kind === 'longfar' ? 'Calendar: Harbor Office: Quarterly Supplier Review' : 'Morning';   // (long: as from a work calendar; made up)
-  st.alarms = [alarm({ ...music, name: first, time: day(at) }), ...(two ? [alarm({ ...music, name: 'Second', time: day(at + 180000) })] : []), ...(kind === 'acts' || kind === 'longfar' ? [alarm({ ...music, name: kind === 'longfar' ? 'Morning' : 'Later', time: day(at + 14400000) })] : [])];
+  const first = kind === 'long' ? 'Calendar: Harbor Office: Quarterly Supplier Review' : 'Morning';   // (long: as from a work calendar; made up)
+  st.alarms = [alarm({ ...music, name: first, time: day(at) }), ...(two ? [alarm({ ...music, name: 'Second', time: day(at + 180000) })] : []), ...(kind === 'acts' ? [alarm({ ...music, name: 'Later', time: day(at + 14400000) })] : [])];
   st.escalate = kind === 'his' || kind === 'long' ? [240, 60] : two ? [180, 60] : [60, 60]; st.ends = [];   // (two: the first's second backup, 4 min in, falls after the second has begun)
   const live = chumbyLive[name] = { sys: { ...data.sys, ring: '' }, state: st, at, timers: [] };
   const ring = (n, t) => { live.sys.ring = `r\t${n}\tMorning Mix`; live.state.rang = { t: Math.floor(t / 1000) + 2, name: n }; standLog(`${name} CHUMBY rings ${n}`); };
@@ -1032,7 +1032,9 @@ function chumbyScene(q, s) {
           if (f.get('type') !== null) for (const k of ['type', 'arg', 'param', 'param_description', 'duration', 'snooze', 'auto_dismiss']) one[k] = f.get(k) || '';
           live.state.alarms = [...live.state.alarms.filter(x => x.name !== oname), one];
           live.state.skipped = pinned(live.state, name, at);
-          return json({ ok: true, confirmed: live.state.skipped !== null, pending: false, skipped: live.state.skipped });
+          const done = { ok: true, confirmed: live.state.skipped !== null, pending: false, skipped: live.state.skipped };
+          if (scene.startsWith('aring')) { standLog(`${scene} POST once ${name}: ${at} to ${to}`); setTimeout(() => json(done), 6000); return true; }   // (12-31: time for a picture while it saves)
+          return json(done);
         }
         // A Pandora station from its share link: the answer comes at once, the result in the state.
         if (a === 'pstation') {

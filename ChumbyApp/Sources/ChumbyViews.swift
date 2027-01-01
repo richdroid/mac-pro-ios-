@@ -451,30 +451,6 @@ struct PageTitle<Trailing: View>: View {
 }
 
 // MARK: - iPhone Duo panes
-// One pane or two is settled with the app on the screen only. As it goes to the background iOS lays it out in its other
-// postures for the pictures it keeps; open upright the list became two panes and back, and he came back to a page at its top
-// (12-30, on film: Alarms, scrolled to the switch, left for Settings and come back to).
-private struct PaneHold: ViewModifier {
-    @Environment(\.paneLayout) private var now
-    @State private var kept: Bool?
-    @State private var back = 0
-    private var away: Bool {
-        #if canImport(UIKit)
-        return UIApplication.shared.applicationState == .background
-        #else
-        return false
-        #endif
-    }
-    func body(content: Content) -> some View {
-        content.environment(\.paneLayout, away ? kept ?? now : now)
-            .onChange(of: now, initial: true) { _, n in if !away { kept = n } }
-            // (folded or opened meanwhile: read afresh)
-            #if canImport(UIKit)
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in if kept != now { kept = now; back += 1 } }
-            #endif
-            .onChange(of: back) { }
-    }
-}
 struct TwoPane<L: View, R: View>: View {
     @Environment(\.paneLayout) private var panes
     @Environment(\.horizontalSizeClass) private var size
@@ -716,7 +692,7 @@ extension View {
     func tabPage(_ tab: Int, _ model: ChumbyModel) -> some View {
         // Held at its size and safe area while the edge swipe moves it (Shared/Duo.swift HoldsWhileMoving): the tab coming
         // back under a page swiped off slides in whole instead of re-flowing its rows as it goes (later list 11-24, 12).
-        self.holdsWhileMoving("tab \(tab)").modifier(TabBarFade(top: tab != 0)).overSea(active: model.tab == tab).pageLog("tab \(tab)")
+        self.holdsWhileMoving("tab \(tab)").modifier(TabBarFade()).overSea(active: model.tab == tab).pageLog("tab \(tab)")
             // Its name for the system (Back over a page pushed from it, and the long press on Back), its bar hidden.
             .navigationTitle(RootView.titles[tab] ?? "")
             .toolbar(.hidden, for: .navigationBar)
@@ -784,7 +760,6 @@ struct RootView: View {
                 }
                 .onChange(of: model.tab) { _, t in Haptic.fire(.tick); UserDefaults.standard.set(t, forKey: "tab"); if t == 2 { ChumbyNotify.shared.clearDelivered() } }
             }
-            .modifier(PaneHold())
             .tint(ChumbyPalette.acc(scheme == .dark))
             .foregroundStyle(ChumbyPalette.ink(scheme == .dark))
             // Under the ringing page nothing on a tab moves: whatever a ring's start, snooze or end changes here is in
@@ -4073,12 +4048,8 @@ struct SkipCard: View {
                                 }
                             }
                         }
-                        // (gone before the card has closed over it: it was cut across as the card shrank; film, 12-25)
-                        Group {
-                            if moved != nil { backCapsule(next.0) }
-                            else if let d = ownDay { backToUsual(d) }
-                        }
-                        .transition(.asymmetric(insertion: .opacity.animation(.easeIn(duration: 0.18).delay(0.12)), removal: .opacity.animation(.easeOut(duration: 0.08))))
+                        if moved != nil { backCapsule(next.0) }
+                        else if let d = ownDay { backToUsual(d) }
                     }
                     .padding(.horizontal, 18).padding(.vertical, 16)
                 }

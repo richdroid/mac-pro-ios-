@@ -139,6 +139,15 @@ stopped_() { local k; for k in $(seq 40); do awk '/CHUMBY rings/{x=0} /CHUMBY st
 # Center pulled down over the app is the same list the Lock Screen has: the ring's card and its notices in it.
 sheet_() { T 60 $D "$DEVICE" --display $(shown) path 0.35 0.003 0.05 0.35 0.75 0.35 1; say "Notification Center pulled down ($?)"; }
 gone_() { C=0; case $x in
+# jo. Just this once, folded, on a daily alarm of its own, 24 minutes off: ten minutes later, set by a finger; a picture while it saves (the
+# stand answers after 6 s); then Home, and Alarms, where it is listed. The stand's log has what iOS lists and what the app keeps.
+jo) AT=$(ctl new_far | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); say "far rings at $(date -r $AT +%H:%M:%S)"
+  W=14 open_ -tab 0; say "before"; shot_ $N-0-home
+  xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3; say "film $N"
+  W=14 open_ -tab 0 -pose justonce; shot_ $N-1-open; tap "Ten minutes later"; sleep 2; shot_ $N-2-later
+  touch_ 0.897 0.381 0.08; say "finger on the check"; sleep 1.5; shot_ $N-3-saving; say "picture while it saves"; sleep 2; shot_ $N-4-saving; sleep 9; shot_ $N-5-home; say "set"
+  W=14 open_ -tab 2; shot_ $N-6-alarms; say "listed"; sleep 8
+  kill -INT $REC; wait $REC; REC=; say "end $N"; sleep 20;;
 # i. Settings in front, nobody touches: the simulator's first alarm, thrown away. u. The page in front, not filmed: whether filming it is what
 # makes the alarm late to be drawn.
 i) ring his; away; until_s 150;;
@@ -188,7 +197,7 @@ z) back_ 115; until_s 160; ctl snooze; say "snoozed on the Chumby"; noclip 180; 
 h) ring his; until_s 60; touch_ 0.5 0.12 0.08; clip 96; until_s 100; ctl stop; noclip 125; clip 296; noclip 312;;
 esac; clear_; }
 
-scene_() { local x=${1%%-*} P=${1#*-}; [ $P = $1 ] && P=up; pose $P; N=$x-$P; say "SCENE $1"
+scene_() { local x=${1%%-*} P=${1#*-}; [ $P = $1 ] && P=up; pose $P; N=db-$x-$P; say "SCENE $1"
 # (B, S: b and s below, among the scenes of a run that films the others)
 case $x in B) x=b; N=b-$P;; S) x=s; N=s-$P;; *) [ "$PART" = gone ] && { gone_; return; };; esac
 case $x in
