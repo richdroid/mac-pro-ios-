@@ -63,7 +63,8 @@ films_recorder() {
 films_share() {
   STEPS="aim=share-chart:8 shot:3 tap=$3:1 shot:2 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-ranked$1 $2 28 -tab 1
   if [ "$1" = -open ]; then STEPS="aim=share-collage:8 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 18 -tab 1
-  else STEPS="fling:7 move=0.5,0.78,0.5,0.48:2 shot:2 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 24 -tab 1; fi
+  else local to="slow:7 slow:2 slow:2 slow:2"; [ "$1" = -portrait ] && to="slow:7 slow:2"
+    STEPS="$to shot:2 aim=share-collage:1 shot:3 tap=$3:1 shot:2" film share-collage$1 $2 32 -tab 1; fi
   STEPS="aim=share-chart:8 aim=share-chart:0 shot:3 tap=$3:1 shot:2" film share-not-ready$1 $2 22 -tab 1 -shareSlow 1.5
   STEPS="aim=share-chart:8 shot:1 aim=share-chart:1 shot:3 tap=$3:1 shot:2" film share-fails$1 $2 24 -tab 1 -shareFail 1
   # A week of the list and days of his own, each shared from its chart. (Past the stretches the list is weeks alone, wherever it stops;

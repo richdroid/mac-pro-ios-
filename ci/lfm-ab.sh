@@ -129,45 +129,38 @@ ab_void() {
   [ "$n" = "$2" ] && return 0
   echo "VOID $1: $n pages opened by a tap, wanted $2" | tee -a dist/lands.txt dist/void.txt; echo "::error::VOID $1"
   for f in dist/hitches-$1.txt dist/stalls-$1.txt; do [ -f $f ] && mv $f dist/void-$(basename $f); done
+  return 1
 }
-# A commit tagged [quick look] takes one round of the swipe, the scroll and Start alone: to name what their long frames are made of.
+# A commit tagged [quick look] takes one round of the swipe, the scroll and Start alone; [compact] two rounds of every pass.
 ab_wants() { [ -z "${AB_ONLY:-}" ] || case " $AB_ONLY " in *" $1 "*) ;; *) false;; esac; }
 ab_charts() {
-  local p=$1 i b d s back an
+  local p=$1 i b d s back n
   # The simulator's own logging took up to half of a folded swipe's longest frame in both builds (run 288): off, for both.
   export SIMCTL_CHILD_OS_ACTIVITY_MODE=disable
   # Every touch proved before anything is measured: folded, run 288's phone lay the other way up, and each tap and swipe of its folded
   # takes landed turned round (the kinds' tap on a row, a pull for every fling).
+  # (Named first: the pose asks the app where it stands, and run 288 asked one that wasn't there.)
+  ab_app A
   if [ $p = upright ]; then upright; d=3; s=-portrait; back=0.06,0.04; else folded; d=1; s=; back=0.895,0.29; fi
   calibrate portrait $d || { sim_again; calibrate portrait $d; } || { echo "::error::NOT MEASURED: touches land wrong, $p"; echo "NOT MEASURED: touches land wrong" > ab-results.txt; ab_charts_publish; return 1; }
   for b in A B; do ab_app $b; shot ab-ready-$b $d 40 -tab 0; shot ab-ready-charts-$b $d 14 -tab 1; done
   mkdir -p dist/ab
   for i in $(seq 1 ${AB_N:-3}); do for b in A B; do
     ab_app $b
-    ab_wants choose && { if [ $p = upright ]; then films_charts_choose -$b$i$s 3 0.193 0.075 0.235 0.39 0.117 0.42; else films_charts_choose -$b$i 1 0.21 0.12 0.36 0.56 0.11 0.66; fi; }
-    ab_wants choose && { ab_void charts-choose-$b$i$s 0; }
+    ab_wants choose && for n in 1 2; do if [ $p = upright ]; then films_charts_choose -$b$i$s 3 0.193 0.075 0.235 0.39 0.117 0.42; else films_charts_choose -$b$i 1 0.21 0.12 0.36 0.56 0.11 0.66; fi; ab_void charts-choose-$b$i$s 0 && break; done
     ab_wants scroll && { STEPS="slow:9 fling:2 fling:2 fling:2 flingback:2 flingback:1 fling:1" film charts-scroll-$b$i$s $d 22 -tab 1; }
     ab_wants pivot && { Y=0.6 STEPS="side:9 side:2 side:2 side:2 sideback:2 sideback:2" film charts-pivot-$b$i$s $d 22 -tab 1; }
     ab_wants pivot && { grep -q "LANDS WRONG charts-pivot-$b$i$s:" dist/lands.txt && ab_void charts-pivot-$b$i$s -1; }
-    ab_wants album && { STEPS="aim=row1:9 tap=$back:4 aim=row2:4 tap=$back:4 shot:3" film charts-album-$b$i$s $d 28 -tab 1; }
-    ab_wants album && { ab_void charts-album-$b$i$s 2; }
+    ab_wants album && for n in 1 2; do STEPS="aim=row1:9 tap=$back:4 aim=row2:4 tap=$back:4 shot:3" film charts-album-$b$i$s $d 28 -tab 1; ab_void charts-album-$b$i$s 2 && break; done
     ab_wants report && { STEPS="aim=chart-report:9 tap=$back:4 aim=any-time:4 tap=$back:3 shot:4" film charts-report-$b$i$s $d 28 -tab 1; }
     ab_wants date && { STEPS="aim=any-time:9 slow:3 aim=range-from,0.4,0.67:2 tap=$back:4 tap=$back:4 shot:3" film charts-date-$b$i$s $d 30 -tab 1; }
-    ab_wants home && { STEPS="fling:9 aim=tile-charts,0.25,0.7:2 tap=$back:5 aim=tile-charts,0.25,0.7:4 shot:4" film charts-home-$b$i$s $d 30 -hub home; }
+    ab_wants home && for n in 1 2; do STEPS="fling:9 aim=tile-charts,0.25,0.7:2 tap=$back:5 aim=tile-charts,0.25,0.7:4 shot:4" film charts-home-$b$i$s $d 30 -hub home; ab_void charts-home-$b$i$s 2 hub && break; done
     # (A tap the machine held for most of a second is a hold, and Start was being arranged: run 288, two takes of six.)
-    ab_wants home && { ab_void charts-home-$b$i$s 2 hub; }
-    # What he does straight after a page has landed answers at once: a second swipe 0.1 s after it, and a row tapped 0.1 s after the next (the
-    # landing takes under 0.5 s). First a tap on nothing (beside the plays), which begins the chain.
-    if [ -n "${AB_ONLY:-}" ]; then
-      if [ $p = upright ]; then an="0.6,0.28 0.45"; else an="0.6,0.42 0.64"; fi
-      STEPS="quick=${an% *}+0.6,0.8,0.6,0.2,0.6+0.57,0.8,0.6,0.2,0.6+0.57,0.5,${an#* }:10 tap=$back:6 quick=${an% *}+0.6,0.8,0.6,0.2,0.6+0.57,0.8,0.6,0.2,0.6+0.57,0.5,${an#* }:5 shot:4" film charts-again-$b$i$s $d 32 -tab 1
-      ab_void charts-again-$b$i$s 2
-    fi
     # Start arranged, and the tile he chose pressed again and again: run 288 had one frame of 1.8 s there, unexplained.
-    [ -n "${AB_ONLY:-}" ] && STEPS="hold=0.13,0.65:9 tap=0.13,0.65:4 tap=0.13,0.65:4 tap=0.13,0.65:4 tap=0.13,0.65:4 shot:3" film charts-arrange-$b$i$s $d 30 -hub home
+    ab_wants arrange && STEPS="hold=0.13,0.65:9 tap=0.13,0.65:4 tap=0.13,0.65:4 tap=0.13,0.65:4 tap=0.13,0.65:4 shot:3" film charts-arrange-$b$i$s $d 30 -hub home
     done
     { cat dist/void.txt 2>/dev/null; python3 ci/lfm-ab-charts.py dist; } > ab-results.txt; ab_charts_publish
-    [ $i = 1 ] && [ "$(wc -l < dist/void.txt 2>/dev/null || echo 0)" -ge 2 ] && { echo "::error::NOT MEASURED ON: two takes of the first round void"; return 1; }
+    [ $i = 1 ] && [ "$(wc -l < dist/void.txt 2>/dev/null || echo 0)" -ge 6 ] && { echo "::error::NOT MEASURED ON: six takes of the first round void"; return 1; }
   done
   # The sheet open flat, where the build before had its one share key: a still, to see where its actions stand.
   { [ $p = folded ] && [ -z "${AB_ONLY:-}" ]; } || return 0

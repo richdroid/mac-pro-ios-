@@ -278,8 +278,8 @@ jobs:
           AB: ${{ steps.two.outputs.a }} ${{ steps.two.outputs.b }}
           BACK_FIRST: ${{ contains(github.event.head_commit.message, '[back and first]') }}
           CHARTS: ${{ matrix.charts }}
-          AB_ONLY: ${{ contains(github.event.head_commit.message, '[quick look]') && 'scroll pivot home' || '' }}
-          AB_N: ${{ contains(github.event.head_commit.message, '[quick look]') && '1' || '3' }}
+          AB_ONLY: ${{ contains(github.event.head_commit.message, '[quick look]') && 'scroll pivot home arrange' || '' }}
+          AB_N: ${{ contains(github.event.head_commit.message, '[quick look]') && '1' || contains(github.event.head_commit.message, '[compact]') && '2' || '3' }}
         run: |
           set +e
           mkdir -p dist

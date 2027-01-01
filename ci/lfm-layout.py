@@ -1,5 +1,5 @@
 # The words of two builds' stills against each other (ci/lfm-layout.sh).
-# find WORDS < words: where they stand, the topmost, as "x y" (the middle of them). compare WORDS.tsv MEANT.txt: exit 1 when something differs
+# compare WORDS.tsv MEANT.txt: exit 1 when something differs
 # that isn't meant to, 2 when a page's headings stand in another order. MEANT.txt: STILL (a pattern) <tab> A, B or AB <tab> WORD (a pattern) <tab> reason.
 import collections, difflib, fnmatch, os, re, sys
 
@@ -13,20 +13,8 @@ def read(lines):
     return out
 def plain(t): return re.sub(r"[^a-z0-9#%]", "", t.lower())
 
-if sys.argv[1] == "find":
-    want = [plain(w) for w in sys.argv[2].split()]
-    words = [w for v in read(sys.stdin).values() for w in v if plain(w["t"])]
-    hits = []
-    for i in range(len(words) - len(want) + 1):
-        run = words[i:i + len(want)]
-        if all(plain(a["t"]) == b for a, b in zip(run, want)) and max(abs(a["y"] - run[0]["y"]) for a in run) < 0.02: hits.append(run)
-    if hits:
-        r = min(hits, key=lambda r: round(r[0]["y"], 2))
-        a, b = r[0], r[-1]
-        print("%.4f %.4f" % ((a["x"] + b["x"] + b["w"]) / 2, sum(w["y"] + w["h"] / 2 for w in r) / len(r)))
-    sys.exit(0)
-
 words = read(open(sys.argv[2]))
+if any(w["t"].startswith("UNREAD") for v in words.values() for w in v): sys.exit("THE STILLS COULDN'T BE READ: nothing is compared")
 meant = [l.rstrip("\n").split("\t") for l in open(sys.argv[3]) if l.strip() and not l.startswith("#")]
 def is_meant(still, b, w):
     for m in meant:
@@ -34,7 +22,7 @@ def is_meant(still, b, w):
 HEAD = re.compile(r"(artists|albums|songs|plays|listening|top|collage|size|any|time|report|share|show|all|the|vs|week|weeks|last|days?|months?|year|charts|new|entries|of|by|world|worlds)$")
 stills = collections.OrderedDict()
 for f, v in words.items():
-    m = re.match(r"(.*)\.([AB])\.png$", os.path.basename(f))
+    m = re.match(r"(.*)\.([AB])\.(?:png|jpg)$", os.path.basename(f))
     if m: stills.setdefault(m[1], {})[m[2]] = v
 faults, moved, seen = 0, False, collections.Counter()
 
@@ -56,13 +44,13 @@ def heads(ss, b):
         for r in rows:
             r.sort(key=lambda w: w["x"]); runs.append([r[0]])
             for w in r[1:]:
-                if w["x"] - runs[-1][-1]["x"] - runs[-1][-1]["w"] > 0.13: runs.append([w])
+                if w["x"] - runs[-1][-1]["x"] - runs[-1][-1]["w"] > 0.055: runs.append([w])
                 else: runs[-1].append(w)
         for r in runs:
             t = " ".join(plain(w["t"]) for w in r)
             if t and all(HEAD.fullmatch(p) or re.fullmatch(r"\d+", p) for p in t.split()) and re.search("[a-z]", t) and t not in ("new",):
-                t = re.sub(r"\d+", "#", t)
-                if t not in out[-14:]: out.append(t)
+                t = re.sub(r"( #)+$", "", re.sub(r"\d+", "#", t))
+                if t not in out: out.append(t)
     return out
 for (p, k), ss in pages.items():
     a, b = heads(ss, "A"), heads(ss, "B")
@@ -71,6 +59,7 @@ for (p, k), ss in pages.items():
 
 # Every word's place and size. What scrolls may stand a little higher or lower as a whole (two drags are never quite the same).
 for s, by in stills.items():
+    if re.search(r"\.sheet", s): continue  # (the system's sheet, looked at by eye: folded and upright the build before has none)
     if len(by) < 2: print(f"ONLY ONE OF {s}"); faults += 1; continue
     norm = lambda v: [dict(w, k=re.sub(r"\d+", "#", plain(w["t"]))) for w in v if plain(w["t"]) and not re.fullmatch(r"\d{1,2}:\d\d", w["t"]) and len(plain(w["t"])) > 1]
     A, B = norm(by["A"]), norm(by["B"])

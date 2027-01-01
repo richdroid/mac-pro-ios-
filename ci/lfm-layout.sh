@@ -1,19 +1,12 @@
 # [layout]: Charts as the build before has it and as this one has it, still beside still, on one machine with the same made-up data. Sourced
-# after lfm-sim.sh, lfm-films.sh and lfm-ab.sh. Every press is on a word read off the screen (lfm-ocr.swift), so nothing is asked of either
-# build. A is the build before, B this one. ci/lfm-layout.py reads the two: each page's headings in order, then every word's place and size;
-# what was meant to change stands in ci/lfm-layout-meant.txt with its reason, and anything else ends the job red.
+# after lfm-sim.sh, lfm-films.sh and lfm-ab.sh. A is the build before, B this one. The stills are read and compared afterwards, on a Mac
+# (lfm-ocr.swift, lfm-layout.py: each page's headings in order, then every word's place and size; the runners' machines have no text
+# recogniser that works). What was meant to change stands in ci/lfm-layout-meant.txt with its reason; anything else is a fault.
 
-lay_xy() { # WORDS: where they stand on the screen now (the topmost), as "x y"; nothing when they aren't there
-  xcrun simctl io "$DEVICE" screenshot --display=$LD /tmp/lay.png > /dev/null 2>&1
-  /tmp/ocr /tmp/lay.png | python3 ci/lfm-layout.py find "$*"
+lay_aim() { # NAME,X,Y: pressed where the app says it stands (both builds know the name), or at X,Y
+  $D "$DEVICE" touch $(aim_at lay-$LP-$LB $1) 0.05 > /dev/null || echo "tap failed"; sleep ${LAY_WAIT:-4}
 }
-lay_tap() { # WORDS: pressed where they stand, looked for up to three times
-  local xy n
-  for n in 1 2 3; do xy=$(lay_xy "$*"); [ -n "$xy" ] && break; sleep 2; done
-  if [ -z "$xy" ]; then echo "LAY NOT FOUND $LP $LB \"$*\"" | tee -a dist/layout-log.txt; return 1; fi
-  $D "$DEVICE" touch $xy 0.05 > /dev/null || echo "tap failed"
-  sleep ${LAY_WAIT:-4}
-}
+lay_at() { $D "$DEVICE" touch $1 $2 0.05 > /dev/null || echo "tap failed"; sleep ${LAY_WAIT:-4}; }
 lay_still() { xcrun simctl io "$DEVICE" screenshot --display=$LD dist/lay/$LP.$1.$LB.png > /dev/null 2>&1; }
 lay_open() { # the app opened anew
   xcrun simctl terminate "$DEVICE" $APP > /dev/null 2>&1; sleep 1
@@ -27,21 +20,12 @@ lay_foot() { # NAME X STEPS: scrolled to its foot by the same drags, a still aft
 lay_back() { $D "$DEVICE" touch $LBACK 0.05 > /dev/null || echo "back failed"; sleep 4; }
 lay_pose() { # folded upright open
   case $1 in
-    folded) LD=1 LBACK="0.895 0.29" LOUT="0.3 0.04"; folded;;
-    upright) LD=3 LBACK="0.06 0.04" LOUT="0.5 0.04"; upright;;
-    open) LD=3 LBACK="0.948 0.22" LOUT="0.05 0.5"; flat;;
+    folded) LD=1 LBACK="0.895 0.29" LOUT="0.3 0.04" KX="0.12 0.36 0.56" KY=0.21 NAME2="0.66 0.11" ALL="3 0.6" END="18 0.85"; folded;;
+    upright) LD=3 LBACK="0.06 0.04" LOUT="0.5 0.04" KX="0.075 0.235 0.39" KY=0.193 NAME2="0.42 0.117" ALL="2 0.456" END="13 0.515"; upright;;
+    open) LD=3 LBACK="0.948 0.22" LOUT="0.05 0.5" KX="0.145 0.227 0.306" KY=0.335 ALL="2 0.513" END="16 0.71" ALLX=65; flat;;
   esac
 }
 
-# Open flat: a press proved to land where it is meant (the other kind's list comes), the phone turned the other way if not.
-lay_true() {
-  local r
-  for r in - 4 3; do
-    [ $r != - ] && { $D "$DEVICE" rotate $r > /dev/null 2>&1; sleep 5; }
-    lay_open -tab 1 -kind 1; LB=- lay_tap songs; [ -n "$(lay_xy top songs)" ] && { echo "touches true, open flat (rotate $r)"; return 0; }
-  done
-  return 1
-}
 # The page top to foot, for each kind.
 lay_pages() {
   local k n=0
@@ -55,39 +39,40 @@ lay_pages() {
     n=$((n + 1))
   done
 }
-# The page used, and looked at again each time.
+# The page used, and looked at again each time. (KX, KY: where the three kinds stand; NAME2: the second stretch's name.)
 lay_uses() {
-  local k n i
+  local k n i x=0.5
   lay_open -tab 1 -kind 1; lay_still rest
-  for k in artists songs albums; do lay_tap $k; lay_still kind-$k; done
+  lay_at ${KX%% *} $KY; lay_still kind-artists; lay_at ${KX##* } $KY; lay_still kind-songs; k=${KX#* }; lay_at ${k% *} $KY; lay_still kind-albums
   if [ $LP = open ]; then
-    lay_tap "7 days"; lay_still stretch-open; lay_tap "30 days"; lay_still stretch-named; lay_tap "30 days"; lay_tap "7 days"; lay_still stretch-back
+    lay_aim stretch,0.2,0.27; lay_still stretch-open
+    k=$(aim_at lay-stretch stretch-first,0.2,0.33); lay_at ${k% *} $(echo "${k#* }" | awk '{print $1 + 40 / 669}'); lay_still stretch-named
+    lay_aim stretch,0.2,0.27; lay_aim stretch-first,0.2,0.33; lay_still stretch-back
   else
     lay_drag 0.8 0.6 0.2 0.6 0.25; lay_still stretch-swiped; lay_drag 0.2 0.6 0.8 0.6 0.25; lay_still stretch-swiped-back
-    lay_tap "30 days"; lay_still stretch-named
+    lay_at $NAME2; lay_still stretch-named
   fi
-  lay_tap "report"; lay_still report; lay_back; lay_still report-back
-  lay_tap "any time"; lay_still any-time; lay_back; lay_still any-time-back
-  lay_tap "any time"; lay_tap "3 days"; lay_still days
-  lay_tap "any time"
-  for i in 1 2 3 4 5; do [ -n "$(lay_xy nov 22)" ] && break; if [ $LP = open ]; then lay_drag 0.8 0.75 0.2 0.75 0.4; else lay_drag 0.5 0.8 0.5 0.3 0.4; fi; done
-  lay_tap "nov 22"; lay_still week
-  # "show all", and closed again at its end.
-  lay_open -tab 1 -kind 1
-  local x=0.5; [ $LP = open ] && x=0.6
-  for i in 1 2 3 4 5; do [ -n "$(lay_xy show all)" ] && break; lay_drag $x 0.82 $x 0.42; done
-  lay_tap "show all"; lay_still all-open
-  for i in $(seq 1 24); do [ -n "$(lay_xy show the top)" ] && break; $D "$DEVICE" drag $x 0.85 $x 0.15 0.12 > /dev/null; sleep 1.5; done
-  lay_still all-end; lay_tap "show the top"; lay_still all-closed
+  lay_aim chart-report,0.3,0.28; lay_still report; lay_back; lay_still report-back
+  lay_aim any-time,0.15,0.28; lay_still any-time; lay_back; lay_still any-time-back
+  lay_aim any-time,0.15,0.28; lay_aim preset-3-days,0.2,0.4; lay_still days
+  lay_open -tab 1 -kind 1 -pose weeks; lay_still weeks
+  if [ $LP = open ]; then lay_drag 0.8 0.75 0.2 0.75 0.25; lay_drag 0.8 0.75 0.2 0.75 0.25; lay_at 0.7 0.5
+  else lay_drag 0.5 0.82 0.5 0.42; lay_drag 0.5 0.82 0.5 0.42; lay_drag 0.5 0.82 0.5 0.42; lay_at 0.4 0.6; fi
+  lay_still week
+  # "show all", and closed again at its end: the same drags bring the key to the same place in both builds (ALL: how many, where; END: on
+  # through the 65 rows more).
+  lay_open -tab 1 -kind 1; [ $LP = open ] && x=0.6
+  for i in $(seq 1 ${ALL% *}); do lay_drag $x 0.82 $x 0.42; done; lay_still all-before; lay_at 0.${ALLX:-5} ${ALL#* }; lay_still all-open
+  for i in $(seq 1 ${END% *}); do lay_drag $x 0.82 $x 0.42; done; lay_still all-end; lay_at 0.${ALLX:-5} ${END#* }; lay_still all-closed
   # The sheet up and let go. (Folded and upright only this build has a key for it: the other's still is the page untouched.)
   lay_open -tab 1 -kind 1
-  if [ $LB = B ] || [ $LP = open ]; then LAY_WAIT=9 lay_tap "share"; xcrun simctl io "$DEVICE" screenshot --display=$LD dist/lay-sheet-$LP.$LB.png > /dev/null 2>&1; $D "$DEVICE" touch $LOUT 0.05 > /dev/null; sleep 4; fi
-  lay_still shared
+  if [ $LB = B ]; then LAY_WAIT=9 lay_aim share-chart,0.39,0.27; elif [ $LP = open ]; then LAY_WAIT=9 lay_at 0.389 0.624; fi
+  lay_still sheet; { [ $LB = B ] || [ $LP = open ]; } && lay_at $LOUT; lay_still shared
   xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1; sleep 5; xcrun simctl launch "$DEVICE" $APP > /dev/null 2>&1; sleep 5; lay_still came-back
   # What a row opens, and Back.
   n=0
   for k in artist album song; do
-    lay_open -tab 1 -kind $n; $D "$DEVICE" touch $(aim_at lay-$k row1,0.5,0.63) 0.05 > /dev/null; sleep 7; lay_still opens-$k; lay_back; lay_still opens-$k-back; n=$((n + 1))
+    lay_open -tab 1 -kind $n; lay_aim row1,0.5,0.63; sleep 3; lay_still opens-$k; lay_back; lay_still opens-$k-back; n=$((n + 1))
   done
   lay_open -hub home; lay_still start
 }
@@ -101,48 +86,37 @@ lay_turns() {
   orient landscape 1 > /dev/null; sleep 2; $D "$DEVICE" pose open > /dev/null; sleep 9; LD=3; orient landscape 3 > /dev/null; sleep 5; lay_still turn-5-folded-to-open
   $D "$DEVICE" pose closed > /dev/null; sleep 9; LD=1; orient portrait 1 > /dev/null; sleep 5; lay_still turn-6-open-to-folded
 }
-# The system's sheet after a fold and an opening under it: how many taps outside it takes, in each build. (Open flat both have a key.)
+# The system's sheet after a fold and an opening under it: a still after each tap outside it, in each build. (Open flat both have a key.)
 lay_sheet_fold() {
+  local n
   lay_pose open; lay_open -tab 1 -kind 1
-  LAY_WAIT=9 lay_tap "share" || return
+  if [ $LB = B ]; then LAY_WAIT=9 lay_aim share-chart,0.39,0.27; else LAY_WAIT=9 lay_at 0.389 0.624; fi
   $D "$DEVICE" pose closed > /dev/null; sleep 8; $D "$DEVICE" pose open > /dev/null; sleep 9; orient landscape 3 > /dev/null; sleep 4
-  local n=0
-  while [ -n "$(lay_xy Copy)" ] && [ $n -lt 4 ]; do n=$((n + 1)); $D "$DEVICE" touch $LOUT 0.05 > /dev/null; sleep 4; done
-  echo "SHEET AFTER A FOLD, open flat, $LB: gone after $n taps outside$([ $n -ge 4 ] && echo ' (still up)')" | tee -a dist/layout-log.txt
+  lay_still sheetfold-0; for n in 1 2 3; do lay_at $LOUT; lay_still sheetfold-$n; done
 }
 
 lay_publish() {
   rm -rf dist/layj; mkdir -p dist/layj
-  local f; for f in dist/lay/*.png dist/lay-sheet-*.png; do [ -f "$f" ] && sips -s format jpeg -s formatOptions 80 -Z 1100 "$f" --out dist/layj/$(basename "$f" .png).jpg > /dev/null 2>&1; done
-  { echo "$GITHUB_SHA layout run $GITHUB_RUN_NUMBER $LAY"; cat dist/layout.txt dist/layout-log.txt 2>/dev/null; } > layout-$LAY.txt
-  (cd dist && zip -q0r ../layout-$LAY.zip layj words-*.tsv layout.txt layout-log.txt lands.txt 2>/dev/null)
-  release; upload layout-$LAY.txt layout-$LAY.zip
-}
-# Each still read, the two builds compared. STAGE names the stills; not 0 when something differs that isn't on the list.
-lay_compare() {
-  /tmp/ocr dist/lay/$1 > dist/words-$2.tsv 2>/dev/null
-  python3 ci/lfm-layout.py compare dist/words-$2.tsv ci/lfm-layout-meant.txt | tee -a dist/layout.txt
-  return ${PIPESTATUS[0]}
+  local f; for f in dist/lay/*.png; do [ -f "$f" ] && sips -s format jpeg -s formatOptions 85 -Z 1200 "$f" --out dist/layj/$(basename "$f" .png).jpg > /dev/null 2>&1; done
+  echo "$GITHUB_SHA layout run $GITHUB_RUN_NUMBER $LAY: $1, $(ls dist/layj | wc -l) stills" > layout-$LAY.txt
+  rm -f layout-$LAY.zip; (cd dist && zip -qr ../layout-$LAY.zip layj lands.txt crash 2>/dev/null)
+  release; upload layout-$LAY.zip layout-$LAY.txt
 }
 
 lay_run() {
-  # (The runner's shell ends a step at the first command that fails; here a difference is an answer, to be published.)
+  # (The runner's shell ends a step at the first command that fails; here one that fails is said, and the rest goes on.)
   set +e
-  local bad=0
-  LAY=$1; mkdir -p dist/lay; : > dist/layout.txt; : > dist/layout-log.txt
-  swiftc -O -o /tmp/ocr ci/lfm-ocr.swift || return 1
+  LAY=$1; LP=$1; mkdir -p dist/lay
   sim_setup ""; ab_install; ab_app A
-  LP=$LAY; lay_pose $LP
-  if [ $LP = open ]; then lay_true; else calibrate portrait $LD || { sim_again; calibrate portrait $LD; }; fi || { echo "TOUCHES LAND WRONG, $LP: not compared" | tee -a dist/layout-log.txt; lay_publish; return 1; }
-  # First the page as it is opened, top to foot: a heading that moved ends it here (a word's place is said, and the rest is still looked at).
+  lay_pose $LP
+  [ $LP = open ] || calibrate portrait $LD || { sim_again; calibrate portrait $LD; } || { lay_publish "TOUCHES LAND WRONG, not compared"; return 1; }
+  # Each left open and alone once: a first launch makes its history file, and Charts shows Last.fm's own chart until it is there.
+  for LB in A B; do ab_app $LB; lay_open -tab 1; sleep 45; done
   for LB in A B; do ab_app $LB; lay_pages; done
-  lay_compare "$LP.page-*.png" page; bad=$?
-  lay_publish
-  [ $bad = 2 ] && { echo "::error::THE PAGE ISN'T LAID OUT AS BEFORE, $LP: see layout-$LAY.txt"; return 1; }
+  lay_publish "the page top to foot"
   for LB in A B; do ab_app $LB; lay_uses; done
+  lay_publish "and used"
   if [ $LAY = folded ]; then LP=turns; for LB in A B; do ab_app $LB; lay_turns; done; LP=$LAY; fi
   if [ $LAY = open ]; then for LB in A B; do ab_app $LB; lay_sheet_fold; done; fi
-  lay_compare "*.png" all; bad=$?
-  crash_reports; lay_publish
-  [ $bad = 0 ]
+  crash_reports; lay_publish "done"
 }
