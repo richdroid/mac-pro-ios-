@@ -1346,7 +1346,7 @@ final class TVModel {
     // anywhere begins there. Both went by the card's older word: "Resumes at 15:18" under an episode played to its end.
     // `over`: he had it start over, and left it within its first hundredth: from the start stands, the spot known before kept for
     // "Resume instead".
-    struct Left { var session: TVStatus.Session, heard: Date, spot: Double, at: Date, listed: Double?, over = false }
+    struct Left { var session: TVStatus.Session, heard: Date, spot: Double, at: Date, listed: Double?, over = false, refused: Double? = nil }
     @ObservationIgnored private var lefts: [Left] = []
     // The film or episode last read on the TV, and when that was.
     @ObservationIgnored private var seenOn: (session: TVStatus.Session, heard: Date)?
@@ -1387,8 +1387,10 @@ final class TVModel {
     // Continue watching has come anew, or its word of before may count by now.
     func listedAnew() {
         for i in lefts.indices {
-            guard let p = Self.listed(lefts[i]), p > 0.01 || !lefts[i].over, SpotRule.takes(listed: p, was: lefts[i].listed, left: lefts[i].spot, since: Date().timeIntervalSince(lefts[i].at)) else { continue }
-            lefts[i].spot = p; lefts[i].listed = p; lefts[i].over = false; leftTurn += 1
+            let l = lefts[i], since = Date().timeIntervalSince(l.at)
+            guard let p = Self.listed(l), p > 0.01 || !l.over else { continue }
+            guard SpotRule.takes(listed: p, was: l.listed, refused: l.refused, left: l.spot, since: since) else { if since <= 600, SpotRule.credits(p, l.spot) { lefts[i].refused = p }; continue }
+            lefts[i].spot = p; lefts[i].listed = p; lefts[i].refused = nil; lefts[i].over = false; leftTurn += 1
         }
     }
     private func left(_ item: MediaItem) -> Left? {

@@ -405,8 +405,9 @@ def follows():  # the show's page while the TV goes on by itself: left alone, it
     f.screen('opened afresh, another stream ticked'); over('S2 E10', 'another stream ticked'); time.sleep(13); f.screen('still S2 E9, 720p ticked?'); f.end()
 def resume():  # a page open while the TV leaves what it plays part-way: "Resumes at" comes and nothing moves; what is then sent; an episode without one; a film
     get('/reset'); f = Film('35-resume'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=4, top=.2)
-    def at(why): f.screen(why); f.say('ROWS', *(f'"{e[0][:14]}" {e[3]}' for e in f.find('^(Episodes|Streams|1080p|720p|4K)', top=.1)), '| resume:', *(f'"{e[0]}" {e[2]} {e[3]}' for e in f.find('^(Resumes|Start over|Plays from|From the start|Resume)')) or ['none'])
-    def leaves(why, x=4): f.say('the TV leaves it part-way:', why); get('/set?leaves=1'); time.sleep(x); at('left part-way')
+    def at(why): f.screen(why); f.say('ROWS', *(f'"{e[0][:14]}" {e[3]}' for e in f.find('^(Episodes|Streams|1080p|720p|4K)', top=.1)), '| resume:', *([f'"{e[0]}" {e[2]} {e[3]}' for e in f.find('^(Resumes|Start over|Plays from|From the start|Resume)')] or ['none']), '| its line:', *(f'"{e[0]}"' for e in f.find(r'^\d+ min left')))
+    # 6 s: past the 5 s at which the app asks the TV.
+    def leaves(why, x=6): f.say('the TV leaves it part-way:', why); get('/set?leaves=1'); time.sleep(x); at('left part-way')
     at('at rest, a third in'); get('/set?play=S2E9&at=0.4'); f.say('on at the TV'); time.sleep(6); at('it is on'); leaves('the page at its top')
     get('/set?play=S2E9&at=0.6'); time.sleep(6); f.scroll(up=False); at('on, the page further down'); leaves('the page further down'); f.scroll()
     f.tap('^Start over', rest=2); at('from the start instead'); f.tap('^Resume( instead)?$', rest=2); at('and back')
@@ -435,7 +436,7 @@ def asked():  # the starts the stand-in was sent, in order: (clock, what)
         m = re.match(r'(\S+) play-stream (\{.*)', l)
         if m: b = json.loads(m[2]); got.append((float(m[1]), f"{b.get('video') or b.get('imdb')} " + ('restart' if b.get('restart') else f"resume {b['resume']}" if b.get('resume') else 'NO SPOT')))
     return got
-def words(f, why): f.say(why, '| the page says:', *(f'"{e[0]}"' for e in f.find('^(Resumes|Start over$|Plays from|From the start|Resume)')) or ['nothing of a spot'], '| the card:', *(f'"{e[0]}"' for e in f.find('^S2 E|Playing on')[:3]), '| the lip:', *(f'"{e[0]}"' for e in f.find('on the TV|^TV')[:2]))
+def words(f, why): f.say(why, '| the page says:', *([f'"{e[0]}"' for e in f.find('^(Resumes|Start over$|Plays from|From the start|Resume)')] or ['nothing of a spot']), *(['| (its episodes are OPEN, over the line that says it)'] if f.find('^Close episodes') else []), '| the card:', *(f'"{e[0]}"' for e in f.find('^S2 E|Playing on')[:3]), '| the lip:', *(f'"{e[0]}"' for e in f.find('on the TV|^TV')[:2]))
 def spots():  # where a start begins after the TV has left it: paused; played to its end, by its row; the TV out of reach; the phone away. Each as the stand-in was sent it
     get('/reset'); f = Film('37-spots'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap('^' + NEXT, rest=4, top=.2); x, y = big(f)
     def left(): f.say('the TV left it at', re.findall(r'left part-way (.*)', open('/tmp/tv-evening.log').read())[-1:])
@@ -449,6 +450,8 @@ def spots():  # where a start begins after the TV has left it: paused; played to
         if f.find('^9\\. ', top=ROWS_TOP + .03, foot=ROWS_END): break
         nudge(f, up=True)
     f.tap('^9\\. ', rest=3, top=ROWS_TOP, foot=ROWS_END); throw('1b ended and gone on, S2 E9 by its row', 'restart')
+    if f.find('^Close episodes'): f.say('NOT closed by the row: closed by its key'); back(f)
+    get('/set?play=S2E10&at=0.02'); time.sleep(8); get('/set?leaves=1'); time.sleep(8); left(); f.screen('1g S2 E10 barely begun, and left'); throw('1g left at 2 %', 'the minute the page says, 0:54 and on')
     get('/set?play=S2E9&at=0.5'); time.sleep(8); get('/set?tv=going'); f.say('the TV is out of reach'); time.sleep(20); words(f, '1c while it is out'); get('/set?leaves=1'); time.sleep(1); get('/set?tv=on'); f.say('the TV is back, nothing on'); time.sleep(14); left(); throw('1c out of reach part-way, back with nothing on', 'the last read, or a fresh word further on')
     get('/set?leaves=1'); time.sleep(8); f.tap('^Start over$', rest=2); words(f, '1e Start over pressed'); n = len(asked()); f.flick(x, y, dy=.3); f.wait('^TV: Pause|^Pause', 16); time.sleep(4); f.say('SENT', '1e from the start |', (asked()[n:] or ['NOTHING'])[0], '| wanted restart'); get('/set?leaves=1'); time.sleep(8); left(); throw('1e left again in its first seconds', 'restart')
     get('/set?secs=120'); get('/set?play=S2E9&at=0.2'); f.say('an episode of two minutes, 24 s in'); time.sleep(7); leave(f, 50); f.say('the phone asleep by now, the TV stopped'); get('/set?leaves=1'); left(); time.sleep(55)

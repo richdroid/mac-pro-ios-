@@ -616,6 +616,20 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     // Its end seen by the phone, and the list's last word of it a minute before that end, for good: still its end.
     m = world(on(9, 44.9)); BrowseStore.s.rows = cont(0.34); st = page(m); goes(m, to: TVStatus(session: nil)); BrowseStore.s.rows = cont(0.94); m.lefts[0].at -= 660; m.noteLeft(TVStatus(session: nil))
     w = await thrown(m, st.cardItem); check(w == "restart", "sent: ended, and the list never said more than its credits (\(w))")
+    // The ending watched again on purpose, the phone away: another word than the one refused, once the ten minutes are over.
+    m.noteLeft(TVStatus(session: nil)); BrowseStore.s.rows = cont(0.92)
+    w = await thrown(m, st.cardItem); check(w == "resume 0.92", "sent: ended, and eleven minutes after it the list says another minute of its ending: news (\(w))")
+    m = world(on(9, 44.9)); BrowseStore.s.rows = cont(0.34); st = page(m); goes(m, to: TVStatus(session: nil)); BrowseStore.s.rows = cont(0.92); m.lefts[0].at -= 300; BrowseStore.s.rows = cont(0.94)
+    w = await thrown(m, st.cardItem); check(w == "restart", "sent: ended, and another word of its ending inside the ten minutes: no news yet (\(w))")
+    m.lefts[0].at -= 400; m.noteLeft(TVStatus(session: nil))
+    w = await thrown(m, st.cardItem); check(w == "restart", "sent: nor that same one after them (\(w))")
+    // What the page says and what is sent go by one line: barely begun, it is said and sent; under that, neither.
+    for p in [0.004, 0.01, 0.011, 0.019, 0.5, 0.969, 0.97, 1] {
+        let b = ShelfSend.body(st.cardItem, s0, [s0], avoid: [], fromStart: false, spot: p)
+        check((b["resume"] != nil) == SpotRule.resumes(p) && (p < 0.97 || b["restart"] as? Bool == true), "said and sent at \(p): \(SpotRule.resumes(p)), \(b)")
+    }
+    m = world(on(10, 0.9)); st = page(m); st.episode = meta.episodes[9]; st.episode?.runtime = 45; goes(m, to: TVStatus(session: nil)); BrowseStore.s.rows = []
+    w = await thrown(m, st.cardItem); check(w == "resume 0.02" && st.progress.map(SpotRule.resumes) == true && st.progress.flatMap(st.resumeClock) == "0:54", "left at 2 %: the page says 0:54 and that is what is sent (\(w), \(st.progress.flatMap(st.resumeClock) ?? "nothing"))")
     // Start over, and stopped again in its first seconds: from the start stands, on its page and from anywhere. His throw is the
     // app's own here, as the page and the shelf make it.
     func lets(_ m: TVModel, _ i: MediaItem, over: Bool? = nil) async -> String {

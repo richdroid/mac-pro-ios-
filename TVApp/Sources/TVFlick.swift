@@ -672,7 +672,7 @@ struct ShelfFlick: ViewModifier {
             // and what the page says is what is sent (gate 12-23: the page said "Resumes at" to 97 % and this sent a
             // restart past 90 %). Played to its very end it is said too: with nothing sent, the Mac and Stremio go by their own
             // last word of it, which is the credits.
-            if p >= 0.97 { b["restart"] = true } else if p > 0.01, p < 0.97 { b["resume"] = (p * 1000).rounded() / 1000 }
+            if p >= 0.97 { b["restart"] = true } else if SpotRule.resumes(p) { b["resume"] = (p * 1000).rounded() / 1000 }
         }
         let spare = list.filter { $0.token != stream.token && !avoid.contains($0.token) && $0.quality == stream.quality && $0.stalled != true
             && (stream.dubbed == true || $0.dubbed != true) && (stream.huge == true || $0.huge != true) }.prefix(2).map(\.token)

@@ -847,7 +847,7 @@ struct TitlePage: View {
     // Where the flick will start, said under the card with Start over as a real key (12-16 reviews, all three: a "▶ Resume"
     // pill on the card looked like Play and, tapped on the card's foot, silently switched to Start over).
     var resumeWanted: Bool {
-        guard let p = st.progress, p > 0.01, p < 0.97, !(st.isSeries && st.meta == nil) else { return false }
+        guard let p = st.progress, SpotRule.resumes(p), !(st.isSeries && st.meta == nil) else { return false }
         return !playsHere && !goingOver
     }
     // Drawn where there is a line already, so it comes and goes by its fade alone and nothing on the page moves for it: at the

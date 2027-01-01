@@ -359,11 +359,16 @@ enum SpotRule {
     // Continue watching has come again since. It is news only where it says something else than it did as the film was left, and
     // for the first minutes only where it is further on: it is written now and then, and may still say an earlier minute of the
     // very same evening. Later on it is what knows of a film watched elsewhere.
-    // A word refused is asked again once those minutes are over. Seen to its end, a word from its last minutes is no news at all:
+    // A word refused is asked again once those minutes are over. Not so a word from the last minutes of what was seen to its end:
     // the list may never say more of it than that.
-    static func takes(listed: Double, was: Double?, left: Double, since: TimeInterval) -> Bool {
-        listed != was && (listed > left || since > 600) && !(left >= 0.97 && listed >= 0.9)
+    // `refused`: that word, kept as it came within the first minutes of an end. Afterwards another one is news: he went back to
+    // the ending on purpose.
+    static func takes(listed: Double, was: Double?, refused: Double?, left: Double, since: TimeInterval) -> Bool {
+        listed != was && (since > 600 ? listed != refused || !credits(listed, left) : listed > left && !credits(listed, left))
     }
+    static func credits(_ listed: Double, _ left: Double) -> Bool { left >= 0.97 && listed >= 0.9 }
+    // Whether it goes on from there: said on its page and sent, both by this. Under it is from the top, and from 97 % on over again.
+    static func resumes(_ p: Double) -> Bool { p > 0.01 && p < 0.97 }
 }
 
 // Which of a show's episodes he has watched, from what is known on this phone: where Stremio's Continue watching says he is
