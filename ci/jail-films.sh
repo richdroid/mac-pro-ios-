@@ -81,7 +81,7 @@ turntyping() {
     esac
     sleep 5; echo "$n $k at $(date +%T)"
     xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-$k-moved.png > /dev/null 2>&1
-    [ $k = 0-flat ] || $D "$DEVICE" tap "$f" > /dev/null 2>&1 || { echo "touch failed in $n $k: no $f"; echo "   on screen instead: $(onscreen)"; } | tee -a dist/PROBLEMS.txt
+    [ $k = 0-flat ] || $D "$DEVICE" tap "$f" > /dev/null 2>&1 || seek 0.3 "$f" || { echo "touch failed in $n $k: no $f"; echo "   on screen instead: $(onscreen)"; } | tee -a dist/PROBLEMS.txt
     sleep 2; typing x || echo "typing failed in $n $k" | tee -a dist/PROBLEMS.txt
     sleep 1; xcrun simctl io "$DEVICE" screenshot --display=$d dist/macpro-$n-$k-typed.png > /dev/null 2>&1
   done
@@ -111,6 +111,13 @@ jailfilms() {
     [ "$JAIL_UPRIGHT" = whole ] || { uprightagain $d; return; }
     whole=true
   fi
+  # What was still owed when the rest had been judged (12-31): the link's box through two turns and two folds, and Kite's
+  # press away from home open flat, first in its own film. JAIL_OPEN=whole for all of it again.
+  [ $d = 3 ] && [ "$JAIL_OPEN" != whole ] && {
+    turntyping turn-page 9001 "!seek 0.3 add.link;!seek 0.3 add.link.field" add.link.field -tab 1
+    turned wide; unsent; PORT=9145 PRE=9 GAP=11 film installs-away$x 3 14 "!seekspot 0.3 key.Kite" -pretendInstaller YES -tab 1 -findBack YES
+    return
+  }
   date; echo "jail films $x"
   # M3: the fan at 0.3, 3 and 8 s, never, and the Mac gone; then a speed pressed the moment the fan lands.
   for p in 9331 9332 9333 9334; do clearplaces; cold; PORT=$p PRE=2 film fan-$p$x $d 16 "" $F; places fan-$p$x; done

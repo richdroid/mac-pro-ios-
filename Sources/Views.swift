@@ -3676,8 +3676,11 @@ struct SeedSection: View {
     @EnvironmentObject var model: AppModel
     let seed: Status.SeedStatus
     @State private var picking = false
-    @State private var linking = false
-    @State private var link = ""
+    // Kept outside the page too: a turn or a fold makes the page anew in its other shape, and the box closed with what
+    // was typed gone (film turn-page, 12-31).
+    private enum Kept { @MainActor static var open = false; @MainActor static var link = "" }
+    @State private var linking = Kept.open
+    @State private var link = Kept.link
     @State private var uploading = false
     // The TestFlight tip, shown once until he puts it away.
     @AppStorage("tfAutoTipDone") private var autoTipDone = false
@@ -3843,6 +3846,8 @@ struct SeedSection: View {
                 Text("An app you add runs as one of your own, so add only apps from places you trust.")
             }
         }
+        .onChange(of: linking) { _, o in Kept.open = o }
+        .onChange(of: link) { _, l in Kept.link = l }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
             guard case .success(let url) = result else { return }
             Task {
