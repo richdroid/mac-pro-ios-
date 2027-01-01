@@ -72,7 +72,13 @@ final class ChumbyModel: ObservableObject {
     // The full-screen ringing page (ChumbyRing.swift): up when the ring's notification or its Lock Screen card is tapped,
     // and by itself when the app is in front as an alarm starts to sound. `ringHint` is what the tap itself said, shown
     // until the Chumby's own reading arrives.
-    @Published var ringScreen = false { didSet { if ringScreen != oldValue { ChumbyNotify.ringPageUp = ringScreen; RingPresenter.sync(self); RingTrace.note(ringScreen ? "page up" : "page gone") } } }
+    @Published var ringScreen = false { didSet { if ringScreen != oldValue { ChumbyNotify.ringPageUp = ringScreen; RingPresenter.sync(self); RingTrace.note(ringScreen ? "page up" : "page gone"); if ringScreen { openingAnswers() } } } }
+    // (how long after an opening the page answers a touch: ChumbySpeed)
+    private func openingAnswers() {
+        #if canImport(UIKit)
+        Speed.page()
+        #endif
+    }
     // The ringing page is over the tabs: from the moment it is put up until it is off the display again. Under it
     // nothing on a tab moves (RootView): a ring that ended there left Home's ringing card fading as the page went, the
     // device still where a ring puts it and the next alarm's card unseen (film stopqueued-openup 36.6 to the end, 12-23).
@@ -86,9 +92,14 @@ final class ChumbyModel: ObservableObject {
     // the Lock Screen card, the notification, Siri): the desk's own note (RingDesk.note).
     private var ringStoppedAt: Date? { RingDesk.confirmed(RingDesk.stoppedKey) }
     private var ringSnoozedAt: Date? { RingDesk.confirmed(RingDesk.snoozedKey) }
-    // A Stop or Snooze on its way and not yet confirmed by the Chumby: Home's ringing card and the ringing page say
-    // "Stopping…" or "Snoozing…" with their keys dimmed, as the Lock Screen card does. Nil when nothing is pending.
+    // A Stop or Snooze on its way and not yet confirmed by the Chumby: the ringing card's own key says "Stopping…" or "Snoozing…",
+    // the ringing page's line does, with its keys dimmed, as the Lock Screen card does. Nil when nothing is pending.
     @Published private(set) var ringWorking: String?
+    // When this ring began: the Chumby's own note of its newest ring, when that is this alarm's (the page's and the card's time).
+    var ringBegan: Date? {
+        guard let r = sys.ringing else { return nil }
+        return state.rang.flatMap { $0.name == r.name && Date().timeIntervalSince1970 - $0.t < 7200 ? Date(timeIntervalSince1970: $0.t) : nil } ?? ringHint?.rang
+    }
     var ringStopping: Bool { ringWorking == "Stopping…" || stopInFlight }
     // A Stop from this page is on its way, whatever the words are by now ("Stopping…", or "Waiting for the Chumby…" once
     // the Chumby says it holds the press for its panel).
@@ -101,16 +112,29 @@ final class ChumbyModel: ObservableObject {
     // No way to the Chumby answered the press on its way (RingDesk.cannotNote, 12-25): said on the page and on Home's card at
     // once, "Can't reach the Chumby. Stop it there.", for as long as the press is still being tried.
     @Published private(set) var ringCannot: String?
+    // A press on the iPhone's alarm with the app in front, and nothing on the screen that says how it goes (the page gone, another
+    // tab, or Home with only when the Chumby was last heard): said as a notice, over the app. Again at a second press.
     func ringCannotReach(stop: Bool) {
+        let told = ringScreen || (tab == 0 && sys.ringing != nil && (!unreachable || ringStopKept))
+        if Self.onScreen, running, !told { Task { await ChumbyNotify.shared.sayCannot(stop: stop) } }
         guard ringWorking != nil, ringCannot == nil else { return }
         withAnimation(.easeOut(duration: 0.2)) { ringCannot = RingSend.cant(stop: stop) }
         Haptic.fire(.warn)
     }
+    // Nothing answers, and the ring last heard of can still be on: Home's card keeps its Stop (RingOne.stopKept).
+    var ringStopKept: Bool { RingOne.stopKept(seen: seenAt, now: Date()) }
+    // The ringing card says itself that it can't reach the Chumby: the line about the Mac over it stays out, on Home and in Alarms. It
+    // said the same thing twice, and coming in it pushed the card, and its Stop, 19 pt down under a thumb (12-31).
+    var ringSaysAway: Bool { unreachable && sys.ringing != nil && ringStopKept }
+    // A Stop, from any door, tried for minutes with nothing answering (RingDesk.gaveUpNote), until the next press or word of the Chumby.
+    @Published private(set) var ringGaveUp = false
+    func ringStopGaveUp() { withAnimation(.easeOut(duration: 0.2)) { ringGaveUp = true } }
     // A press from another door (the iPhone's own alarm, the Lock Screen's card, the notification, Siri) shows in the open app
     // as the app's own do: "Stopping…", and no page asking for it again (12-29).
     private var pressElsewhere = false
     func ringPressChanged() {
         if let p = RingDesk.pressing {
+            if ringGaveUp { ringGaveUp = false }
             guard ringWorking == nil, sys.ringing != nil else { return }
             pressElsewhere = true
             withAnimation(.easeOut(duration: 0.2)) { ringWorking = p.kind == .stop ? "Stopping…" : "Snoozing…" }
@@ -138,7 +162,9 @@ final class ChumbyModel: ObservableObject {
         let now = Date(), alarm = ChumbyBackupAlarm.shared, front = running && Self.onScreen
         ringPressChanged()
         let pressing = RingDesk.pressing != nil || ringWorking != nil
-        let his = RingOne.his(here: front && RingOne.here(came: ringCameAt, now: now), heard: heard, pressing: pressing, now: now)
+        let here = front && RingOne.here(came: ringCameAt, now: now)
+        let pressed = [RingDesk.pressing?.at, ringWorking != nil ? ringPressedAt : nil].compactMap { $0 }.max()
+        let his = ringPageRule.has(RingOne.his(here: here, heard: heard, pressed: pressed, now: now), alarmUp: alarm.up, came: ringCameAt, now: now)
         let page = ringPageRule.sounding(up: ringScreen, begins: begins, front: front, his: his, alarmUp: alarm.up, alarmGone: alarm.gone, pressing: pressing, now: now)
         if page != ringScreen {
             ringScreen = page
@@ -148,7 +174,7 @@ final class ChumbyModel: ObservableObject {
         // Something else on the screen (an alert) can keep the page from coming up: it is tried again here, and until it is
         // really up nothing waits for it.
         if ringScreen { RingPresenter.sync(self) }
-        if RingOne.holds(front: front, page: ringScreen && RingPresenter.up, his: his) { alarm.hold() }
+        if his, RingOne.holds(front: front, page: ringScreen && RingPresenter.up, here: here, heard: heard, now: now) { alarm.hold() }
     }
     // The app on the screen, not merely running: iOS can wake it behind the Lock Screen, page and all.
     private static var onScreen: Bool {
@@ -162,10 +188,12 @@ final class ChumbyModel: ObservableObject {
     func phoneAlarmChanged() { ringAsk() }
     // A key of the app's pressed: said before he is, so no page comes up to ask for the press just made, and the iPhone's
     // alarm, if it is up, waits for the answer (12-30: Stop on Home's card with it up brought the page up under his thumb).
-    private func ringPressedHere() {
+    private func ringPressedHere(stop: Bool) {
+        ringPressedAt = Date()
         ringHere()
-        if ChumbyBackupAlarm.shared.up { ChumbyBackupAlarm.shared.pressed() }
+        ChumbyBackupAlarm.shared.pressed(stop: stop)   // one that sounds, or is due within half a minute: a minute ahead, once
     }
+    private var ringPressedAt: Date?
     // How the newest rings ended, by the Chumby's own notes, read as a ring went quiet (watchRing): the page's last words.
     @Published private(set) var ringEnds: [RingEnd] = []
     // The page is going without knowing how the ring ended (another reading said it was quiet first): asked now.
@@ -585,7 +613,8 @@ final class ChumbyModel: ObservableObject {
             if fresh {
                 if let r = s.ringing, r.snoozed, sys.ringing?.snoozed != true {
                     let mins = Double(state.alarms.first { $0.name == r.name }?.snooze ?? "") ?? 9
-                    let until = state.ringingNow?.until.flatMap { $0 > Date().timeIntervalSince1970 ? Date(timeIntervalSince1970: $0) : nil } ?? Date().addingTimeInterval(mins * 60)
+                    // (the line's own time first: by the alarm's length alone they stood minutes off until its notes were read, 5 s later; film, 12-31)
+                    let until = RingReading.until(s.ring, now: Date()) ?? state.ringingNow?.until.flatMap { $0 > Date().timeIntervalSince1970 ? Date(timeIntervalSince1970: $0) : nil } ?? Date().addingTimeInterval(mins * 60)
                     ChumbyBackupAlarm.shared.snoozed(name: r.name, until: until)
                 }
             }
@@ -637,6 +666,7 @@ final class ChumbyModel: ObservableObject {
         let now = Date()
         if (lastHeard.map { now.timeIntervalSince($0) > 20 }) ?? true { UserDefaults.standard.set(now, forKey: "lastHeard") }
         lastHeard = now
+        if ringGaveUp { ringGaveUp = false }
     }
     // Tailscale off at home: go straight to the Chumby. Back the other way when that stops working.
     private func switchRoute() {
@@ -1095,7 +1125,7 @@ final class ChumbyModel: ObservableObject {
         pressElsewhere = false
         stopInFlight = true
         withAnimation(.easeOut(duration: 0.2)) { ringWorking = "Stopping…" }
-        ringPressedHere()
+        ringPressedHere(stop: true)
         guard api != nil else { stopInFlight = false; ringWorking = nil; fail("ring", "Didn’t stop. \(ChumbyWords.notAnswering)."); return Task { false } }
         let ring = ringPressed
         return Task {
@@ -1112,10 +1142,15 @@ final class ChumbyModel: ObservableObject {
                 birdsongQuietUntil = Date().addingTimeInterval(10)
                 withAnimation(Self.stopSpring) { birdsong = nil }
             }
-            withAnimation(.easeOut(duration: 0.2)) { ringWorking = nil }
+            // Landed, the key's word goes in the one change the card goes in: a step before it, the leaving card read "Stop" and "Snooze"
+            // again (film, 12-31).
+            switch out {
+            case .confirmed, .nothingRinging: break
+            default: withAnimation(.easeOut(duration: 0.2)) { ringWorking = nil }
+            }
             switch out {
             case .confirmed, .nothingRinging:
-                withAnimation(Self.stopSpring) { sys.ring = ""; snoozedAt = nil }
+                withAnimation(Self.stopSpring) { ringWorking = nil; sys.ring = ""; snoozedAt = nil }
                 RingSeen.stopped(at: tapped)
                 // the phone's backup alarm for this ring goes with it (ChumbyBackupAlarm)
                 ChumbyBackupAlarm.shared.handled(name: was.components(separatedBy: "\t").dropFirst().first)
@@ -1153,7 +1188,7 @@ final class ChumbyModel: ObservableObject {
         pressElsewhere = false
         // "Snoozing…" until the Chumby says so, then its own time: never a guessed "Snoozed until" (gate, 11-18).
         withAnimation(.easeOut(duration: 0.2)) { ringWorking = "Snoozing…" }
-        ringPressedHere()
+        ringPressedHere(stop: false)
         let began = Date()
         hold(RingDesk.longest + 2)
         guard api != nil else { ringWorking = nil; withAnimation(Self.ringSpring) { sys.ring = was; snoozedAt = nil }; fail("ring", "Didn’t snooze. \(ChumbyWords.notAnswering)."); return Task { false } }
@@ -1216,8 +1251,7 @@ final class ChumbyModel: ObservableObject {
     var snoozeEnds: Date? {
         guard let r = sys.ringing, r.snoozed else { return nil }
         // The hook's own line carries the time: "s<TAB>name<TAB>sound<TAB>rings again at EPOCH".
-        let f = sys.ring.components(separatedBy: "\t")
-        if f.count > 3, let u = Double(f[3]), u > Date().timeIntervalSince1970 { return Date(timeIntervalSince1970: u) }
+        if let u = RingReading.until(sys.ring, now: Date()) { return u }
         if let p = state.ringingNow, p.state == "snoozing", p.name == r.name, let u = p.until, u > Date().timeIntervalSince1970 { return Date(timeIntervalSince1970: u) }
         guard let snoozedAt else { return nil }
         let minutes = Double(state.alarms.first { $0.name == r.name }?.snooze ?? "") ?? 9

@@ -146,7 +146,7 @@ struct RingKeyFace<Label: View>: View {
 // 54 pt tall across the card's width (12-02: a thumb half asleep, on a locked phone, must land on one).
 // 12-12 (Richard: the snooze "was kind of difficult to press"): each key's touch reaches past its face to the card's
 // edges and halfway across the gap between them (`reach`), so the whole lower part of the card is the two keys, and a
-// press shows on the key pressed at once ("Snoozing…" in its own face), the other dimmed.
+// press shows on the key pressed at once ("Snoozing…" in its own face).
 struct RingKeys: View {
     let snoozed: Bool
     var height: CGFloat = 54
@@ -177,8 +177,9 @@ struct RingKeys: View {
     #if GALLERY
     @Environment(\.ringShowReach) private var showReach
     #endif
-    // The key not pressed waits: its colour drained rather than darkened, so it reads as waiting, not broken (gate, 12-12).
-    func waiting(_ k: Kind) -> Bool { pressed != nil && pressed != k }
+    // Snooze behind a Stop waits: its colour drained rather than darkened, so it reads as waiting, not broken (gate, 12-12). Stop behind a
+    // Snooze stays as it is: the alarm can still be sounding, and it takes a press (12-31).
+    var snoozeWaits: Bool { pressed == .stop }
     var body: some View {
         HStack(spacing: 0) {
             if !snoozed {
@@ -188,7 +189,7 @@ struct RingKeys: View {
                             RingSnoozeMark(size: size * 1.05)
                             Text("Snooze")
                         }
-                    }.saturation(waiting(.snooze) ? 0.15 : 1).opacity(waiting(.snooze) ? 0.6 : 1), first: true, last: false)
+                    }.saturation(snoozeWaits ? 0.15 : 1).opacity(snoozeWaits ? 0.6 : 1), first: true, last: false)
                 }
                 .buttonStyle(.plain)
             }
@@ -198,7 +199,7 @@ struct RingKeys: View {
                         Image(systemName: "stop.fill").font(.system(size: size * 0.8, weight: .bold))
                         Text("Stop")
                     }
-                }.saturation(waiting(.stop) ? 0.15 : 1).opacity(waiting(.stop) ? 0.6 : 1), first: snoozed, last: true)
+                }, first: snoozed, last: true)
             }
             .buttonStyle(.plain)
         }

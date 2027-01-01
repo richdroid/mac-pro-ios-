@@ -15,6 +15,7 @@ struct ChumbyApp: App {
     init() {
         ChumbyNotify.shared.install()
         #if canImport(UIKit)
+        Speed.watch()
         UIWindow.appearance().backgroundColor = GroundPaint.Painter.ground
         SeaDrift.watch()
         #endif
@@ -23,7 +24,8 @@ struct ChumbyApp: App {
         // Stop and Snooze pressed outside the app's page (Lock Screen card, notification, Siri) reach the backup alarm too.
         RingBackup.stopped = { name in await ChumbyBackupAlarm.shared.stopNow(name: name) }
         RingBackup.snoozed = { name, until in await ChumbyBackupAlarm.shared.snoozeNow(name: name, until: until) }
-        RingBackup.pressed = { ChumbyBackupAlarm.shared.pressed($0) }
+        RingBackup.pressed = { ChumbyBackupAlarm.shared.pressed($0, stop: $1) }
+        RingBackup.came = { ChumbyBackupAlarm.shared.stopCame($0) }
         RingBackup.stopSent = { name in ChumbyBackupAlarm.shared.stopUnconfirmed(name: name) }
         RingBackup.stoppedAgain = { name in await ChumbyBackupAlarm.shared.stopAgainNow(name: name) }
     }
@@ -43,6 +45,9 @@ struct ChumbyApp: App {
                     #endif
                 }
                 .onAppear {
+                    #if canImport(UIKit)
+                    Speed.ringing = { [weak model] in model?.sys.ringing != nil || ChumbyNotify.ringPageUp || ChumbyBackupAlarm.shared.up }
+                    #endif
                     // (this comes again each time the ringing page closes: nothing is begun again then)
                     if !model.running { model.start() }
                     #if canImport(UIKit)
@@ -356,11 +361,17 @@ extension View {
 // the switch centres on both lines and the note stays left of it (designer, 11-11).
 struct TwoLine: View {
     let title: String, note: String
-    init(_ title: String, _ note: String) { self.title = title; self.note = note }
+    // Said in the note's place where that would take a second line, so a note that comes and goes never moves the rows under it.
+    let short: String?
+    init(_ title: String, _ note: String, short: String? = nil) { self.title = title; self.note = note; self.short = short }
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-            Text(note).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let short {
+                ViewThatFits(in: .horizontal) { Text(note).lineLimit(1); Text(short).fixedSize(horizontal: false, vertical: true) }.font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text(note).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -574,6 +585,8 @@ extension View {
 // keyboard. One column, the list keeps a little air clear above the keyboard (`typingPad`); two panes keep none.
 private struct TypingAirKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 extension EnvironmentValues { var typingAir: CGFloat { get { self[TypingAirKey.self] } set { self[TypingAirKey.self] = newValue } } }
+private struct TypingUpKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var typingUp: Bool { get { self[TypingUpKey.self] } set { self[TypingUpKey.self] = newValue } } }
 struct TypingPad: ViewModifier {
     @Environment(\.typingAir) private var air
     func body(content: Content) -> some View { content.safeAreaPadding(.bottom, air) }
@@ -583,10 +596,10 @@ struct TypingPad: ViewModifier {
 // left: two panes side by side, that was a second, longer move after iOS's own, past where the list could rest, and
 // the pane dropped back (film typing-open 17.9 to 18.2, 12-23).
 struct RevealsWhenTyping: ViewModifier {
-    @Environment(\.typingAir) private var air
+    @Environment(\.typingUp) private var keys
     let id: String, on: Bool, scroll: ScrollViewProxy
     func body(content: Content) -> some View {
-        content.onChange(of: on && air > 0) { _, up in
+        content.onChange(of: on && keys) { _, up in
             guard up else { return }
             Task { @MainActor in
                 // A beat later: the lists have the keyboard's room by then.
@@ -611,14 +624,20 @@ struct TabBarFade: ViewModifier {
     // The bottom inset as last read with no keyboard up: the bar's own, which is all the fade goes by.
     @State private var barInset: CGFloat = 0
     @State private var topInset: CGFloat = 0
+    @State private var typed = false
     func body(content: Content) -> some View {
         content
-            .environment(\.typingAir, inset > Self.keyboardFrom ? Self.fade + 8 : 0)
+            .environment(\.typingUp, inset > Self.keyboardFrom)
+            // Given with the first keyboard and kept till the page is left: taken back as the keyboard went, the list came
+            // down 20 pt by itself a quarter of a second after it (film, 12-24).
+            .environment(\.typingAir, typed ? Self.fade + 8 : 0)
+            .onDisappear { typed = false }
             // The keyboard's coming and going ease the air above it in and out; the fade is not theirs to move.
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { v in
                 let bar = CGFloat(FootInset.bar(was: Double(barInset), read: Double(v)))
                 if bar != barInset { barInset = bar }
-                if abs(v - inset) > 100 { withAnimation(.easeOut(duration: 0.25)) { inset = v } } else { inset = v }
+                if abs(v - inset) > 100 { withAnimation(.easeOut(duration: 0.25)) { inset = v; if v > Self.keyboardFrom { typed = true } } }
+                else { inset = v }
             }
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
             .mask {
@@ -761,6 +780,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: ChumbyBackupAlarm.upNote).receive(on: DispatchQueue.main)) { _ in model.phoneAlarmChanged() }
         // The Chumby says it holds a press for its panel (slow, or restarting): the page says so in place of "Stopping…".
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.waitingNote).receive(on: DispatchQueue.main)) { _ in model.ringWaiting() }
+        .onReceive(NotificationCenter.default.publisher(for: RingDesk.gaveUpNote).receive(on: DispatchQueue.main)) { _ in model.ringStopGaveUp() }
         .onReceive(NotificationCenter.default.publisher(for: RingDesk.cannotNote).receive(on: DispatchQueue.main)) { n in model.ringCannotReach(stop: n.object as? String != RingDesk.Kind.snooze.rawValue) }
         .fillCover(isPresented: $model.needsAddress) { ConnectionView().environmentObject(model).interactiveDismissDisabled(model.api == nil) }
         // The Chumby's backup birdsong, looked for while the app is up (ChumbyBirdsong.swift).
@@ -1346,7 +1366,7 @@ struct HomeTab: View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             if let b = model.busy, b.until > ctx.date {
                 Text(b.text)
-            } else if model.unreachable {
+            } else if model.unreachable, !model.ringSaysAway {
                 // The same words as the row on the other tabs, so a route failure never reads as the Chumby being off.
                 Text(model.reachWords + (model.seenAt.map { " · last seen " + seenText($0) } ?? "")).transition(.opacity)
             }
@@ -1593,7 +1613,7 @@ struct HomeTab: View {
         // the remote slid down across the card's keys, and the rows under the gel jumped up over it and back.
         ZStack(alignment: .top) {
             // (Under the ringing page they change hands with no fade: see RootView.)
-            if model.sys.ringing != nil { RingingCard().card().padding(.top, Self.sectionGap).transition(model.ringCover ? .identity : .ringCard) }
+            if model.sys.ringing != nil { RingingCard(slab: true, minHeight: gelHeight).card().padding(.top, Self.sectionGap).transition(model.ringCover ? .identity : .ringCard) }
             // The backup beep's card is the next alarm's size, laid over its place: the name under the controls is
             // where it was and whole, and the device keeps its size (12-23, upright: the taller card pushed "Chumby
             // Classic" half under the tab bar, and its note narrowed the device and let it grow back).
@@ -1867,6 +1887,9 @@ struct NightButton: View {
         ticks?.cancel()
         committed = true
         Haptic.fire(.thunk)
+        #if canImport(UIKit)
+        Speed.iconMoves("Day/Night")
+        #endif
         turned += 1
         withAnimation(.spring(duration: 0.4, bounce: 0.35)) { model.setNight(on ? "off" : model.nightStyle) }
         withAnimation(.spring(duration: 0.45, bounce: 0.5)) { progress = 0 }
@@ -2734,6 +2757,7 @@ struct PandoraRow: View {
             .frame(minHeight: 34).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .modifier(IconTimed(key: "a Pandora station playing", moving: playing))
         .disabled(model.unreachable)
         .animation(.snappy, value: playing)
         .animation(.snappy, value: starting)
@@ -3390,8 +3414,11 @@ struct TinkerTab: View {
                 // For the build's log: what became of the typed word, as typed and just before the keyboard is sent down.
                 SwipeLog.mark("typing: typed, the field holds \"\(newAccount)\", focused \(accountFocused)")
                 try? await Task.sleep(nanoseconds: 3_500_000_000)
-                SwipeLog.mark("typing: keyboard sent down, the field held \"\(newAccount)\", focused \(accountFocused); cleared")
-                accountFocused = false; newAccount = ""
+                SwipeLog.mark("typing: keyboard sent down, the field held \"\(newAccount)\", focused \(accountFocused)")
+                // (The field was cleared here by the film itself, which read as the app throwing the name away, 12-24.)
+                accountFocused = false
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                SwipeLog.mark("typing: 2 s after, the field holds \"\(newAccount)\"")
             }
         }
         .seaList()

@@ -405,7 +405,7 @@ struct JustOnceSheet: View {
                         withAnimation(.snappy) { footScroll.scrollTo(edge: .bottom) }
                     }
             }
-                .background { SeaBackground().ignoresSafeArea() }
+                .savingStrip(saving).background { SeaBackground().ignoresSafeArea() }
                 .navigationTitle("Just this once").navigationBarTitleDisplayMode(.inline)
                 // Edge to edge (fillCover, from Home and the editor), Cancel and Set in the Duo's side bar as the alarm
                 // editor's Cancel and Save are: the system's items, each with a glyph (2026-11-10).
@@ -433,11 +433,10 @@ struct JustOnceSheet: View {
     }
     @ViewBuilder var sections: some View {
         let warning = original.isCalendar || moving ? nil : model.pinWarning
-        if saving || problem != nil || warning != nil {
+        if problem != nil || warning != nil {
             Section {
-                if saving { HStack(spacing: 10) { ProgressView(); Text(model.savingWords).foregroundStyle(.secondary) } }
-                if let problem { FailNote(text: problem) }
-                if let w = warning, !saving { RowNote(icon: "exclamationmark.circle.fill", text: w) }
+                if let problem { FailNote(text: problem).opacity(saving ? 0.4 : 1) }
+                if let w = warning { RowNote(icon: "exclamationmark.circle.fill", text: w) }
             }
         }
         Section {
@@ -508,7 +507,7 @@ struct JustOnceSheet: View {
         if let why = sound.apply(to: &a, state: model.state, stations: model.pandoraStations) { problem = why.errorDescription; return }
         // Nothing changed: nothing to send.
         if minutes == (movedAlready ? Int((model.state.justOnce()?.at.timeIntervalSince(due) ?? 0) / 60) : later) && soundKey(a) == loadedSound { dismiss(); return }
-        saving = true; problem = nil
+        saving = true
         Task {
             // Moved already, and to be moved again: one send, where the Chumby can (12-29).
             let usualAgain = minutes == 0 && soundKey(a) == soundKey(model.deviceState.alarms.first { $0.key == original.key } ?? original)
@@ -540,3 +539,25 @@ private struct JustFootScroll: ViewModifier {
     @Binding var position: ScrollPosition
     func body(content: Content) -> some View { if on { content.scrollPosition($position) } else { content } }
 }
+
+// A save under way, said at the sheet's foot wherever it's scrolled to, over the form. It was a row put in at the top and
+// taken out again, so the whole form dropped and came back at every save (12-24), and nobody scrolled down saw it.
+struct SavingStrip: ViewModifier {
+    @EnvironmentObject var model: ChumbyModel
+    let on: Bool
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            if on {
+                HStack(spacing: 10) { ProgressView(); Text(model.savingWords).font(.subheadline.weight(.semibold)).contentTransition(.opacity) }
+                    .padding(.horizontal, 18).frame(minHeight: 48)
+                    .glassEffect(.regular, in: Capsule())
+                    .padding(.bottom, 12).padding(.horizontal, 20)
+                    .transition(.opacity)
+                    .accessibilityElement(children: .combine)
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: on)
+        .animation(.easeOut(duration: 0.18), value: model.savingSlow)
+    }
+}
+extension View { func savingStrip(_ on: Bool) -> some View { modifier(SavingStrip(on: on)) } }

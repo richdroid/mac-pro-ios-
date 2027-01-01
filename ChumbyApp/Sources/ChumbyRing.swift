@@ -317,6 +317,7 @@ struct RingScreen: View {
     struct Shown: Equatable { var name: String; var sound: String; var snoozed: Bool; var until: Date?; var at: Date? }
     @State private var frozen: Shown?
     @State private var rattle = OctoRattle()
+    @State private var rested = false
     @State private var sawRing = false
     @State private var stopping = false
     @State private var snoozing = false
@@ -332,9 +333,7 @@ struct RingScreen: View {
 
     var live: Shown? {
         guard let r = model.sys.ringing else { return nil }
-        // When it began: the Chumby's own note of its newest ring, when that is this alarm's.
-        let at = model.state.rang.flatMap { $0.name == r.name && Date().timeIntervalSince1970 - $0.t < 7200 ? Date(timeIntervalSince1970: $0.t) : nil } ?? model.ringHint?.rang
-        return Shown(name: r.name, sound: r.sound, snoozed: r.snoozed, until: model.snoozeEnds, at: at)
+        return Shown(name: r.name, sound: r.sound, snoozed: r.snoozed, until: model.snoozeEnds, at: model.ringBegan)
     }
     var hinted: Shown? { model.ringHint.map { Shown(name: $0.name, sound: $0.sound, snoozed: $0.snoozed, until: $0.again, at: $0.rang) } }
     var shown: Shown? { live ?? frozen ?? hinted }
@@ -366,7 +365,7 @@ struct RingScreen: View {
         if stopping { return model.ringWorking == RingFollow.waitingWords ? RingFollow.waitingWords : "Stopping…" }
         // A press from here, the card or the notification, until the Chumby confirms it (the same words everywhere).
         if let w = model.ringWorking { return w }
-        if away { return model.reachWords }
+        if away { return "Can’t reach the Chumby" }   // (Home's card's words: here it is the Chumby that matters)
         guard let s = shown else { return "Reaching the Chumby…" }
         if s.snoozed { return s.until.map { "Snoozed until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Snoozed" }
         return "Ringing"
@@ -505,7 +504,7 @@ struct RingScreen: View {
             // He rattles while it rings and sleeps through a snooze.
             // His rattle dies away over a quarter second when the alarm is snoozed or stopped, and his eyes close with
             // it: before, he stopped dead at whatever angle he had reached and snapped upright in one frame.
-            TimelineView(.animation(paused: still)) { ctx in
+            TimelineView(.animation(paused: still || (quiet && rested))) { ctx in
                 let m = rattle.step(ctx.date.timeIntervalSinceReferenceDate, on: !(quiet || still))
                 OctopusMark(color: ChumbyPalette.oct(dark), blink: 0.08 + 0.92 * m.amp)
                     .frame(width: big * 0.8)
@@ -513,6 +512,7 @@ struct RingScreen: View {
                     .offset(y: -3 * abs(sin(m.phase / 2)) * m.amp)
             }
             .frame(height: big * 0.7)
+            .task(id: quiet) { rested = false; if quiet, (try? await Task.sleep(nanoseconds: UInt64(OctoRattle.settles * 1e9))) != nil { rested = true } }
             .accessibilityHidden(true)
             .padding(.bottom, 8)
             // One line that changes hands: the old words are gone before the new ones come. A Stop or Snooze the Chumby
@@ -593,7 +593,11 @@ struct RingScreen: View {
     @ViewBuilder var keys: some View {
         let snoozed = shown?.snoozed == true
         VStack(spacing: 14) {
-            if !snoozed && !away {
+            // Nothing answering: Stop stays (it is tried for minutes, and says so), Snooze goes and keeps its room, so Stop is
+            // never moved from under a thumb. A Snooze that lands late would quiet a ring at a time nobody chose.
+            // (from the page's own "Can't reach the Chumby" on: it stood there 11 s more in full colour, taking no press; film, 12-31)
+            let deaf = model.unreachable || (model.ringStopping && model.ringCannot != nil)
+            if !snoozed {
                 Button { snooze() } label: {
                     // The mark and the word are one piece: when the snooze's length arrives beside them they move over
                     // together (as a Label, the word jumped and the symbol slid across it; film, 11-20).
@@ -618,17 +622,17 @@ struct RingScreen: View {
                 }
                 .buttonStyle(GelPress(enabled: !(snoozing || stopping)))
                 .disabled(snoozing || stopping)
-                .opacity(model.ringWorking != nil && !model.ringStopping ? 0.45 : 1)   // a Snooze on its way, whatever its words by now
+                .opacity(deaf ? 0 : model.ringWorking != nil && !model.ringStopping ? 0.45 : 1).allowsHitTesting(!deaf).accessibilityHidden(deaf)   // a Snooze on its way, whatever its words by now
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             // "Stop" in every state, as every other place says it: stopping a snoozed alarm ends it for good.
-            if !away { SlideToStop(busy: stopping || model.ringStopping) { stop() }.transition(.opacity) }
+            SlideToStop(busy: stopping || model.ringStopping) { stop() }
         }
         // Over, the keys fade where they are and keep their room: folded, the card slid down over them as they went (film, 12-25).
         .opacity(over ? 0 : 1).allowsHitTesting(!over).accessibilityHidden(over)
         .animation(ChumbyModel.ringSpring, value: snoozed)
         .animation(.snappy, value: over)
-        .animation(.snappy, value: away)
+        .animation(.snappy, value: model.unreachable || model.ringCannot != nil)
     }
 
     func stop() {
@@ -736,21 +740,6 @@ struct KeyRun: GeometryEffect {
     let run: CGFloat
     var animatableData: CGFloat { get { k } set { k = newValue } }
     func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: min(max(k, 0), 1) * run, y: 0)) }
-}
-
-// The ringing page's octopus: his rattle's phase carried frame to frame, its reach eased in and out.
-final class OctoRattle {
-    private var last: TimeInterval?
-    private var phase = 0.0, amp = 0.0
-    func step(_ t: TimeInterval, on: Bool) -> (phase: Double, amp: Double) {
-        guard let was = last else { last = t; amp = on ? 1 : 0; return (phase, amp) }
-        let dt = min(max(t - was, 0), 1.0 / 20)
-        last = t
-        if amp > 0.001 || on { phase = (phase + dt * 2 * .pi / 0.32).truncatingRemainder(dividingBy: 4 * .pi) }
-        amp += ((on ? 1 : 0) - amp) * (1 - exp(-dt / 0.25))
-        if !on, amp < 0.001 { amp = 0 }
-        return (phase, amp)
-    }
 }
 
 // For the build's films (12-03): real cards in the simulator's own Dynamic Island, which the gallery can only draw. With

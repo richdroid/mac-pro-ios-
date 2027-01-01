@@ -45,6 +45,9 @@ enum BackupPlan {
     // `waited`: put a minute ahead by a press (RingOne.pressed), once only per ring too.
     // `held`: kept a minute ahead while the ringing page is in his hand (RingOne.held).
     struct Entry: Codable, Equatable { var id: UUID; var ringAt: Date; var name: String; var fireAt: Date; var again: Double? = nil; var reshown: Bool? = nil; var held: Bool? = nil; var waited: Bool? = nil
+        // `last`: the one of its ring that stayed at a Stop (RingOne.stopPressed); `title`: what became of that Stop, in
+        // place of its own words (RingOne.reworded).
+        var last: Bool? = nil; var title: String? = nil
         // The end of the snooze that moved it here, if one did (12-29: told from its times alone, the second backup always
         // looked snoozed, so a Stop of a later ring left it to come up after).
         var until: Date? = nil }
@@ -222,7 +225,7 @@ enum BackupPlan {
         for e in entries where !sounding.contains(e.id) && e.fireAt > now && rings.contains(where: { abs($0.timeIntervalSince(e.ringAt)) <= 120 }) {
             let fire = until.addingTimeInterval((e.again ?? 60) + Double(delay) * 60)
             guard fire != e.fireAt else { continue }
-            var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.until = until
+            var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.last = nil; n.title = nil; n.until = until
             r.entries = r.entries.map { $0.id == e.id ? n : $0 }; r.cancel.append(e); r.add.append(n)
         }
         return r
@@ -464,7 +467,7 @@ enum BackupPlan {
                 let fire = Date(timeIntervalSince1970: u).addingTimeInterval((e.again ?? 60) + Double(delay) * 60)
                 // (held past that snooze's own time while he had the page open: not put back to it, RingOne)
                 guard fire != e.fireAt, fire > now, !(e.held == true && fire < e.fireAt) else { continue }
-                var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.until = Date(timeIntervalSince1970: u)
+                var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.last = nil; n.title = nil; n.until = Date(timeIntervalSince1970: u)
                 r.entries = r.entries.map { $0.id == e.id ? n : $0 }; r.cancel.append(e); r.add.append(n)
                 continue
             }
@@ -553,7 +556,7 @@ enum BackupPlan {
     static func snoozedHere(_ entries: [Entry], sounding: Set<UUID>, now: Date, until: Date, makeID: () -> UUID = UUID.init) -> Result {
         var r = Result(entries: entries, cancel: [], add: [])
         for e in entries where sounding.contains(e.id) && e.fireAt <= now && alive(e, now) {
-            var n = e; n.id = makeID(); n.fireAt = until; n.held = nil; n.until = until
+            var n = e; n.id = makeID(); n.fireAt = until; n.held = nil; n.last = nil; n.title = nil; n.until = until
             r.entries = r.entries.map { $0.id == e.id ? n : $0 }; r.cancel.append(e); r.add.append(n)
         }
         return r
@@ -565,7 +568,7 @@ enum BackupPlan {
         // already there (the card, the app's page, the Mac's push and the next reading can all report one snooze)
         let fire = until.addingTimeInterval((e.again ?? 60) + Double(delay) * 60)
         if e.fireAt == fire { return Result(entries: entries, cancel: [], add: []) }
-        var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.until = until
+        var n = e; n.id = makeID(); n.fireAt = fire; n.held = nil; n.last = nil; n.title = nil; n.until = until
         return Result(entries: entries.map { $0.id == e.id ? n : $0 }, cancel: [e], add: [n])
     }
 
@@ -620,8 +623,11 @@ enum RingOne {
     // Whether the ring is his by the page: he is here, and the Chumby says it rings (or his press is on its way to it). The one
     // question everything below asks (12-29: the page stayed for as long as he was here, and the alarm was held only while the
     // Chumby was heard from, so with the Chumby out of reach both were up).
-    static func his(here: Bool, heard: Date?, pressing: Bool, now: Date) -> Bool {
-        here && (pressing || (heard.map { now.timeIntervalSince($0) <= reading } ?? false))
+    // `pressed`: when his last press still on its way was made. It speaks for the ring for half a minute, the most an answer takes with
+    // the Chumby in reach; out of reach it is tried for five, and the iPhone's alarm must not wait for that.
+    static func his(here: Bool, heard: Date?, pressed: Date?, now: Date) -> Bool {
+        func within(_ d: Date?, _ t: TimeInterval) -> Bool { d.map { now.timeIntervalSince($0) <= t } ?? false }
+        return here && (within(pressed, near) || within(heard, reading))
     }
     // Whether the page may come up. `his`: as above; `alarmUp`: the iPhone's alarm is sounding; `alarmGone`: when iOS last took one down
     // by his hand; `pressing`: a Stop or Snooze from any door is on its way.
@@ -630,12 +636,26 @@ enum RingOne {
         if let g = alarmGone, now.timeIntervalSince(g) < settle { return false }
         return !alarmUp || his
     }
+    // Whether Home's ringing card keeps its Stop with nothing answering: for as long as that ring can still be on, or an alarm
+    // of this phone's still come for it. Heard of longer ago it is only an old reading, and a Stop on it would stop nothing.
+    static func stopKept(seen: Date?, now: Date) -> Bool { seen.map { now.timeIntervalSince($0) < (BackupPlan.againLeads.max() ?? 3600) + 300 } ?? false }
     // Whether the page that is up gives way to the iPhone's alarm.
     static func standsBack(his: Bool, alarmUp: Bool) -> Bool { alarmUp && !his }
     // The page, through a ring: asked at every reading that says it sounds, answers whether the page is up.
     struct Page {
         // It would have come up, or was up, and something else had the ring: it comes once that is gone and it still rings.
         private(set) var stoodBack = false
+        // The iPhone's alarm that sounds now was given to the page, by a touch.
+        private(set) var took = false
+        // Whether the ring is his by the page (`his`, RingOne.his) with this phone's own alarm perhaps sounding: that ends only by a
+        // press, on it, in the app or on the Chumby. So he must have touched the app just now (`came`), not at some time in the last
+        // three minutes: the Chumby came back in reach a minute and a half after his last touch, and an alarm that had sounded for 58 s
+        // went, nobody near it (12-31, on film). Once taken it stays the page's until that alarm is off.
+        mutating func has(_ his: Bool, alarmUp: Bool, came: Date, now: Date) -> Bool {
+            let t = now.timeIntervalSince(came)
+            took = alarmUp && his && (took || (t >= -1 && t <= RingOne.reading))
+            return his && (!alarmUp || took)
+        }
         // `up`: the page is up now; `begins`: this reading is the first to say it sounds; `front`: the app is in front.
         mutating func sounding(up: Bool, begins: Bool, front: Bool, his: Bool, alarmUp: Bool, alarmGone: Date?, pressing: Bool, now: Date) -> Bool {
             if up {
@@ -648,10 +668,12 @@ enum RingOne {
             stoodBack = !comes
             return comes
         }
-        mutating func quiet() { stoodBack = false }
+        mutating func quiet() { stoodBack = false; took = false }
     }
-    // Whether the iPhone's alarm is kept ahead now. `page`: the page is really on the screen, not only meant to be.
-    static func holds(front: Bool, page: Bool, his: Bool) -> Bool { front && page && his }
+    // Whether the iPhone's alarm is kept ahead now. `page`: the page is really on the screen, not only meant to be. Only on the
+    // Chumby's own word, never on a press's: a press puts the alarm ahead once, by itself (`pressed`), however often he
+    // touches the page while it is tried.
+    static func holds(front: Bool, page: Bool, here: Bool, heard: Date?, now: Date) -> Bool { front && page && his(here: here, heard: heard, pressed: nil, now: now) }
     // The alarms kept ahead, one result per lane, `lanes` in the order they come (the +90 s one, the second, the repeats).
     // Nil when nothing is due within half a minute and nothing sounds. When one is, those due by half a minute after the time
     // it moves to go with it (12-30, on film: two were kept ahead a second apart, both to sound once he had gone), and one
@@ -673,7 +695,7 @@ enum RingOne {
             return r
         }
     }
-    // A Stop or Snooze just pressed, on its way to the Chumby: any alarm of this phone's still sounding, or due while the
+    // A Snooze just pressed (a Stop: `stopPressed`), on its way to the Chumby: any alarm of this phone's still sounding, or due while the
     // Chumby answers, goes a minute ahead, as `held` has it (12-30, on film: with the app asleep two had come to sound; his Stop
     // took one down and the other came up two seconds later, until the Chumby had confirmed). Confirmed, the press takes it
     // away; failed, it rings. Nil when nothing would come: the one he stopped asks for no new one by itself.
@@ -694,6 +716,64 @@ enum RingOne {
             return BackupPlan.Result(entries: lane.filter(stays) + x.entries.map(once), cancel: x.cancel, add: x.add.map(once))
         }
     }
+    // A Stop, as it is pressed, from every door (12-31): of that ring's alarms exactly one stays, the next at its own time, for a Stop that
+    // never reaches the Chumby; every other goes, those sounding and those kept ahead only because he was here with them. (It was: the
+    // page's Stop with nothing answering had an alarm come a minute later and the ring's own 45 s after that.) Confirmed, that one goes
+    // too. Two of its own making: one due within half a minute waits a minute for the answer, once, or it would come up over
+    // "Stopping…"; and with none left of the ring's own, the one kept ahead stays. The one that stayed, stopped as it sounds, leaves none;
+    // a second press before then changes nothing. Nil when there is nothing to change.
+    // `alarm`: as for `pressed`; the one he stopped is left in the lists, so a Stop confirmed later still ends the ring by it.
+    static func stopPressed(_ lanes: [[BackupPlan.Entry]], alarm: String? = nil, now: Date, makeID: () -> UUID = UUID.init) -> [BackupPlan.Result]? {
+        let ended = BackupPlan.stopped(lanes, now: now), all = ended.flatMap(\.cancel)
+        guard let ring = all.map(\.ringAt).max() else { return nil }
+        let his = alarm.flatMap { a in all.first { $0.id.uuidString == a } ?? { let b = all.filter { $0.fireAt <= now }; return b.count == 1 ? b[0] : nil }() }
+        let mine = all.filter { $0.ringAt == ring && $0.id != his?.id }, comes = mine.filter { $0.fireAt > now }
+        func first(_ l: [BackupPlan.Entry]) -> BackupPlan.Entry? { l.min { $0.fireAt < $1.fireAt } }
+        // (one that stayed at an earlier press is the last there is, whether it is still to come or not)
+        var stays = all.contains { $0.ringAt == ring && $0.last == true } ? first(comes.filter { $0.last == true }) : first(comes.filter { $0.held != true }) ?? first(comes)
+        let old = stays
+        if let e = stays, e.last != true {
+            stays?.last = true
+            if e.held != true, e.fireAt <= now.addingTimeInterval(near) { stays?.id = makeID(); stays?.fireAt = now.addingTimeInterval(ahead); stays?.held = true }
+        }
+        let r = zip(lanes, ended).map { lane, x in
+            let gone = x.cancel.filter { $0.id != his?.id && $0.id != stays?.id }, here = lane.contains { $0.id == old?.id }
+            return BackupPlan.Result(entries: lane.filter { e in !gone.contains { $0.id == e.id } && e.id != stays?.id } + (here ? [stays!] : []),
+                                     cancel: gone, add: here && stays?.id != old?.id ? [stays!] : [])
+        }
+        return zip(r, lanes).allSatisfy { Set($0.entries.map(\.id)) == Set($1.map(\.id)) } && stays == old ? nil : r
+    }
+    // The Stop found no way to the Chumby, or the Chumby answered and rings on: the one that stays says so, in its title (iOS takes one
+    // line from an app). Not known which (it took the Stop and hasn't confirmed it): its own words. The new one is set
+    // before the old goes, and refused, the old one stays (ChumbyBackupAlarm.commit). Not in its last seconds.
+    static let unreached = "Can’t reach the Chumby", wentOn = "Chumby didn’t stop"
+    static func title(_ out: RingOutcome) -> String? { if case .failed(let why) = out { return why == RingSend.cantStop ? unreached : wentOn }; return nil }
+    // Out of reach, what the ringing card says beside its Stop about the press; nil: when it rang. (12-31, on film: after a Snooze that
+    // couldn't get there it said "Didn't stop. Try again.")
+    static func note(stopping: Bool, snoozing: Bool, gaveUp: Bool, failed: String?) -> String? {
+        if stopping { return "Or stop it\non the Chumby." }
+        if snoozing { return "Or snooze it\non the Chumby." }
+        if gaveUp { return "Couldn’t stop it.\nTry again." }
+        return failed.map { $0 == RingSend.cantSnooze || $0.hasPrefix("Didn’t snooze") ? "Couldn’t\nsnooze it." : "Didn’t stop.\nTry again." }
+    }
+    // A Stop the Chumby answered and rang on after, pressed on the iPhone's alarm from another app: iOS has put the alarm away, and
+    // nothing on that screen says it still rings (12-31). A silent notice does. Not over the open app, whose page and card say it, nor on
+    // a locked phone with the ring's card up, which says it and has its Stop.
+    static func notice(_ out: RingOutcome, front: Bool, locked: Bool, card: Bool) -> (title: String, body: String)? {
+        guard title(out) == wentOn, !front, !(locked && card) else { return nil }
+        return (wentOn, "Try again.")
+    }
+    static func reworded(_ lanes: [[BackupPlan.Entry]], title: String, now: Date, makeID: () -> UUID = UUID.init) -> (lane: Int, result: BackupPlan.Result)? {
+        for (i, lane) in lanes.enumerated() {
+            guard let e = lane.first(where: { $0.last == true && $0.title != title && $0.ringAt <= now && $0.fireAt > now.addingTimeInterval(reading) }) else { continue }
+            var n = e; n.id = makeID(); n.title = title
+            return (i, BackupPlan.Result(entries: lane.filter { $0.id != e.id } + [n], cancel: [e], add: [n]))
+        }
+        return nil
+    }
+    // iOS refused to take one away: whether it has it still. An alarm already gone is refused too, and that one is gone; with no word
+    // from iOS it is taken to be there.
+    static func stillThere(_ id: UUID, listed: [UUID]?) -> Bool { listed?.contains(id) ?? true }
     // Which alarms sound, of those iOS tells of: its word can come late, and one this app has taken away sounds no more
     // (12-30, on film: "up, gone" heard in the second after the page had taken the ring, which put the page down again).
     static func sounding(_ told: Set<UUID>, taken: Set<UUID>) -> Set<UUID> { told.subtracting(taken) }

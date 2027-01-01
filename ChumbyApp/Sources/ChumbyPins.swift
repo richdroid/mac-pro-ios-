@@ -517,6 +517,9 @@ struct PinnedSection: View {
         } else {
             guard !pushed else { return }
             edit = PinsEdit(editing: startEditing)
+            #if canImport(UIKit)
+            Speed.seeAll()
+            #endif
             pushed = true
         }
     }

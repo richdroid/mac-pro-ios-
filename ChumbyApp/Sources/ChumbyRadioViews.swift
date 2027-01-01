@@ -145,6 +145,7 @@ struct RadioRow: View {
                 .frame(minHeight: 34).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .modifier(IconTimed(key: "a radio station playing", moving: playing))
             .accessibilityLabel(playing ? "\(station.name), playing" : starting ? "\(station.name), starting" : "Play \(station.name)")
             if found {
                 let on = radio.isFav(station)
