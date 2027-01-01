@@ -470,11 +470,11 @@ def spots():  # where a start begins after the TV has left it: paused; played to
     get('/set?secs=120'); get('/set?play=S2E9&at=0.2'); f.say('an episode of two minutes, 24 s in'); time.sleep(7); leave(f, 50); f.say('the phone asleep by now, the TV stopped'); get('/set?leaves=1'); left(); time.sleep(55)
     f.launch(3, fresh=False); f.say('the phone back, its page open'); time.sleep(1.5); words(f, '1d at once'); time.sleep(8); throw('1d the phone away while it played, the TV stopped meanwhile', 'no later than where it was left, never restart'); get('/set?secs=0')
     # Watch as it stood, its rows not renewed yet, with an episode on it that has just ended by itself.
-    leavepage(f); get('/reset'); f.scroll(); f.wait('S2 E9', 14); get('/set?play=S2E9&at=0.5'); time.sleep(12); get('/set?late=1'); get('/set?left=3'); f.say('1f S2 E9 ends by itself, Watch gets no new rows'); time.sleep(15)
+    leavepage(f); get('/reset'); f.scroll(); f.wait('S2 E9', 14); get('/set?play=S2E9&at=0.5'); time.sleep(12); get('/set?late=1'); get('/set?left=3'); f.say('1f S2 E9 ends by itself, Watch gets no new rows'); follow(f, '^Harbour Lights, S2 E|^TV: Harbour', 18, .05)
     f.screen('Watch, S2 E10 on'); e = f.find('^' + NEXT, top=.2); n = len(asked())
     if e: f.say('1f the shelf card says', f'"{e[0][0]}"', '| the lip:', *(f'"{z[0]}"' for z in f.find('^TV|on the TV')[:2])); f.flick(e[0][2], e[0][3]); end = time.time() + 12
     while e and len(asked()) == n and time.time() < end: time.sleep(.2)
-    f.say('SENT 1f the old shelf card of an episode that ended |', (asked()[n:] or ['NOTHING'])[0], '| wanted restart'); f.wait('^TV: Pause|^Pause', 14); time.sleep(5); f.screen('and it is on'); get('/set?late=0')
+    f.say('SENT 1f the shelf card of the show whose episode ended |', (asked()[n:] or ['NOTHING'])[0], '| wanted nothing: it says what is on'); f.screen('still S2 E10 on'); get('/set?late=0')
     f.say('ALL SENT', asked()); f.end()
 def nextkey():  # Next on the Remote, ten times flat and four in the other two: each press sends its episode, or a line in the hand log says why not
     get('/reset'); f = Film('38-nextkey'); f.launch(3); f.wait(NEXT, 25); time.sleep(4); f.tap(NEXT, rest=3); at = row(f, '^4K'); said = []
@@ -527,7 +527,7 @@ def versus():  # what a start costs, cold, ten each in turn on this machine: the
     if len(kinds) < 3: say('NO build before on this phone: this one alone')
     def one(app, more):
         get('/reset'); box = boxes[app]
-        for n in ('beat.txt', 'eyes-ask.txt', 'stacks.txt'):
+        for n in ('beat.txt', 'eyes-ask.txt', 'stacks.txt', 'hand-log.txt'):
             if os.path.exists(box + n): os.remove(box + n)
         t0 = time.time(); pid = calm('xcrun', 'simctl', 'launch', U, app, '-address', BASE, '-tab', '3', '-beat', 'YES', *more).split(' ')[-1]; seen, n = None, 0
         while time.time() < t0 + 40 and not seen:
@@ -546,7 +546,8 @@ def versus():  # what a start costs, cold, ten each in turn on this machine: the
         if not m or not seen or not pid.isdigit(): return None
         began, here = float(m[1]), float(m[2]); use = [(float(a) - began, float(c)) for a, c in re.findall(r'(?m)^(\S+) main \S+ s ago, used \S+ of (\S+)$', b)]
         stood = [float(c) for a, c in re.findall(r'(?m)^stood (\S+) for (\S+)$', b) if float(a) < began + 10]
-        return dict(cpu=min(use, key=lambda u: abs(u[0] - 10))[1] if use else None, page=round(seen - began, 2), stand=max(stood, default=0), here=round(here - began, 2), load=round(os.getloadavg()[0], 1))
+        ms = [float(x) for x in re.findall(r'shelf check \d+: (\S+) ms', open(box + 'hand-log.txt').read() if os.path.exists(box + 'hand-log.txt') else '')]
+        return dict(shelf=f'{sum(ms):.2f} ms in {len(ms)}' if ms else 'no word', cpu=min(use, key=lambda u: abs(u[0] - 10))[1] if use else None, page=round(seen - began, 2), stand=max(stood, default=0), here=round(here - began, 2), load=round(os.getloadavg()[0], 1))
     for name, app, more in kinds[:-1]: say('once first, not counted:', name, one(app, more)); time.sleep(5)
     settle(300)
     for i in range(14):  # ten each that were read; up to four rounds more for those that weren't

@@ -623,6 +623,11 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     w = await thrown(m, st.cardItem); check(w == "restart", "sent: ended, and another word of its ending inside the ten minutes: no news yet (\(w))")
     m.lefts[0].at -= 400; m.noteLeft(TVStatus(session: nil))
     w = await thrown(m, st.cardItem); check(w == "restart", "sent: nor that same one after them (\(w))")
+    // The phone asleep: the first list comes twenty minutes after the end, with the ending's word it will keep.
+    m = world(on(9, 44.9)); BrowseStore.s.rows = cont(0.34); st = page(m); goes(m, to: TVStatus(session: nil)); m.lefts[0].at -= 1200; BrowseStore.s.rows = cont(0.94)
+    w = await thrown(m, st.cardItem); check(w == "restart", "sent: ended, and the first list after it, twenty minutes on, says its last minutes: no news (\(w))")
+    m.noteLeft(TVStatus(session: nil)); w = await thrown(m, st.cardItem); check(w == "restart", "sent: nor at the next reading (\(w))")
+    BrowseStore.s.rows = cont(0.91); w = await thrown(m, st.cardItem); check(w == "resume 0.91", "sent: then another minute of it: news (\(w))")
     // What the page says and what is sent go by one line: barely begun, it is said and sent; under that, neither.
     for p in [0.004, 0.01, 0.011, 0.019, 0.5, 0.969, 0.97, 1] {
         let b = ShelfSend.body(st.cardItem, s0, [s0], avoid: [], fromStart: false, spot: p)
@@ -681,7 +686,11 @@ let clip = MediaItem(title: "Harbour at Dawn", id: "abc123", kind: "youtube")
     m = shelved(); let took = card(m); Hand.shared.lifted = "card"; reads(m, TVStatus(session: on(10, 0))); check(card(m) == took, "shelf: in his hand, it stays the one he took")
     check(ep(m.shelfNow(took)) == 10 && m.isPlayingOnTV(m.shelfNow(took), .stremio), "shelf: let go upward, it is on already: the ended one is not started over")
     Hand.shared.lifted = nil; try? await Task.sleep(nanoseconds: 60_000_000); check(ep(card(m)) == 10, "shelf: put back, its place says what is on")
+    let next = card(m); m.status = TVStatus(session: on(10, 44.9)); Hand.shared.lifted = "card"; reads(m, TVStatus(session: on(11, 0))); check(ep(card(m)) == 10 && ep(m.shelfNow(next)) == 11, "shelf: the same with a card the TV had moved on already (\(ep(card(m))), \(ep(m.shelfNow(next))))")
+    Hand.shared.lifted = nil; try? await Task.sleep(nanoseconds: 60_000_000); check(ep(card(m)) == 11, "shelf: and its place after it")
     let own = MediaItem(title: "Harbour Lights", subtitle: "S2 E9", id: link(9), kind: "series"); check(m.shelfNow(own) == own, "shelf: an episode he picked himself, from its page's list, is that episode")
+    let kitsu = MediaItem(title: "Harbour Lights", subtitle: "S2 E9", id: "stremio:///detail/series/kitsu:12/kitsu:2:9", kind: "series", progress: 0.3)
+    m = world(on(9, 44.9)); BrowseStore.s.rows = [MediaRow(title: "Continue watching", items: [kitsu])]; reads(m, TVStatus(session: on(10, 0))); check(m.shelf(kitsu) == kitsu && m.shelfNow(kitsu) == kitsu, "shelf: a show by another kind of id keeps the list's card")
     BrowseStore.s.rows = []
     #if !NOCLOCK
     // A film's minute, as its page says it and as it is sent.

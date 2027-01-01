@@ -361,10 +361,10 @@ enum SpotRule {
     // very same evening. Later on it is what knows of a film watched elsewhere.
     // A word refused is asked again once those minutes are over. Not so a word from the last minutes of what was seen to its end:
     // the list may never say more of it than that.
-    // `refused`: that word, kept as it came within the first minutes of an end. Afterwards another one is news: he went back to
-    // the ending on purpose.
+    // `refused`: that word, the first one seen after the end, whenever it came. After the ten minutes another one is news: he went
+    // back to the ending on purpose.
     static func takes(listed: Double, was: Double?, refused: Double?, left: Double, since: TimeInterval) -> Bool {
-        listed != was && (since > 600 ? listed != refused || !credits(listed, left) : listed > left && !credits(listed, left))
+        listed != was && (credits(listed, left) ? since > 600 && refused != nil && listed != refused : listed > left || since > 600)
     }
     static func credits(_ listed: Double, _ left: Double) -> Bool { left >= 0.97 && listed >= 0.9 }
     // Whether it goes on from there: said on its page and sent, both by this. Under it is from the top, and from 97 % on over again.

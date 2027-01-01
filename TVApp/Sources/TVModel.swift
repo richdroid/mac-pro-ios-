@@ -1389,7 +1389,7 @@ final class TVModel {
         for i in lefts.indices {
             let l = lefts[i], since = Date().timeIntervalSince(l.at)
             guard let p = Self.listed(l), p > 0.01 || !l.over else { continue }
-            guard SpotRule.takes(listed: p, was: l.listed, refused: l.refused, left: l.spot, since: since) else { if since <= 600, SpotRule.credits(p, l.spot) { lefts[i].refused = p }; continue }
+            guard SpotRule.takes(listed: p, was: l.listed, refused: l.refused, left: l.spot, since: since) else { if p != l.listed, SpotRule.credits(p, l.spot) { lefts[i].refused = p }; continue }
             lefts[i].spot = p; lefts[i].listed = p; lefts[i].refused = nil; lefts[i].over = false; leftTurn += 1
         }
     }
@@ -1407,6 +1407,7 @@ final class TVModel {
     // When each was last read on the TV, and the one that is on.
     @ObservationIgnored private var aheadAt: [String: Date] = [:]
     @ObservationIgnored private var aheadOn: String?
+    @ObservationIgnored private var shelfChecks = 0
     @ObservationIgnored private var aheadWaits: Task<Void, Never>?
     private static func number(_ i: MediaItem) -> EpisodeRule.Number? { i.stremioRef.flatMap { $0.type == "series" ? $0.video.flatMap(EpisodeRule.number) : nil } }
     private static var continuing: [MediaItem] { BrowseStore.shared(.stremio).rows.first { $0.title == "Continue watching" }?.items ?? [] }
@@ -1418,6 +1419,9 @@ final class TVModel {
     func shelf(_ r: MediaRow) -> MediaRow { ahead.isEmpty || r.title != "Continue watching" ? r : MediaRow(title: r.title, items: r.items.map { shelf($0) }) }
     // With each reading as it is put on screen, and with each new list.
     func shelfMoves() {
+        // What this costs as the app opens, for the build's measure of a start: its first readings and lists, each timed.
+        let t0 = shelfChecks < 12 && HandLog.on ? CACurrentMediaTime() : 0
+        defer { if t0 > 0 { shelfChecks += 1; HandLog.note(String(format: "shelf check %d: %.3f ms", shelfChecks, (CACurrentMediaTime() - t0) * 1000)) } }
         let now = aheads()
         guard now.cards != ahead else { aheadOn = now.on; return }
         // A card in his hand stays the one he took: its place turns once he has let go (and its throw goes by what is on: shelfNow).
@@ -1430,7 +1434,7 @@ final class TVModel {
     }
     // What a card of the list throws: what it says by now, also when it is still in his hand as it was.
     func shelfNow(_ i: MediaItem) -> MediaItem {
-        guard let r = i.stremioRef, r.type == "series", Self.continuing.contains(i), let a = aheads().cards[r.imdb] else { return i }
+        guard let r = i.stremioRef, r.type == "series", ahead[r.imdb]?.card == i || Self.continuing.contains(i), let a = aheads().cards[r.imdb] else { return i }
         return a.card
     }
     private func aheads() -> (cards: [String: Ahead], on: String?) {
@@ -1439,7 +1443,7 @@ final class TVModel {
         guard !list.isEmpty else { return (ahead, aheadOn) }
         var out: [String: Ahead] = [:], on: String?
         for i in list {
-            guard let r = i.stremioRef, out[r.imdb] == nil, let l = Self.number(i) else { continue }
+            guard let r = i.stremioRef, r.imdb.hasPrefix("tt"), out[r.imdb] == nil, let l = Self.number(i) else { continue }
             if let sess, sess.isShow(i.title), let n = sess.seasonEpisode {
                 // On it, or on one before it: the list's own card.
                 guard n > l else { continue }

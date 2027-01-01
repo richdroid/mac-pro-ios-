@@ -45,7 +45,7 @@ struct MediaRow { var title: String, items: [MediaItem] }
 @MainActor final class WatchedMarks { static let shared = WatchedMarks(); func sent(_ imdb: String, video: String?) {} }
 @MainActor enum TriedStreams { static var last: [String]? }
 @MainActor final class HeardBox { var yes = false; var stepped = false; var unheard = false; var noMac = false; var asked = 0; var ever = false }
-@MainActor enum HandLog { static var lines: [String] = []; static func note(_ s: String) { lines.append(s) } }
+@MainActor enum HandLog { static let on = true; static var lines: [String] = []; static func note(_ s: String) { lines.append(s) } }
 @MainActor final class FlickClock { static var current = FlickClock(); static func begin() {}; func mark(_ s: String) {}; func finished() {} }
 enum FlickReceipt {
     static func stamped(_ b: [String: Any]) -> [String: Any] { b }
@@ -147,7 +147,7 @@ enum TVBridge {
     var startFlick: String?, calledOff = false
     var status: TVStatus?, staleStatus = false, reachable = true, endedLost = false, startOpen = false, away = false, mirrorLive = true
     var heardAs: (imdb: String, video: String?, mark: String)?, failure: (id: UUID, at: Date)?, tvReadAt = Date.distantPast
-    var ahead: [String: Ahead] = [:], aheadAt: [String: Date] = [:], aheadOn: String?, aheadWaits: Task<Void, Never>?
+    var ahead: [String: Ahead] = [:], aheadAt: [String: Date] = [:], aheadOn: String?, shelfChecks = 0, aheadWaits: Task<Void, Never>?
     var lefts: [Left] = [], seenOn: (session: TVStatus.Session, heard: Date)?, leftTurn = 0, sentOver: (item: MediaItem, spot: Double)?
     var landedToken: String?, landWait: UUID?, landingDue: Date?, playedLineage: UUID?, readFirstFor: UUID?, startEndedAt = Date.distantPast, rejoinedAt = Date.distantPast, landedAt = Date.distantPast
     var unheardEnd: (imdb: String, video: String?, token: String?, at: Date, item: MediaItem?, again: () -> Void)?
