@@ -124,7 +124,11 @@ its_stop() { alarm_stop; say "Stop on the alarm: $1"; }
 back_() { ring his; until_s 60; touch_ 0.5 0.12 0.08; say "one touch"; until_s 65; down_; clip $1; until_s 140; ctl up > /dev/null; say "the Chumby back"; }   # filmed from $1
 # Folded the banner is touched by its place, as soon as the app says it has put it up (the hand's look can take longer than it stays).
 note_() { [ $POSE = folded ] || { hand notice "Chumby didn" 30; return; }
-  local k; for k in $(seq 60); do tail -3 "$(box)/Library/Caches/ring-trace.txt" | grep -q "notice: " && break; sleep 0.5; done; sleep 1; touch_ 0.5 0.1 0.08; say "touched where the notice is"; sleep 5; }
+  local k f n; f="$(box)/Library/Caches/ring-trace.txt"; n=$(grep -c "page up" "$f")
+  up_() { local q; for q in $(seq $1); do [ $(grep -c "page up" "$f") -gt $n ] && { say "the app says the page is up"; return 0; }; sleep 0.5; done; return 1; }
+  for k in $(seq 200); do tail -3 "$f" | grep -q "notice: " && break; sleep 0.2; done; say "the notice is put up"; sleep 1.6
+  touch_ 0.42 0.085 0.08; say "touched the notice"; up_ 16 && { sleep 3; return; }
+  say "the page is not up: the notice again, from Notification Center"; sheet_; sleep 2; hand notice "Chumby didn" 20; up_ 16 || say "THE NOTICE DID NOT OPEN THE PAGE"; sleep 3; }
 # What the Mac sends for the same ring, as it reaches his phone (12-31: the films had none of it): the payload of push.js ringNotify, by the
 # simulator's own push, a file on this machine. The Mac's id for it (apns-collapse-id, "chumby-ring-<minute>") can't be given this way: iOS
 # gives one of its own, so the phone's own quiet notice for the ring stays beside it in Notification Center, which on the phone it doesn't.
@@ -144,8 +148,8 @@ gone_() { C=0; case $x in
 jo) AT=$(ctl new_far | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["at"]))'); say "far rings at $(date -r $AT +%H:%M:%S)"
   W=14 open_ -tab 0; say "before"; shot_ $N-0-home
   xcrun simctl io "$DEVICE" recordVideo --codec=h264 --display=$d --force dist/$N.mp4 > /dev/null 2>&1 & REC=$!; sleep 3; say "film $N"
-  W=14 open_ -tab 0 -pose justonce; shot_ $N-1-open; tap "Ten minutes later"; sleep 2; shot_ $N-2-later
-  touch_ 0.897 0.381 0.08; say "finger on the check"; sleep 1.5; shot_ $N-3-saving; say "picture while it saves"; sleep 2; shot_ $N-4-saving; sleep 9; shot_ $N-5-home; say "set"
+  touch_ 0.34 0.795 0.08; say "finger on Home's card"; sleep 4; shot_ $N-1-open; tap "Ten minutes later"; sleep 2; shot_ $N-2-later
+  touch_ 0.897 0.381 0.08; say "finger on the check"; sleep 1.5; shot_ $N-3-saving; say "picture while it saves"; sleep 2; shot_ $N-4-saving; sleep 14; shot_ $N-5-home; say "set"
   W=14 open_ -tab 2; shot_ $N-6-alarms; say "listed"; sleep 8
   kill -INT $REC; wait $REC; REC=; say "end $N"; sleep 20;;
 # i. Settings in front, nobody touches: the simulator's first alarm, thrown away. u. The page in front, not filmed: whether filming it is what
