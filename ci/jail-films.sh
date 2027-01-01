@@ -16,7 +16,8 @@ seekspot() {
   local IFS=$' \t\n' k p
   for k in $(seq 1 24); do
     p=$(spot "$2"); [ -n "$p" ] && awk -v p="$p" 'BEGIN{split(p,a," "); exit !(a[2] > 0.12 && a[2] < 0.93)}' && { $D "$DEVICE" touch $p 0.08; echo "touched $2 at $p"; return 0; }
-    $D "$DEVICE" drag $1 0.8 $1 0.45 0.5; sleep 0.8
+    # Down first, then back up: what was looked for may be over where the page stands (Kite, folded, 12-31).
+    if [ $k -le 9 ]; then $D "$DEVICE" drag $1 0.8 $1 0.45 0.5; else $D "$DEVICE" drag $1 0.45 $1 0.8 0.5; fi; sleep 0.8
   done
   echo "no spot $2 on the screen"; return 1
 }
@@ -191,6 +192,7 @@ jailfilms() {
   [ $d = 3 ] && {
     turned tall; clearplaces; cold; PORT=9332 PRE=2 film fan-land-portrait 3 16 "" $F
     $D "$DEVICE" pose closed; sleep 5; cold; PORT=9332 PRE=2 film fan-land-folded 1 16 "" $F
+    unsent; PORT=9145 PRE=9 GAP=4 film installs-away-folded 1 14 "!seekspot 0.3 key.Kite" -pretendInstaller YES -tab 1 -findBack YES
     $D "$DEVICE" pose open; sleep 5; turned wide
   }
   # Status on 364, last, since the app is swapped.
